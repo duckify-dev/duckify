@@ -12,8 +12,8 @@ use crate::vm::{
 };
 use duckify_app::{AppHandle, AppState};
 use duckify_components::{
-    text_field_key_bindings, IconButton, IconName, TextField, TextFieldEvent, WindowCaption,
-    TEXT_FIELD_CONTEXT,
+    text_field_key_bindings, DragScroll, IconButton, IconName, TextField, TextFieldEvent,
+    WindowCaption, TEXT_FIELD_CONTEXT,
 };
 use duckify_domain::{Track, TrackId};
 use duckify_theme::{ActiveTheme, PlatformChrome, Theme};
@@ -638,12 +638,17 @@ impl Render for Shell {
         let t = cx.theme().clone();
         let (c, m) = (t.colors, t.metrics.clone());
         let shell_vm = self.vm.clone();
+        // Let go outside the library, nobody else hears about it.
+        if !cx.has_active_drag() && shell_vm.read(cx).playlist_drag().is_some() {
+            shell_vm.update(cx, |s, _| s.end_playlist_drag());
+        }
         let vm = shell_vm.read(cx);
         let state = vm.state();
         let route = vm.route().clone();
         let liked = vm.liked();
         let windows = t.metrics.chrome == PlatformChrome::WindowsCaption;
         let queue_open = vm.queue_open();
+        let dragging_playlist = vm.playlist_drag().is_some();
         let devices_panel = vm.devices_menu().cloned().map(|mut m| {
             m.connect = state.library.connect.clone();
             m.elsewhere = state.plays_elsewhere();
@@ -791,11 +796,12 @@ impl Render for Shell {
                     &self.vm,
                     &t,
                     window.viewport_size().width - m.sidebar_width - side_panel_width,
+                    cx,
                 )
                 .into_any_element()
             }
             Route::Library => {
-                home::render_library(&sidebar_vm, rename, &self.vm, &t).into_any_element()
+                home::render_library(&sidebar_vm, rename, &self.vm, &t, cx).into_any_element()
             }
             Route::Artist(_) => match ArtistVm::from_state(state, &route, liked) {
                 Some(vm) => artist::render(&vm, &self.vm, &t).into_any_element(),
@@ -988,7 +994,12 @@ impl Render for Shell {
             .flex_1()
             .min_w(Pixels::ZERO)
             .h_full()
-            .child(main_scroll);
+            .child(main_scroll)
+            .when(route == Route::Library && dragging_playlist, |d| {
+                let handle = self.content_scroll(&route);
+                let scroll = DragScroll::new("content-drag-scroll", handle, gpui::Axis::Vertical);
+                d.child(scroll.end_inset(m.bar_clearance()))
+            });
         let page = if motion {
             page.with_animation(
                 SharedString::from(format!("page-{route:?}")),

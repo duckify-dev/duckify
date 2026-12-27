@@ -3,9 +3,9 @@
 
 use crate::cover_colors::CoverColors;
 use crate::vm::{
-    AuthAction, AuthDialog, AuthDialogVm, EqMatch, EqNameProblem, EqProfiles, History,
-    LibraryLayout, PlayerChoiceVm, Route, SetupAction, SetupDialogVm, SoloistSetup, UpdateAction,
-    UpdateDialogVm, UpdatePrompt,
+    AuthAction, AuthDialog, AuthDialogVm, DragOver, EqMatch, EqNameProblem, EqProfiles, History,
+    LibraryLayout, PlayerChoiceVm, PlaylistDrag, PlaylistPlace, Route, SetupAction, SetupDialogVm,
+    SoloistSetup, UpdateAction, UpdateDialogVm, UpdatePrompt,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
@@ -46,6 +46,8 @@ pub struct ShellVm {
     /// Library folders (kept on this computer).
     layout: LibraryLayout,
     layout_path: Option<std::path::PathBuf>,
+    /// Playlist being dragged in the library.
+    playlist_drag: Option<PlaylistDrag>,
     /// Folder whose name is being edited in the sidebar.
     renaming: Option<u64>,
     /// Open context or create menu.
@@ -311,6 +313,7 @@ impl ShellVm {
         let mut vm = Self {
             layout,
             layout_path,
+            playlist_drag: None,
             renaming: None,
             menu: None,
             lyrics: std::collections::HashMap::new(),
@@ -1386,6 +1389,51 @@ impl ShellVm {
         } else {
             cx.notify();
         }
+    }
+
+    pub fn playlist_drag(&self) -> Option<&PlaylistDrag> {
+        self.playlist_drag.as_ref()
+    }
+
+    pub fn start_playlist_drag(
+        &mut self,
+        id: PlaylistId,
+        from: PlaylistPlace,
+        cx: &mut Context<Self>,
+    ) {
+        self.playlist_drag = Some(PlaylistDrag::new(id, from));
+        cx.notify();
+    }
+
+    pub fn drag_playlist_over(&mut self, over: &DragOver, cx: &mut Context<Self>) {
+        if let Some(drag) = &mut self.playlist_drag {
+            let moved = drag.moved(over);
+            if *drag != moved {
+                *drag = moved;
+                cx.notify();
+            }
+        }
+    }
+
+    /// The dragged playlist was let go over the library.
+    pub fn drop_playlist(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.playlist_drag.take() else {
+            return;
+        };
+        if let Some(place) = drag.landing() {
+            let playlists = self.state.library.playlists.loaded();
+            let mut shown: Vec<PlaylistId> = playlists
+                .map(|all| all.iter().map(|p| p.id.clone()).collect())
+                .unwrap_or_default();
+            self.layout.sort(&mut shown, |p| p);
+            self.edit_layout(|l| l.place_playlist(drag.id(), &place, shown), cx);
+        }
+        cx.notify();
+    }
+
+    /// The drag ended, wherever that was.
+    pub fn end_playlist_drag(&mut self) {
+        self.playlist_drag = None;
     }
 
     /// New private playlist named "My Playlist #n", with `tracks` in it.

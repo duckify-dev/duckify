@@ -12,6 +12,19 @@ pub struct LibraryLayout {
     pub folders: Vec<Folder>,
     #[serde(default)]
     next_id: u64,
+    /// The user's own order of all playlists, in and out of folders. Empty until
+    /// the first one is moved; until then Spotify's order holds.
+    #[serde(default)]
+    order: Vec<PlaylistId>,
+}
+
+/// A place in the library where a playlist can stand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistPlace {
+    /// `None` = top level.
+    pub folder: Option<u64>,
+    /// The playlist right after it (`None` = last).
+    pub before: Option<PlaylistId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +135,35 @@ impl LibraryLayout {
         }
     }
 
+    /// Puts a playlist at `place`. `shown` is every playlist in the order the
+    /// library shows them now.
+    pub fn place_playlist(
+        &mut self,
+        id: &PlaylistId,
+        place: &PlaylistPlace,
+        shown: impl IntoIterator<Item = PlaylistId>,
+    ) {
+        if self.folder_of(id) != place.folder {
+            self.move_playlist(id, place.folder);
+        }
+        let mut order: Vec<_> = shown.into_iter().filter(|p| p != id).collect();
+        let at = place
+            .before
+            .as_ref()
+            .and_then(|before| order.iter().position(|p| p == before))
+            .unwrap_or(order.len());
+        order.insert(at, id.clone());
+        self.order = order;
+    }
+
+    /// Sorts Spotify's list into the user's order. Playlists that came later
+    /// stay in front, where Spotify puts new ones.
+    pub fn sort<T>(&self, playlists: &mut [T], id: impl Fn(&T) -> &PlaylistId) {
+        if !self.order.is_empty() {
+            playlists.sort_by_cached_key(|p| self.order.iter().position(|o| o == id(p)));
+        }
+    }
+
     /// Folder holding the playlist, if any.
     pub fn folder_of(&self, id: &PlaylistId) -> Option<u64> {
         self.folders
@@ -166,6 +208,60 @@ mod tests {
         assert_ne!(a, b);
     }
 
+    fn ids(names: &str) -> Vec<PlaylistId> {
+        names.split(' ').map(PlaylistId::new).collect()
+    }
+
+    fn sorted(l: &LibraryLayout, spotify: &str) -> Vec<PlaylistId> {
+        let mut all = ids(spotify);
+        l.sort(&mut all, |p| p);
+        all
+    }
+
+    fn place(folder: Option<u64>, before: Option<&str>) -> PlaylistPlace {
+        PlaylistPlace {
+            folder,
+            before: before.map(PlaylistId::new),
+        }
+    }
+
+    #[test]
+    fn a_placed_playlist_keeps_its_place() {
+        let mut l = LibraryLayout::default();
+        assert_eq!(sorted(&l, "a b c d"), ids("a b c d"));
+        l.place_playlist(
+            &PlaylistId::new("d"),
+            &place(None, Some("b")),
+            ids("a b c d"),
+        );
+        assert_eq!(sorted(&l, "a b c d"), ids("a d b c"));
+        l.place_playlist(&PlaylistId::new("a"), &place(None, None), ids("a d b c"));
+        assert_eq!(sorted(&l, "a b c d"), ids("d b c a"));
+        // A new playlist comes first; a deleted one is not missed.
+        assert_eq!(sorted(&l, "new a b d"), ids("new d b a"));
+    }
+
+    #[test]
+    fn a_place_can_be_in_a_folder() {
+        let mut l = LibraryLayout::default();
+        let f = l.create_folder("F".into());
+        let c = PlaylistId::new("c");
+        l.move_playlist(&PlaylistId::new("a"), Some(f));
+        l.place_playlist(&c, &place(Some(f), Some("a")), ids("a b c"));
+        assert_eq!(l.folder_of(&c), Some(f));
+        assert_eq!(sorted(&l, "a b c"), ids("c a b"));
+        l.place_playlist(&c, &place(None, None), ids("c a b"));
+        assert_eq!(l.folder_of(&c), None);
+    }
+
+    #[test]
+    fn a_file_without_an_order_still_loads() {
+        let l: LibraryLayout =
+            serde_json::from_str(r#"{"folders":[{"id":1,"name":"F","playlists":["a"]}]}"#).unwrap();
+        assert_eq!(l.folder_of(&PlaylistId::new("a")), Some(1));
+        assert_eq!(sorted(&l, "b a"), ids("b a"));
+    }
+
     #[test]
     fn survives_a_round_trip() {
         let dir = std::env::temp_dir().join(format!("duckify-layout-{}", std::process::id()));
@@ -174,6 +270,7 @@ mod tests {
         let a = l.create_folder("Rock".into());
         l.move_playlist(&PlaylistId::new("p"), Some(a));
         l.rename(a, "  Rok ");
+        l.place_playlist(&PlaylistId::new("p"), &place(Some(a), None), ids("p q"));
         l.save(&path);
         let back = LibraryLayout::load(&path);
         assert_eq!(back, l);
