@@ -9,6 +9,7 @@
 
 use crate::command::{PlayerCommand, QueueItem};
 use crate::event::PlayerEvent;
+use crate::fade_out::FadeOut;
 use crate::policy::shuffle::{BalancedShuffle, ShuffleStrategy};
 use crate::queue::Queue;
 use crate::remote::RemoteEngine;
@@ -281,6 +282,10 @@ struct Engine<O: AudioSink> {
     buf: Vec<f32>,
     position_interval: Duration,
     last_position: Instant,
+    /// The user's volume, without the fade of the sleep timer.
+    volume: f32,
+    fade_out: Option<FadeOut>,
+    pause_after_track: bool,
 }
 
 impl<O: AudioSink> Engine<O> {
@@ -316,6 +321,9 @@ impl<O: AudioSink> Engine<O> {
             buf: vec![0.0; chunk],
             position_interval: config.position_interval,
             last_position: Instant::now(),
+            volume: initial_volume,
+            fade_out: None,
+            pause_after_track: false,
         }
     }
 
@@ -341,6 +349,7 @@ impl<O: AudioSink> Engine<O> {
             if self.state.is_rendering() {
                 self.pump();
             }
+            self.follow_fade_out();
             self.sink_events();
             self.report_position();
         }
@@ -467,13 +476,9 @@ impl<O: AudioSink> Engine<O> {
                 }
             }
             PlayerCommand::SetVolume(v) => {
-                let v = v.clamp(0.0, 1.0);
-                if self.state.is_rendering() {
-                    self.sink.set_volume(v);
-                } else {
-                    self.sink.set_volume_immediately(v);
-                }
-                self.emit(PlayerEvent::VolumeChanged(v));
+                self.volume = v.clamp(0.0, 1.0);
+                self.apply_volume();
+                self.emit(PlayerEvent::VolumeChanged(self.volume));
             }
             PlayerCommand::SetShuffle(mode) => {
                 self.queue.set_shuffle(mode);
@@ -521,7 +526,75 @@ impl<O: AudioSink> Engine<O> {
                     self.queue_changed();
                 }
             }
+            PlayerCommand::FadeOut(length) => self.fade_out = Some(FadeOut::new(length)),
+            PlayerCommand::PauseAfterTrack => {
+                self.pause_after_track = true;
+                self.queue_changed();
+            }
+            PlayerCommand::StayAwake => {
+                if self.fade_out.take().is_some() {
+                    self.apply_volume();
+                }
+                if std::mem::take(&mut self.pause_after_track) {
+                    self.queue_changed();
+                }
+            }
         }
+    }
+
+    // --- sleep timer ---
+
+    fn apply_volume(&mut self) {
+        let gain = self.fade_out.as_ref().map_or(1.0, FadeOut::gain);
+        let v = self.volume * gain;
+        if self.state.is_rendering() {
+            self.sink.set_volume(v);
+        } else {
+            self.sink.set_volume_immediately(v);
+        }
+    }
+
+    fn follow_fade_out(&mut self) {
+        let Some(fade_out) = &self.fade_out else {
+            return;
+        };
+        if fade_out.done() {
+            self.dispatch(Input::Pause);
+            // Only once it is paused, so nothing is heard at the full volume.
+            self.fade_out = None;
+            self.emit(PlayerEvent::FellAsleep);
+        }
+        self.apply_volume();
+    }
+
+    /// The track ended and the sleep timer waited for that: the next one is ready, but
+    /// does not play. Without a next one, the same track can be played again.
+    fn sleep_after_track(&mut self) {
+        self.pause_after_track = false;
+        let next = if self.queue.peek_next().is_some() {
+            self.queue.advance(false).map(|i| i.id.clone())
+        } else {
+            self.state.track().cloned()
+        };
+        self.reset_preload();
+        // The output is not paused: the last milliseconds are still to be heard.
+        self.mixer.stop();
+        if let Some(track) = next {
+            let position = Duration::ZERO;
+            self.state = PlayerState::Paused {
+                track: track.clone(),
+                pos: position,
+            };
+            self.emit(PlayerEvent::StateChanged(self.state.clone()));
+            self.emit(PlayerEvent::Position { track, position });
+        }
+        self.emit_queue();
+        self.emit(PlayerEvent::FellAsleep);
+    }
+
+    /// What plays by itself after the current track.
+    fn upcoming(&self) -> Option<&QueueItem> {
+        self.queue.peek_next().filter(|_| !self.pause_after_track)
     }
 
     /// Pauzirana pesma možda još nije otvorena, ili otvaranje nije uspelo dok je
@@ -546,7 +619,7 @@ impl<O: AudioSink> Engine<O> {
 
     /// Red se promenio: preload mora da prati novu sledeću pesmu.
     fn queue_changed(&mut self) {
-        let next = self.queue.peek_next().map(|i| i.id.clone());
+        let next = self.upcoming().map(|i| i.id.clone());
         let preloaded = self.mixer.preloaded().cloned();
         let pending = self.preload_pending.as_ref().map(|i| i.id.clone());
         if preloaded.is_some() && preloaded != next {
@@ -569,7 +642,7 @@ impl<O: AudioSink> Engine<O> {
     }
 
     fn request_preload(&mut self) {
-        let Some(next) = self.queue.peek_next().cloned() else {
+        let Some(next) = self.upcoming().cloned() else {
             return;
         };
         if self.mixer.preloaded() == Some(&next.id)
@@ -836,6 +909,7 @@ impl<O: AudioSink> Engine<O> {
                 self.emit_queue();
             }
             MixerEvent::TrackFinished(_) => {}
+            MixerEvent::Drained if self.pause_after_track => self.sleep_after_track(),
             MixerEvent::Drained => self.dispatch(Input::Drained),
         }
     }

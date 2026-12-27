@@ -128,6 +128,7 @@ quality_lossless_bits = "Lossless · {bits}-bit"
 [settings]
 title = "Podešavanja"
 account = "Nalog"
+general = "Opšte"
 appearance = "Izgled"
 equalizer = "Ekvilajzer"
 dark_mode = "Tamni režim"
@@ -140,7 +141,7 @@ palette_teal = "Tirkizna"
 palette_orange = "Narandžasta"
 palette_doomsday = "Doomsday"
 language = "Jezik"
-sound = "Zvuk"
+playback = "Reprodukcija"
 output_device = "Izlazni uređaj"
 default_output = "Podrazumevani izlaz"
 shortcuts = "Prečice"
@@ -157,7 +158,7 @@ cache_folder = "Folder keša"
 open_folder = "Otvori folder"
 clear_cache = "Obriši keš"
 cache_unavailable = "Nije dostupno"
-network = "Mreža"
+network_storage = "Mreža i skladište"
 
 [engine]
 title = "Plejer"
@@ -371,6 +372,21 @@ album_note = "Pesme sa istog albuma se nastavljaju bez preklapanja."
 disabled_hint = "Uključi da bi se kraj jedne pesme preklopio sa početkom sledeće."
 unavailable = "Ne radi uz Soloist. Podešava se u Spotify aplikaciji."
 
+[sleep]
+title = "Sleep timer"
+off = "Isključen"
+end_of_track = "Na kraju pesme"
+
+[sleep.minutes]
+one = "{n} minut"
+few = "{n} minuta"
+other = "{n} minuta"
+
+[sleep.left]
+one = "Još {n} minut"
+few = "Još {n} minuta"
+other = "Još {n} minuta"
+
 [proxy]
 title = "Proxy"
 off = "Isključen"
@@ -400,7 +416,6 @@ invalid = "Neispravan"
 offline = "Sačuvana podešavanja proxy-ja nisu ispravna, pa se Duckify ne povezuje na internet. Ispravi ih ili isključi proxy, pa sačuvaj."
 
 [update]
-title = "Ažuriranja"
 automatic = "Automatski ažuriraj"
 automatic_hint = "Duckify pri pokretanju proveri da li postoji nova verzija i instalira je pre nego što pustiš muziku. Kad je isključeno, proverava samo kad ti to zatražiš."
 available = "Nova verzija je spremna"
@@ -417,6 +432,7 @@ failed = "Ažuriranje nije uspelo"
 failed_hint = "Ništa se nije promenilo i možeš da nastaviš da slušaš. Duckify {version} možeš da preuzmeš sa stranice izdanja."
 check = "Proveri ažuriranja"
 checking = "Proveravam ažuriranja…"
+not_checked = "Nije još provereno"
 up_to_date = "Imaš najnoviju verziju"
 check_failed = "Provera ažuriranja nije uspela"
 found = "Izašla je {version}"
