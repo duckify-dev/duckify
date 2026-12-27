@@ -1,5 +1,6 @@
 //! Glavni prozor: sidebar + sadržaj + desni panel + tanka donja traka, i prečice.
 
+use super::greeting::DayPart;
 use super::{
     artist, auth, devices, home, lyrics, menu, mini_player, notices, player_bar, player_choice,
     queue, search, settings, sidebar, soloist_setup, track_list, update,
@@ -252,6 +253,9 @@ pub struct Shell {
     setup_scrolled: Option<std::time::Instant>,
     /// Settings are to open at "About", which is at their end.
     about_wanted: bool,
+    /// Time of day the greeting on Home is for.
+    day_part: DayPart,
+    _day_part_task: gpui::Task<()>,
     _subs: Vec<Subscription>,
 }
 
@@ -323,8 +327,28 @@ impl Shell {
             settings_scroll,
             setup_scrolled: None,
             about_wanted: false,
+            day_part: DayPart::now(),
+            _day_part_task: Self::follow_day_part(cx),
             _subs: subs,
         }
+    }
+
+    /// Keeps the greeting right while the app stays open. The clock is checked often,
+    /// not awaited: the computer may sleep, or change its time zone.
+    fn follow_day_part(cx: &mut Context<Self>) -> gpui::Task<()> {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(DAY_PART_CHECK).await;
+            let updated = this.update(cx, |shell, cx| {
+                let now = DayPart::now();
+                if shell.day_part != now {
+                    shell.day_part = now;
+                    cx.notify();
+                }
+            });
+            if updated.is_err() {
+                return;
+            }
+        })
     }
 
     /// Model otvorene liste; pravi se iznova samo kad se promeni nešto vidljivo.
@@ -758,10 +782,7 @@ impl Render for Shell {
                     duckify_app::SessionStatus::LoggedIn(u) => u.display_name.clone(),
                     _ => None,
                 };
-                let greeting = name.map_or_else(
-                    || duckify_i18n::t("home.welcome"),
-                    |n| duckify_i18n::tf("home.greeting", &[("name", &n)]),
-                );
+                let greeting = self.day_part.greeting(name.as_deref());
                 let side_panel_width = if queue_open || devices_panel.is_some() {
                     m.queue_width
                 } else {
@@ -1209,6 +1230,9 @@ impl Render for Shell {
 
 /// More rows than fit in a window.
 const ROWS_BELOW: usize = 50;
+
+/// How often the time of day is checked for the greeting on Home.
+const DAY_PART_CHECK: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Pages with a virtual list, which has a scroll of its own.
 fn is_song_list(route: &Route) -> bool {

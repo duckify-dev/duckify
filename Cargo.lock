@@ -1677,6 +1677,7 @@ dependencies = [
 name = "duckify-views"
 version = "0.7.2"
 dependencies = [
+ "chrono",
  "duckify-app",
  "duckify-components",
  "duckify-domain",

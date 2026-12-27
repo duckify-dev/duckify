@@ -9,6 +9,7 @@ mod devices;
 mod dialog;
 pub mod engine;
 pub mod equalizer;
+mod greeting;
 pub mod home;
 pub mod links;
 pub mod lyrics;

@@ -46,8 +46,9 @@ more = "Prikaži još"
 
 [home]
 show_all = "Prikaži sve"
-greeting = "Zdravo, {name}"
-welcome = "Dobro došao"
+good_morning = "Dobro jutro"
+good_afternoon = "Dobar dan"
+good_evening = "Dobro veče"
 now_playing = "Sada svira"
 collection = "Tvoja kolekcija"
 saved_hint = "Sve pesme koje si sačuvao, na jednom mestu."

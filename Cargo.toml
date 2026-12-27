@@ -66,6 +66,7 @@ cpal = "0.15"
 rubato = "0.16"
 toml = "0.8"
 directories = "5"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tray-icon = { version = "0.24.2", default-features = false }
 
 [workspace.lints.rust]
