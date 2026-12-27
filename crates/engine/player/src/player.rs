@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 
 /// Posle ovoliko uzastopnih neuspešnih otvaranja plejer staje.
 pub(crate) const MAX_CONSECUTIVE_FAILURES: usize = 10;
+/// Fewer when Spotify refuses the tracks: the ones after them are hardly any different.
+const MAX_CONSECUTIVE_REFUSALS: usize = 3;
 /// UI thread must not wait indefinitely for a decoder or audio driver during exit.
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(250);
 /// "Previous" vraća na početak pesme ako je prošlo više od ovoga.
@@ -630,8 +632,15 @@ impl<O: AudioSink> Engine<O> {
                     track: track.clone(),
                     error: error.clone(),
                 });
-                if matches!(error, PlaybackError::Source(SourceError::AccessDenied(_))) {
-                    tracing::error!(%track, "playback authorization was denied; stopping instead of skipping tracks");
+                let refused = match &error {
+                    PlaybackError::Source(SourceError::AccountRefused) => true,
+                    PlaybackError::Source(SourceError::AccessDenied(_)) => {
+                        self.failures >= MAX_CONSECUTIVE_REFUSALS
+                    }
+                    _ => false,
+                };
+                if refused {
+                    tracing::error!(%track, "playback is refused; stopping instead of skipping tracks");
                     self.dispatch(Input::FatalOpenFailed(track, error));
                     return;
                 }

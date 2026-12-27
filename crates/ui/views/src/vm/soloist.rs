@@ -5,6 +5,10 @@ use duckify_i18n::{t, tf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SetupDialog {
+    /// The built-in player plays nothing for this account: "use Soloist?"
+    Suggest {
+        key_saved: bool,
+    },
     /// "Restart?", asked when the setup is still to be done after it.
     Restart,
     NeedsKey,
@@ -16,6 +20,7 @@ pub enum SetupDialog {
 /// What a dialog button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SetupAction {
+    UseSoloist,
     Restart,
     OpenSettings,
     OpenSpotify,
@@ -39,6 +44,19 @@ impl From<&SetupDialog> for SetupDialogVm {
     fn from(d: &SetupDialog) -> Self {
         let later = || Some((t("setup.later"), SetupAction::Close));
         let (title, text, cancel, primary) = match d {
+            SetupDialog::Suggest { key_saved } => {
+                let (hint, button) = if *key_saved {
+                    ("setup.suggest_ready_hint", "setup.switch")
+                } else {
+                    ("setup.suggest_hint", "setup.use_soloist")
+                };
+                (
+                    "setup.suggest",
+                    t(hint),
+                    later(),
+                    (button, SetupAction::UseSoloist),
+                )
+            }
             SetupDialog::Restart => (
                 "setup.restart",
                 t("setup.restart_hint"),
@@ -91,6 +109,16 @@ impl SoloistSetup {
 
     pub fn ask_restart(&mut self) {
         self.dialog = Some(SetupDialog::Restart);
+    }
+
+    pub fn suggest(&mut self, key_saved: bool) {
+        self.dialog = Some(SetupDialog::Suggest { key_saved });
+    }
+
+    /// There is no reason for the suggestion any more.
+    pub fn withdraw_suggestion(&mut self) {
+        self.dialog
+            .take_if(|d| matches!(d, SetupDialog::Suggest { .. }));
     }
 
     pub fn close(&mut self) {
@@ -191,8 +219,21 @@ mod tests {
     }
 
     #[test]
+    fn only_the_suggestion_is_withdrawn() {
+        let mut s = SoloistSetup::default();
+        s.suggest(false);
+        s.withdraw_suggestion();
+        assert_eq!(s.dialog(), None);
+        s.ask_restart();
+        s.withdraw_suggestion();
+        assert_eq!(s.dialog(), Some(&SetupDialog::Restart));
+    }
+
+    #[test]
     fn every_dialog_has_its_words() {
         for d in [
+            SetupDialog::Suggest { key_saved: false },
+            SetupDialog::Suggest { key_saved: true },
             SetupDialog::Restart,
             SetupDialog::NeedsKey,
             pair(),

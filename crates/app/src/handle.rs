@@ -371,6 +371,11 @@ impl AppHandle {
         let _ = self.session.send(SessionRequest::Logout);
     }
 
+    /// The user was told that the player plays nothing for this account.
+    pub fn answer_refusal(&self) {
+        self.bus.publish(Action::RefusalAnswered);
+    }
+
     pub fn dismiss_notice(&self, id: u64) {
         self.bus.publish(Action::DismissNotice(id));
     }

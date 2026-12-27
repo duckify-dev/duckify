@@ -13,6 +13,8 @@ pub enum Action {
     Session(SessionStatus),
     /// The user logged out: everything that belongs to the account goes away.
     SignedOut,
+    /// The user was told that the player plays nothing for this account.
+    RefusalAnswered,
     /// The player has stopped after a logout and holds no track any more.
     PlaybackCleared,
     SearchStarted {

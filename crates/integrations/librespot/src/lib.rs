@@ -29,6 +29,7 @@ mod error;
 mod events;
 mod http;
 mod recommendations;
+mod refusal;
 mod session;
 mod source;
 mod stream;

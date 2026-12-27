@@ -8,7 +8,9 @@ use crate::vm::{
     UpdateDialogVm, UpdatePrompt,
 };
 use crate::{EngineStatus, UpdateStatus};
-use duckify_app::{AppHandle, AppState, PlayContext, PlaybackStatus, QueueLocation, SessionStatus};
+use duckify_app::{
+    AppHandle, AppState, PlayContext, PlaybackStatus, QueueLocation, Refusal, SessionStatus,
+};
 use duckify_components::{TextField, TextFieldEvent};
 use duckify_domain::ports::OutputSelector;
 use duckify_domain::{AuthError, PlaylistId, Track, TrackId};
@@ -371,6 +373,9 @@ impl ShellVm {
         if self.state.session != state.session {
             self.session_changed(&state.session, cx);
         }
+        if self.state.refusal != state.refusal {
+            self.refusal_changed(state.refusal, cx);
+        }
         let output_changed = self.state.playback.device != state.playback.device;
         self.state = state;
         self.playing_on = playing_on(&self.state, self.playing_on.take());
@@ -433,6 +438,15 @@ impl ShellVm {
 
     // --- setup of Soloist ---
 
+    fn refusal_changed(&mut self, refusal: Refusal, cx: &Context<Self>) {
+        self.setup.withdraw_suggestion();
+        // No hook: Soloist does not run on this computer.
+        let engine = Self::engine_hook(cx).filter(|_| refusal == Refusal::Unanswered);
+        if let Some(engine) = engine {
+            self.setup.suggest(engine.key_saved());
+        }
+    }
+
     fn engine_hook(cx: &Context<Self>) -> Option<std::sync::Arc<dyn crate::EngineHook>> {
         cx.try_global::<crate::Hooks>()
             .and_then(|h| h.engine.clone())
@@ -484,7 +498,14 @@ impl ShellVm {
 
     /// A button of the setup dialog.
     pub fn setup_action(&mut self, action: SetupAction, cx: &mut Context<Self>) {
+        self.app.answer_refusal();
         match action {
+            SetupAction::UseSoloist => {
+                if let Some(engine) = Self::engine_hook(cx) {
+                    engine.select(true);
+                    cx.restart();
+                }
+            }
             SetupAction::Restart => cx.restart(),
             // The dialog stays with its instructions until Soloist is paired.
             SetupAction::OpenSpotify => Self::open_spotify(cx),

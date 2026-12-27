@@ -23,7 +23,7 @@ pub use error::AppError;
 pub use handle::AppHandle;
 pub use store::{
     reduce, Action, AppState, ArtistPage, KeptPage, ListSource, Loadable, Notice, PlaybackState,
-    PlaybackStatus, SearchState, SessionStatus, TrackList,
+    PlaybackStatus, Refusal, SearchState, SessionStatus, TrackList,
 };
 
 pub use duckify_player::{

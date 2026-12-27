@@ -20,6 +20,7 @@ pub struct AppState {
     pub session: SessionStatus,
     /// What plays now, here or on another device of the account.
     pub playback: PlaybackState,
+    pub refusal: Refusal,
     /// This computer's own playback while `playback` shows another device's.
     pub local: Option<Box<PlaybackState>>,
     pub queue: QueueSnapshot,
@@ -63,6 +64,16 @@ impl AppState {
             .as_ref()
             .and_then(|id| self.tracks.get(id))
     }
+}
+
+/// Whether the player turned out to play nothing for this account.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Refusal {
+    #[default]
+    No,
+    /// The user has not been asked about another player yet.
+    Unanswered,
+    Answered,
 }
 
 pub const MAX_NOTICES: usize = 5;

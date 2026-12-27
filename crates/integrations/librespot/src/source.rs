@@ -1,14 +1,15 @@
 //! `TrackSource`: od ID-ja pesme do dekodiranog toka.
 
 use crate::config::Bitrate;
+use crate::refusal::Refusals;
 use crate::session::SessionManager;
 use crate::stream::LibrespotPcm;
 use crate::subfile::Subfile;
 use duckify_domain::ports::{PcmStream, TrackSource};
 use duckify_domain::{SourceError, TrackId};
 use librespot_audio::{AudioDecrypt, AudioFile};
-use librespot_core::audio_key::AudioKeyError;
-use librespot_core::{Session, SpotifyId, SpotifyUri};
+use librespot_core::audio_key::{AudioKey, AudioKeyError};
+use librespot_core::{FileId, Session, SpotifyId, SpotifyUri};
 use librespot_metadata::audio::{AudioFileFormat, AudioFiles, AudioItem};
 use librespot_playback::decoder::{AudioDecoder, SymphoniaDecoder};
 use std::sync::Arc;
@@ -17,11 +18,14 @@ use symphonia::core::probe::Hint;
 
 /// Spotify Ogg fajlovi imaju sopstveno zaglavlje od ovoliko bajtova.
 const SPOTIFY_OGG_HEADER_END: u64 = 0xa7;
+/// Spotify sometimes refuses a key and gives it a moment later.
+const KEY_RETRY_AFTER: Duration = Duration::from_secs(1);
 
 pub struct LibrespotSource {
     sessions: Arc<SessionManager>,
     bitrate: Bitrate,
     runtime: tokio::runtime::Handle,
+    refusals: Refusals,
 }
 
 impl LibrespotSource {
@@ -34,6 +38,7 @@ impl LibrespotSource {
             sessions,
             bitrate,
             runtime,
+            refusals: Refusals::default(),
         }
     }
 }
@@ -46,9 +51,9 @@ impl TrackSource for LibrespotSource {
             ));
         }
         let _span = tracing::info_span!("librespot_open", track = %id).entered();
-        let stream = self
-            .runtime
-            .block_on(load(&self.sessions, self.bitrate, id))?;
+        let stream =
+            self.runtime
+                .block_on(load(&self.sessions, &self.refusals, self.bitrate, id))?;
         Ok(Box::new(stream))
     }
 }
@@ -145,8 +150,33 @@ async fn audio_item(session: &Session, id: SpotifyId) -> Result<AudioItem, Sourc
     Err(SourceError::Unavailable("no files available".into()))
 }
 
+fn is_refusal(e: &librespot_core::Error) -> bool {
+    matches!(
+        e.error.downcast_ref::<AudioKeyError>(),
+        Some(AudioKeyError::AesKey)
+    )
+}
+
+/// Asks once more after a refusal, unless this account is known to get no keys.
+async fn audio_key(
+    session: &Session,
+    refusals: &Refusals,
+    track: SpotifyId,
+    file: FileId,
+) -> Result<AudioKey, librespot_core::Error> {
+    let first = session.audio_key().request(track, file).await;
+    match first {
+        Err(e) if is_refusal(&e) && !refusals.whole_account(&session.username()) => {
+            tokio::time::sleep(KEY_RETRY_AFTER).await;
+            session.audio_key().request(track, file).await
+        }
+        other => other,
+    }
+}
+
 async fn load(
     sessions: &SessionManager,
+    refusals: &Refusals,
     bitrate: Bitrate,
     id: &TrackId,
 ) -> Result<LibrespotPcm, SourceError> {
@@ -179,14 +209,16 @@ async fn load(
     let controller = encrypted
         .get_stream_loader_controller()
         .map_err(|e| SourceError::Other(e.to_string()))?;
-    let key = match session.audio_key().request(audio_track_id, file_id).await {
-        Ok(key) => Some(key),
+    let key = match audio_key(&session, refusals, audio_track_id, file_id).await {
+        Ok(key) => {
+            refusals.got_key(&session.username());
+            Some(key)
+        }
         Err(error) => {
-            let denied = matches!(
-                error.error.downcast_ref::<AudioKeyError>(),
-                Some(AudioKeyError::AesKey)
-            );
-            if denied {
+            if is_refusal(&error) {
+                let account = session.username();
+                refusals.refused(&account, id);
+                let whole_account = refusals.whole_account(&account);
                 tracing::error!(
                     requested_track = %spotify_id,
                     key_track = %audio_track_id,
@@ -196,9 +228,13 @@ async fn load(
                     account_type = session
                         .get_user_attribute("type")
                         .unwrap_or_else(|| "unknown".to_string()),
+                    whole_account,
                     error = %error,
                     "Spotify rejected the audio-key request; refusing to decode encrypted audio"
                 );
+                if whole_account {
+                    return Err(SourceError::AccountRefused);
+                }
                 return Err(SourceError::AccessDenied(format!(
                     "Spotify refused the audio decryption key ({error})"
                 )));
