@@ -1,24 +1,20 @@
-//! Settings: what this program is, its version and where it comes from.
+//! Settings: what this program is, its version, where it comes from and its updates.
 
-use super::section_label;
+use super::settings::{group, rows};
+use crate::shell_vm::ShellVm;
+use crate::UpdateHook;
 use duckify_components::{PillButton, PillStyle};
 use duckify_i18n::{t as t_, tf};
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, Div, FontWeight};
+use gpui::{div, prelude::*, Div, Entity, FontWeight};
+use std::sync::Arc;
 
 pub const REPOSITORY: &str = "https://github.com/nikola04/duckify";
 
-pub fn render(t: &Theme) -> Div {
+pub fn render(updates: Option<&Arc<dyn UpdateHook>>, shell: &Entity<ShellVm>, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let version = tf("about.version", &[("version", &env!("CARGO_PKG_VERSION"))]);
-    div()
-        .flex()
-        .flex_col()
-        .child(
-            section_label(t, t_("about.title"))
-                .mt(m.space_8)
-                .px(m.space_3),
-        )
+    let card = rows(t)
         .child(
             div()
                 .flex()
@@ -50,4 +46,8 @@ pub fn render(t: &Theme) -> Div {
                         .on_click(|_, cx| cx.open_url(REPOSITORY)),
                 ),
         )
+        .when_some(updates, |d, updates| {
+            d.child(super::update::rows(updates, shell, t))
+        });
+    group(t, t_("about.title"), card)
 }

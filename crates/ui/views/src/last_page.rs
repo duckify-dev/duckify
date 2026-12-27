@@ -39,7 +39,8 @@ impl LastPage {
             | Route::Settings
             | Route::SettingsEqualizer
             | Route::SettingsCrossfade
-            | Route::SettingsProxy => None,
+            | Route::SettingsProxy
+            | Route::SettingsShortcuts => None,
         }
     }
 }
