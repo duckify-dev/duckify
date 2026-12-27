@@ -19,6 +19,7 @@ and the crates are `duckify-*`). This file says who does what and how to work in
 | `duckify-images` | `crates/integrations/images` | — | cover art: CDN download + disk cache (done) |
 | `duckify-net` | `crates/integrations/net` | — | network proxy from Settings, for `reqwest` and librespot (done) |
 | `duckify-update` | `crates/integrations/update` | — | new versions of Duckify: found on GitHub, verified, installed (done) |
+| `duckify-autostart` | `crates/integrations/autostart` | — | opens Duckify with the system: launch agent (macOS), `Run` key (Windows) (done) |
 | `duckify-media-keys` | `crates/integrations/media-keys` | domain | 6 (done) |
 | `duckify-theme/components/views` | `crates/ui/*` | app, domain, gpui | 5 (done) |
 | `duckify` (bin) | `bin/duckify` | everything | every phase |

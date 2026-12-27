@@ -60,6 +60,11 @@ pub struct Hooks {
     pub engine: Option<std::sync::Arc<dyn EngineHook>>,
     /// New versions of Duckify (absent = this copy does not look for them).
     pub updates: Option<std::sync::Arc<dyn UpdateHook>>,
+    /// Starting with the system (absent = this copy cannot do it).
+    pub autostart: Option<std::sync::Arc<dyn AutostartHook>>,
+    /// Duckify was started with [`BACKGROUND_ARG`] and opens no window by itself. Called
+    /// when the user opens the first one: from then on a sign-in may open the browser.
+    pub background: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     /// The state behind `engine` or `updates` changed; the window is then redrawn.
     pub hooks_changed: Option<mpsc::UnboundedReceiver<()>>,
     /// Network proxy in Settings (absent = nothing here uses the network).
@@ -202,6 +207,26 @@ pub trait UpdateHook: Send + Sync {
     fn set_automatic(&self, on: bool);
 }
 
+/// Starts Duckify in the background, without a window.
+pub const BACKGROUND_ARG: &str = "--background";
+
+/// Duckify opens in the background when the user signs in to the computer.
+pub trait AutostartHook: Send + Sync {
+    fn state(&self) -> AutostartState;
+    /// Tells the user if it does not work.
+    fn set(&self, on: bool);
+    /// Called once on the main thread, before any window opens.
+    fn interface_started(&self);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutostartState {
+    Off,
+    On,
+    /// Turned on here, but turned off in the system's settings.
+    Blocked,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateStatus {
     /// Not checked yet.
@@ -252,6 +277,8 @@ const WINDOW_MIN: (f32, f32) = (880., 560.);
 pub fn run(app: AppHandle, mut hooks: Hooks) {
     let covers = hooks.covers.take();
     let hooks_changed = hooks.hooks_changed.take();
+    let quiet = hooks.background.take();
+    let autostart = hooks.autostart.clone();
     #[cfg(target_os = "windows")]
     let activation_requests = hooks.activation_requests.take();
     let application = gpui_platform::application().with_assets(IconAssets);
@@ -271,6 +298,9 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
         Theme::with_palette(Platform::current(), Appearance::Dark, hooks.accent_palette)
             .install(cx);
         cx.set_global(hooks);
+        if let Some(autostart) = autostart {
+            autostart.interface_started();
+        }
         if let Some((covers, mut ready)) = covers {
             cx.set_global(covers);
             cx.spawn(async move |cx| {
@@ -336,6 +366,17 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
             })
             .detach();
         }
+        // Without the tray there would be no way to open the window.
+        if let Some(allow_browser) = quiet {
+            background::start(app.clone(), allow_browser, cx);
+            if cfg!(any(target_os = "macos", target_os = "windows")) {
+                // macOS brings a program that was started directly to the front, also
+                // without a window. This gives the front back; activating undoes it.
+                #[cfg(target_os = "macos")]
+                cx.hide();
+                return;
+            }
+        }
         open_main_window(app.clone(), cx).detach_and_log_err(cx);
         cx.activate(true);
     });
@@ -346,6 +387,10 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
 fn restart_into_update(cx: &mut App) {
     let updates = cx.try_global::<Hooks>().and_then(|h| h.updates.clone());
     if updates.is_some_and(|u| u.status() == UpdateStatus::Installed) {
+        // An update found while Duckify is in the background does not bring it up.
+        if cx.windows().is_empty() {
+            cx.set_restart_arguments(vec![BACKGROUND_ARG.into()]);
+        }
         cx.restart();
     }
 }
@@ -384,6 +429,7 @@ fn open_main_window(
     app: AppHandle,
     cx: &mut App,
 ) -> gpui::Task<gpui::Result<gpui::WindowHandle<Shell>>> {
+    background::end(&app, cx);
     let options = window_options(Platform::current(), cx);
     #[cfg(target_os = "windows")]
     let on_window_handle = cx

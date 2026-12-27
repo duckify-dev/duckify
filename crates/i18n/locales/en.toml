@@ -421,6 +421,12 @@ check_failed = "Could not check for updates"
 found = "{version} is out"
 show = "Update"
 
+[autostart]
+title = "Open in the background at startup"
+blocked = "It is turned off in Task Manager or in Windows settings. Turn it on here to change that."
+blocked_macos = "It is turned off in System Settings, under Login Items. Turn it on here to open them."
+not_changed = "Starting with the computer was not changed: {error}"
+
 [about]
 title = "About"
 version = "Version {version}"

@@ -288,6 +288,7 @@ pub fn render(
     engine_mark: super::soloist_setup::Mark,
     proxy: Option<std::sync::Arc<dyn crate::ProxyHook>>,
     updates: Option<std::sync::Arc<dyn crate::UpdateHook>>,
+    autostart: Option<std::sync::Arc<dyn crate::AutostartHook>>,
 ) -> gpui::AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let muted = |s: String| div().text_color(c.text_muted).child(s);
@@ -456,6 +457,7 @@ pub fn render(
         .child(row(t, &t_("settings.color_palette"), palette_select))
         .child(row(t, &t_("settings.dark_mode"), theme_switch))
         .child(row(t, &t_("settings.language"), lang_select))
+        .children(autostart.map(|a| super::autostart::entry(&a, t)))
         .child(
             section_label(t, t_("settings.sound"))
                 .mt(m.space_8)

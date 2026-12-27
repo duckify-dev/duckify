@@ -23,6 +23,7 @@ duckify-images.workspace = true
 duckify-lyrics.workspace = true
 duckify-net.workspace = true
 duckify-update.workspace = true
+duckify-autostart.workspace = true
 duckify-media-keys.workspace = true
 # GPUI interfejs.
 duckify-views.workspace = true

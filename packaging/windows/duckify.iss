@@ -49,6 +49,8 @@ Type: files; Name: "{app}\Duckify.old.exe"
 const
   // Held while Duckify runs (bin/duckify/src/instance.rs).
   RunningMutex = 'Local\Duckify.SingleInstance';
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  RunApprovedKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
 
 // CloseApplications is only for Setup. A running Duckify, also one that is only in the
 // tray, keeps its files and Soloist open and would write some of them again.
@@ -61,10 +63,26 @@ begin
       mbError, MB_OKCANCEL, IDCANCEL) = IDOK;
 end;
 
+// "Open in the background at startup" (crates/integrations/autostart). Another copy of
+// Duckify, for example one from the zip, keeps its own.
+procedure RemoveAutostart;
+var
+  Command: String;
+begin
+  if RegQueryStringValue(HKEY_CURRENT_USER, RunKey, 'Duckify', Command)
+    and (Pos(Lowercase(ExpandConstant('"{app}\{#AppExeName}"')), Lowercase(Command)) = 1) then
+  begin
+    RegDeleteValue(HKEY_CURRENT_USER, RunKey, 'Duckify');
+    RegDeleteValue(HKEY_CURRENT_USER, RunApprovedKey, 'Duckify');
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   ResultCode: Integer;
 begin
+  if CurUninstallStep = usUninstall then
+    RemoveAutostart;
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
   begin
     if MsgBox(

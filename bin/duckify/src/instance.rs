@@ -22,8 +22,11 @@ const EVENT_OPEN_RETRIES: usize = 20;
 const EVENT_OPEN_RETRY_DELAY: Duration = Duration::from_millis(50);
 
 /// Returns `None` when another Duckify process already owns the named mutex.
-/// A secondary process signals the primary instance before returning.
-pub(crate) fn acquire() -> io::Result<Option<(SingleInstance, mpsc::UnboundedReceiver<()>)>> {
+/// A secondary process signals the primary instance before returning, if it is to `show`
+/// its window.
+pub(crate) fn acquire(
+    show: bool,
+) -> io::Result<Option<(SingleInstance, mpsc::UnboundedReceiver<()>)>> {
     let mutex_name: Vec<u16> = MUTEX_NAME.encode_utf16().chain(Some(0)).collect();
     unsafe { SetLastError(0) };
     // Win32 reads `name` only during this call; the vector includes its NUL terminator.
@@ -34,7 +37,9 @@ pub(crate) fn acquire() -> io::Result<Option<(SingleInstance, mpsc::UnboundedRec
 
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         unsafe { CloseHandle(mutex) };
-        notify_existing_instance();
+        if show {
+            notify_existing_instance();
+        }
         return Ok(None);
     }
 

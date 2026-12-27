@@ -53,6 +53,7 @@ pub(crate) struct TokenManager {
     flight: Mutex<()>,
     port: u16,
     proxy: Option<String>,
+    may_open_browser: Arc<AtomicBool>,
     events: Arc<Events>,
     /// "Login not saved" was already reported in this run.
     save_warned: AtomicBool,
@@ -107,6 +108,7 @@ impl TokenManager {
             flight: Mutex::new(()),
             port: config.redirect_port,
             proxy: config.proxy.clone(),
+            may_open_browser: config.may_open_browser.clone(),
             events,
             save_warned: AtomicBool::new(false),
             cleared: AtomicU64::new(0),
@@ -125,17 +127,18 @@ impl TokenManager {
         let this = self.clone();
         match to_the_end(async move { this.saved().await }).await {
             Ok(Some(t)) => return Ok(t),
-            Ok(None) => tracing::info!(key = self.secret_key, "no saved login, opening browser"),
+            Ok(None) => tracing::info!(key = self.secret_key, "no saved login"),
             Err(AuthError::InvalidCredentials) => {
-                tracing::warn!(
-                    key = self.secret_key,
-                    "saved login was rejected, opening browser"
-                )
+                tracing::warn!(key = self.secret_key, "saved login was rejected")
             }
             Err(e) => {
                 tracing::warn!(key = self.secret_key, error = %e, "saved login not refreshed");
                 return Err(e);
             }
+        }
+        if !self.may_open_browser.load(Ordering::SeqCst) {
+            tracing::info!("not opening the browser from the background");
+            return Err(AuthError::Cancelled);
         }
         let _flight = self.flight.lock().await;
         let request = browser::Login {
@@ -402,6 +405,15 @@ mod tests {
         assert_eq!(*log.lock().unwrap(), [AuthEvent::NotSaved]);
         assert!(m.valid().await.is_ok());
         assert!(m.clear().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn login_from_the_background_does_not_open_the_browser() {
+        let config = LibrespotConfig::default();
+        config.may_open_browser.store(false, Ordering::SeqCst);
+        let m = TokenManager::for_session(&config, Arc::new(Mem::default()), Arc::default());
+        let end = Arc::new(m).obtain().await;
+        assert!(matches!(end, Err(AuthError::Cancelled)));
     }
 
     /// Regression: a search typed over while the token was being refreshed dropped the

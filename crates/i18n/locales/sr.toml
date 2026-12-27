@@ -422,6 +422,12 @@ check_failed = "Provera ažuriranja nije uspela"
 found = "Izašla je {version}"
 show = "Ažuriraj"
 
+[autostart]
+title = "Pokreni u pozadini kad se uključi računar"
+blocked = "Isključeno je u Task Manager-u ili u podešavanjima Windows-a. Uključi ga ovde da to promeniš."
+blocked_macos = "Isključeno je u podešavanjima sistema, u delu Login Items. Uključi ga ovde da ih otvoriš."
+not_changed = "Pokretanje sa računarom nije promenjeno: {error}"
+
 [about]
 title = "O aplikaciji"
 version = "Verzija {version}"
