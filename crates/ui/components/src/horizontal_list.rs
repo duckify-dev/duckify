@@ -8,12 +8,12 @@
 //! A plain wheel still scrolls the page. Shift + wheel arrives from macOS and
 //! Windows as sideways scrolling, so it needs nothing here.
 
-use crate::{Icon, IconName};
+use crate::{DragScroll, Icon, IconName};
 use duckify_theme::{ActiveTheme, Theme};
 use gpui::{
-    canvas, div, point, prelude::*, px, AnyElement, App, DispatchPhase, Div, ElementId, Entity,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, ScrollHandle,
-    Stateful, Window,
+    canvas, div, point, prelude::*, px, AnyElement, App, Axis, DispatchPhase, Div, ElementId,
+    Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
+    ScrollHandle, Stateful, Window,
 };
 use std::time::Instant;
 
@@ -141,6 +141,7 @@ pub struct HorizontalList {
     gap: Pixels,
     padding: Pixels,
     arrow_center: Option<Pixels>,
+    card_drag: bool,
     children: Vec<AnyElement>,
 }
 
@@ -151,6 +152,7 @@ impl HorizontalList {
             gap: Pixels::ZERO,
             padding: Pixels::ZERO,
             arrow_center: None,
+            card_drag: false,
             children: Vec::new(),
         }
     }
@@ -171,6 +173,12 @@ impl HorizontalList {
     /// middle of the covers (without it, the middle of the row).
     pub fn arrow_center(mut self, y: Pixels) -> Self {
         self.arrow_center = Some(y);
+        self
+    }
+
+    /// One of the row's cards is being dragged: near the ends the row scrolls.
+    pub fn card_drag(mut self, dragging: bool) -> Self {
+        self.card_drag = dragging;
         self
     }
 }
@@ -335,6 +343,10 @@ impl RenderOnce for HorizontalList {
             .child(drag)
             .child(row)
             .child(release)
+            .when(self.card_drag, |d| {
+                let handle = &state.read(cx).scroll;
+                d.child(DragScroll::new("drag-scroll", handle, Axis::Horizontal))
+            })
             .when(left, |d| {
                 d.child(arrow(Side::Left, self.arrow_center, &state, t))
             })

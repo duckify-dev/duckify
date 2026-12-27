@@ -137,6 +137,9 @@ impl SidebarVm {
             Loadable::Loading | Loadable::NotLoaded => (Vec::new(), true, None),
             Loadable::Failed(e) => (Vec::new(), false, Some(e.clone())),
         };
+        // The library follows the user's own order.
+        let mut ordered: Vec<&PlaylistEntry> = playlists.iter().collect();
+        layout.sort(&mut ordered, |p| &p.id);
         let mut library = vec![LibraryEntry::Saved {
             selected: *route == Route::Saved,
         }];
@@ -145,17 +148,17 @@ impl SidebarVm {
                 id: f.id,
                 name: f.name.clone(),
                 open: f.open,
-                // Spotify's order inside a folder too; deleted playlists drop out.
-                children: playlists
+                // Playlists deleted on Spotify drop out.
+                children: ordered
                     .iter()
                     .filter(|p| p.folder == Some(f.id))
-                    .cloned()
+                    .map(|p| (*p).clone())
                     .collect(),
             }
         }));
         library.extend(
-            playlists
-                .iter()
+            ordered
+                .into_iter()
                 .filter(|p| p.folder.is_none())
                 .cloned()
                 .map(LibraryEntry::Playlist),
@@ -216,6 +219,32 @@ mod tests {
         );
         assert!(vm.playlists[1].selected && !vm.playlists[0].selected);
         assert_eq!(vm.nav.len(), 3);
+    }
+
+    #[test]
+    fn the_library_follows_the_users_order() {
+        let mut s = AppState::default();
+        let all = ["p1", "p2", "p3"].map(|id| fake_playlist(id, id));
+        s.library.playlists = Loadable::Loaded(all.to_vec());
+        let mut layout = LibraryLayout::default();
+        let first = super::super::PlaylistPlace {
+            folder: None,
+            before: Some(PlaylistId::new("p1")),
+        };
+        let shown = all.map(|p| p.id);
+        layout.place_playlist(&PlaylistId::new("p3"), &first, shown);
+        let vm = SidebarVm::from_state(&s, &Route::Home, false, &layout);
+        let library: Vec<_> = vm
+            .library
+            .iter()
+            .filter_map(|e| match e {
+                LibraryEntry::Playlist(p) => Some(p.id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(library, ["p3", "p1", "p2"]);
+        // "For you" and the menus keep Spotify's order.
+        assert_eq!(vm.playlists[0].id.as_str(), "p1");
     }
 
     #[test]

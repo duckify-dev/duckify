@@ -1,18 +1,23 @@
 //! Home: a greeting, a large hero card (what plays now, or Liked Songs), a row
 //! of large playlist cards, and the library as a horizontal strip (Liked Songs,
-//! folders, playlists). Playlists drag onto folders; right click opens menus.
+//! folders, playlists). Playlists drag to another place or onto folders; right
+//! click opens menus.
 
 use super::{links, load_failed, loading_indicator};
 use crate::shell_vm::{MenuKind, ShellVm};
-use crate::vm::{ArtistCard, LibraryEntry, PlaylistEntry, Route, SidebarVm};
-use duckify_components::{
-    Cover, HorizontalList, Icon, IconButton, IconName, PillButton, PillStyle, TextField,
+use crate::vm::{
+    ArtistCard, DragOver, LibraryEntry, PlaylistDrag, PlaylistEntry, PlaylistPlace, Route,
+    SidebarVm,
 };
-use duckify_domain::{ArtistRef, PlaylistId};
-use duckify_theme::{ActiveTheme, Theme};
+use duckify_components::{
+    drag_hover, Cover, DragPreview, DropSlot, HorizontalList, Icon, IconButton, IconName,
+    PillButton, PillStyle, TextField,
+};
+use duckify_domain::ArtistRef;
+use duckify_theme::Theme;
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Div, Entity,
-    FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful, Window,
+    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Div, Entity,
+    FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful,
 };
 
 /// Height of the hero card.
@@ -23,6 +28,9 @@ const FEATURE: Pixels = px(210.);
 const FEATURE_COUNT: usize = 10;
 /// Cover of a library strip card.
 pub(super) const TILE: Pixels = px(148.);
+
+/// Size of a dragged card: smaller, so that the gap shows around it.
+const PREVIEW_SCALE: f32 = 0.8;
 
 /// What the hero card shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,31 +49,36 @@ pub enum Hero {
     Saved,
 }
 
-/// A playlist being dragged on the home screen.
-#[derive(Clone)]
-pub struct DraggedPlaylist {
-    pub id: PlaylistId,
-    pub name: SharedString,
+/// Marks the drag as one of a playlist; [`ShellVm`] knows which one and where to.
+struct PlaylistDragMark;
+
+/// Tells the shell while the dragged playlist is over (or not over) something.
+fn on_playlist_drag(
+    shell: &Entity<ShellVm>,
+    what: impl Fn(bool) -> Option<DragOver> + 'static,
+) -> impl IntoElement {
+    let shell = shell.clone();
+    drag_hover(move |over, window, cx| {
+        let Some(what) = what(over) else { return };
+        let drag = shell.read(cx).playlist_drag();
+        if drag.is_some_and(|d| d.moved(&what) != *d) {
+            let shell = shell.clone();
+            window.on_next_frame(move |_, cx| {
+                shell.update(cx, |s, cx| s.drag_playlist_over(&what, cx));
+            });
+        }
+    })
 }
 
-/// What follows the pointer while a playlist is dragged.
-struct DragPreview(SharedString);
-
-impl Render for DragPreview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = cx.theme();
-        let (c, m) = (t.colors, t.metrics.clone());
-        div()
-            .px(m.space_4)
-            .py(m.space_2)
-            .rounded(m.radius_lg)
-            .bg(c.card_hover)
-            .border_1()
-            .border_color(c.separator)
-            .text_size(m.text_small)
-            .text_color(c.text)
-            .child(self.0.clone())
-    }
+/// The section of the library: a playlist let go anywhere in it lands in the gap.
+fn library_section(title: Div, body: impl IntoElement, shell: &Entity<ShellVm>, t: &Theme) -> Div {
+    let drop = shell.clone();
+    section(title, body, t)
+        .relative()
+        .child(on_playlist_drag(shell, |over| {
+            (!over).then_some(DragOver::Outside)
+        }))
+        .on_drop(move |_: &PlaylistDragMark, _, cx| drop.update(cx, |s, cx| s.drop_playlist(cx)))
 }
 
 /// A rounded section panel with a title row.
@@ -499,33 +512,194 @@ pub(super) fn tile_title(text: impl Into<SharedString>, t: &Theme) -> AnyElement
         .into_any_element()
 }
 
-fn playlist_tile(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
-    let m = t.metrics.clone();
-    let (open, menu) = (shell.clone(), shell.clone());
-    let (id, id2) = (p.id.clone(), p.id.clone());
-    let drag = DraggedPlaylist {
-        id: p.id.clone(),
-        name: p.name.clone().into(),
-    };
+/// A playlist card without what the pointer does with it.
+fn playlist_card(p: &PlaylistEntry, t: &Theme) -> Stateful<Div> {
     tile(
         SharedString::from(format!("lib-pl-{}", p.id)),
         Cover::new(p.id.to_string(), TILE)
             .url(p.cover_url_large.clone())
-            .radius(m.radius_lg),
+            .radius(t.metrics.radius_lg),
         tile_title(p.name.clone(), t),
         p.subtitle.clone(),
         p.selected,
         t,
     )
-    .on_click(move |_, _, cx| open.update(cx, |s, cx| s.navigate(Route::Playlist(id.clone()), cx)))
-    .on_mouse_down(MouseButton::Right, move |e, _, cx| {
-        let pos = e.position;
-        menu.update(cx, |s, cx| {
-            s.open_menu(MenuKind::Playlist(id2.clone()), pos, cx)
+}
+
+/// A playlist card. `place` is where it stands, `landing` where a playlist
+/// dragged over it would land.
+fn playlist_tile(
+    p: &PlaylistEntry,
+    place: PlaylistPlace,
+    landing: PlaylistPlace,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> AnyElement {
+    let m = t.metrics.clone();
+    let (open, menu, drag) = (shell.clone(), shell.clone(), shell.clone());
+    let (id, id2) = (p.id.clone(), p.id.clone());
+    let dragged = p.clone();
+    playlist_card(p, t)
+        .relative()
+        .child(on_playlist_drag(shell, move |over| {
+            over.then(|| DragOver::Place(landing.clone()))
+        }))
+        .on_click(move |_, _, cx| {
+            open.update(cx, |s, cx| s.navigate(Route::Playlist(id.clone()), cx))
+        })
+        .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+            let pos = e.position;
+            menu.update(cx, |s, cx| {
+                s.open_menu(MenuKind::Playlist(id2.clone()), pos, cx)
+            });
+        })
+        .on_drag(PlaylistDragMark, move |_, held_at, _, cx| {
+            let p = &dragged;
+            drag.update(cx, |s, cx| {
+                s.start_playlist_drag(p.id.clone(), place.clone(), cx)
+            });
+            cx.new(|_| {
+                DragPreview::tile(p.name.clone(), TILE + m.space_3 * 2., TILE)
+                    .cover(p.id.to_string(), p.cover_url_large.clone())
+                    .cover_radius(m.radius_lg)
+                    .subtitle(p.subtitle.clone())
+                    .scaled(PREVIEW_SCALE, held_at)
+            })
+        })
+        .into_any_element()
+}
+
+/// The gap where the dragged playlist would land. The unseen card in it gives it
+/// the size of a card.
+fn playlist_gap(p: &PlaylistEntry, quiet: bool, t: &Theme) -> AnyElement {
+    div()
+        .relative()
+        .flex_none()
+        .child(playlist_card(p, t).invisible())
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .child(DropSlot::new(None, None, t.metrics.radius_inner).quiet(quiet)),
+        )
+        .into_any_element()
+}
+
+/// Lays out the playlist cards of the library in the order they are shown.
+struct Playlists<'a> {
+    /// The drag, and the playlist it moves.
+    drag: Option<(&'a PlaylistDrag, &'a PlaylistEntry)>,
+    /// The gap is behind the cards still to come.
+    gap_passed: bool,
+    shell: &'a Entity<ShellVm>,
+    t: &'a Theme,
+}
+
+impl<'a> Playlists<'a> {
+    fn new(vm: &'a SidebarVm, shell: &'a Entity<ShellVm>, t: &'a Theme, cx: &'a App) -> Self {
+        let drag = shell.read(cx).playlist_drag().and_then(|d| {
+            let dragged = vm.playlists.iter().find(|p| p.id == *d.id())?;
+            Some((d, dragged))
         });
-    })
-    .on_drag(drag, |d, _, _, cx| cx.new(|_| DragPreview(d.name.clone())))
-    .into_any_element()
+        Self {
+            drag,
+            gap_passed: false,
+            shell,
+            t,
+        }
+    }
+
+    /// The gap is among the playlists of this folder (`None` = top level).
+    fn gap_in(&self, folder: Option<u64>) -> bool {
+        self.drag.is_some_and(|(d, _)| d.gap().folder == folder)
+    }
+
+    /// The dragged playlist would go into this closed folder.
+    fn goes_into(&self, folder: u64) -> bool {
+        self.drag
+            .is_some_and(|(d, _)| d.into_folder() == Some(folder))
+    }
+
+    /// The first place in a folder.
+    fn first_in(&self, folder: u64, children: &[PlaylistEntry]) -> PlaylistPlace {
+        let dragged = self.drag.map(|(d, _)| d.id());
+        PlaylistPlace {
+            folder: Some(folder),
+            before: children
+                .iter()
+                .map(|p| &p.id)
+                .find(|id| Some(*id) != dragged)
+                .cloned(),
+        }
+    }
+
+    /// Cards of one folder (`None` = top level): the dragged playlist is left out,
+    /// and the gap is where it would land.
+    fn cards(&mut self, folder: Option<u64>, playlists: &[&PlaylistEntry]) -> Vec<AnyElement> {
+        let place = |before: Option<&&PlaylistEntry>| PlaylistPlace {
+            folder,
+            before: before.map(|p| p.id.clone()),
+        };
+        let gap = self.drag.filter(|_| self.gap_in(folder));
+        let gap_card = |(d, p): (&PlaylistDrag, &PlaylistEntry)| {
+            playlist_gap(p, d.into_folder().is_some(), self.t)
+        };
+        let shown: Vec<&PlaylistEntry> = playlists
+            .iter()
+            .copied()
+            .filter(|p| self.drag.map(|(d, _)| d.id()) != Some(&p.id))
+            .collect();
+        // Without a drag `shown` is the whole list, so the next card is right.
+        let gap_at = gap.map(|(d, _)| {
+            let before = d.gap().before.as_ref();
+            shown
+                .iter()
+                .position(|p| Some(&p.id) == before)
+                .unwrap_or(shown.len())
+        });
+        let mut out = Vec::with_capacity(shown.len() + 1);
+        for (i, p) in shown.iter().enumerate() {
+            if gap_at == Some(i) {
+                out.extend(gap.map(gap_card));
+                self.gap_passed = true;
+            }
+            let after = place(shown.get(i + 1));
+            // The card makes room towards the gap, so the new gap opens right
+            // under the pointer and stays there.
+            let landing = if self.gap_passed {
+                after.clone()
+            } else {
+                place(Some(p))
+            };
+            out.push(playlist_tile(p, after, landing, self.shell, self.t));
+        }
+        if gap_at == Some(shown.len()) {
+            out.extend(gap.map(gap_card));
+            self.gap_passed = true;
+        }
+        out
+    }
+
+    /// Space after the last card of a folder (`None` = top level), during a drag:
+    /// puts the playlist last there. With no cards it is as large as one.
+    fn tail(&self, folder: Option<u64>, empty: bool) -> Option<AnyElement> {
+        self.drag?;
+        let last = DragOver::Place(PlaylistPlace {
+            folder,
+            before: None,
+        });
+        Some(
+            div()
+                .relative()
+                .flex_1()
+                .self_stretch()
+                .when(empty, |d| d.min_w(TILE).min_h(TILE))
+                .child(on_playlist_drag(self.shell, move |over| {
+                    over.then(|| last.clone())
+                }))
+                .into_any_element(),
+        )
+    }
 }
 
 fn artist_tile(a: &ArtistCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
@@ -584,12 +758,22 @@ fn folder_tiles(
     children: &[PlaylistEntry],
     rename: Option<&Entity<TextField>>,
     wrap: bool,
+    playlists: &mut Playlists,
     shell: &Entity<ShellVm>,
     t: &Theme,
 ) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
-    let (toggle, menu, drop) = (shell.clone(), shell.clone(), shell.clone());
-    let accent = c.selected;
+    let (toggle, menu) = (shell.clone(), shell.clone());
+    let takes_it = playlists.goes_into(id);
+    // An open folder shows where in it the playlist would land.
+    let first = playlists.first_in(id, children);
+    let over_empty = DragOver::Place(first.clone());
+    let over_card = move |over: bool| match (open, over) {
+        (true, true) => Some(DragOver::Place(first.clone())),
+        (true, false) => None,
+        (false, true) => Some(DragOver::Folder(id)),
+        (false, false) => Some(DragOver::LeftFolder(id)),
+    };
     let title: AnyElement = match rename {
         Some(field) => {
             // Clicking elsewhere keeps what was typed.
@@ -643,14 +827,20 @@ fn folder_tiles(
         let pos = e.position;
         menu.update(cx, |s, cx| s.open_menu(MenuKind::Folder(id), pos, cx));
     })
-    .drag_over::<DraggedPlaylist>(move |s, _, _, _| s.bg(accent))
-    .on_drop(move |d: &DraggedPlaylist, _, cx| {
-        cx.stop_propagation();
-        drop.update(cx, |s, cx| s.move_playlist(d.id.clone(), Some(id), cx))
-    });
+    .relative()
+    .when(takes_it, |d| {
+        let mark = DropSlot::new(None, None, m.radius_inner);
+        d.child(div().absolute().inset_0().child(mark))
+    })
+    .child(on_playlist_drag(shell, over_card));
     if !open {
         return card.into_any_element();
     }
+    let takes_it = playlists.gap_in(Some(id));
+    let cards = playlists.cards(Some(id), &children.iter().collect::<Vec<_>>());
+    let tail = playlists
+        .tail(Some(id), false)
+        .filter(|_| !cards.is_empty());
     div()
         .flex()
         .flex_none()
@@ -658,21 +848,27 @@ fn folder_tiles(
         // In the full library grid an open folder takes a whole row and wraps.
         .when(wrap, |d| d.w_full().flex_wrap())
         .rounded(m.radius_inner)
-        .bg(c.hover)
+        .bg(if takes_it { c.selected } else { c.hover })
         .child(card)
-        .children(children.iter().map(|p| playlist_tile(p, shell, t)))
-        .when(children.is_empty(), |d| {
+        .when(cards.is_empty(), |d| {
             d.child(
                 div()
+                    .relative()
                     .flex()
+                    .flex_1()
                     .items_center()
                     .h(TILE)
                     .px(m.space_6)
                     .text_size(m.text_small)
                     .text_color(c.text_muted)
-                    .child(duckify_i18n::t("home.folder_empty")),
+                    .child(duckify_i18n::t("home.folder_empty"))
+                    .child(on_playlist_drag(shell, move |over| {
+                        over.then(|| over_empty.clone())
+                    })),
             )
         })
+        .children(cards)
+        .children(tail)
         .into_any_element()
 }
 
@@ -686,6 +882,7 @@ pub fn render(
     shell: &Entity<ShellVm>,
     t: &Theme,
     available_width: Pixels,
+    cx: &App,
 ) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
 
@@ -720,19 +917,12 @@ pub fn render(
         .arrow_center(tile_arrows)
         .children(artists.iter().map(|a| artist_tile(a, shell, t)));
 
-    let root_drop = shell.clone();
-    let strip = div()
-        .child(
-            HorizontalList::new("home-library")
-                .gap(m.space_2)
-                .padding(m.space_4)
-                .arrow_center(tile_arrows)
-                .children(library_items(vm, rename, false, shell, t)),
-        )
-        // Dropped anywhere outside a folder: back to the top level.
-        .on_drop(move |d: &DraggedPlaylist, _, cx| {
-            root_drop.update(cx, |s, cx| s.move_playlist(d.id.clone(), None, cx))
-        });
+    let strip = HorizontalList::new("home-library")
+        .gap(m.space_2)
+        .padding(m.space_4)
+        .arrow_center(tile_arrows)
+        .card_drag(shell.read(cx).playlist_drag().is_some())
+        .children(library_items(vm, rename, false, shell, t, cx));
 
     let all = shell.clone();
     let library_title = library_header(vm, None, shell, t).child(
@@ -778,7 +968,12 @@ pub fn render(
                 t,
             ))
         })
-        .child(section(library_title, status(div()).child(strip), t))
+        .child(library_section(
+            library_title,
+            status(div()).child(strip),
+            shell,
+            t,
+        ))
 }
 
 /// Liked Songs, folders and top-level playlists as cards.
@@ -788,29 +983,38 @@ fn library_items(
     wrap: bool,
     shell: &Entity<ShellVm>,
     t: &Theme,
+    cx: &App,
 ) -> Vec<AnyElement> {
-    vm.library
-        .iter()
-        .map(|e| match e {
-            LibraryEntry::Saved { selected } => saved_tile(*selected, shell, t),
+    let mut playlists = Playlists::new(vm, shell, t, cx);
+    let mut top_level = Vec::new();
+    let mut out = Vec::new();
+    for e in &vm.library {
+        match e {
+            LibraryEntry::Saved { selected } => out.push(saved_tile(*selected, shell, t)),
             LibraryEntry::Folder {
                 id,
                 name,
                 open,
                 children,
-            } => folder_tiles(
+            } => out.push(folder_tiles(
                 *id,
                 name,
                 *open,
                 children,
                 rename.filter(|(r, _)| r == id).map(|(_, f)| f),
                 wrap,
+                &mut playlists,
                 shell,
                 t,
-            ),
-            LibraryEntry::Playlist(p) => playlist_tile(p, shell, t),
-        })
-        .collect()
+            )),
+            LibraryEntry::Playlist(p) => top_level.push(p),
+        }
+    }
+    let cards = playlists.cards(None, &top_level);
+    let tail = playlists.tail(None, cards.is_empty());
+    out.extend(cards);
+    out.extend(tail);
+    out
 }
 
 /// "Library (n)" with the create button.
@@ -851,19 +1055,16 @@ pub fn render_library(
     rename: Option<(u64, &Entity<TextField>)>,
     shell: &Entity<ShellVm>,
     t: &Theme,
+    cx: &App,
 ) -> impl IntoElement {
     let m = t.metrics.clone();
-    let root_drop = shell.clone();
     let grid = div()
         .flex()
         .flex_wrap()
         .items_start()
         .gap(m.space_2)
         .px(m.space_4)
-        .children(library_items(vm, rename, true, shell, t))
-        .on_drop(move |d: &DraggedPlaylist, _, cx| {
-            root_drop.update(cx, |s, cx| s.move_playlist(d.id.clone(), None, cx))
-        });
+        .children(library_items(vm, rename, true, shell, t, cx));
     let body = if vm.loading {
         div().child(loading_indicator(t, "library-loading"))
     } else if vm.error.is_some() {
@@ -877,9 +1078,10 @@ pub fn render_library(
         .flex_col()
         .px(m.space_6)
         .pt(m.space_3)
-        .child(section(
+        .child(library_section(
             library_header(vm, Some("library-page-create"), shell, t),
             body,
+            shell,
             t,
         ))
 }
