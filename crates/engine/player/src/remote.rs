@@ -399,6 +399,11 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                     self.emit_queue();
                 }
             }
+            PlayerCommand::MoveInQueue { from, to } => {
+                if self.queue.move_to(from, to) {
+                    self.emit_queue();
+                }
+            }
         }
     }
 

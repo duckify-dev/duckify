@@ -179,7 +179,7 @@ player/src/
 ├─ command.rs      # PlayerCommand (Command pattern)
 ├─ event.rs        # PlayerEvent
 ├─ state.rs        # PlayerState + transition() (State pattern)
-├─ queue.rs        # Queue, history, "play next"
+├─ queue.rs        # Queue, history, "play next", moving songs
 ├─ policy/
 │  ├─ shuffle.rs   # trait ShuffleStrategy
 │  └─ repeat.rs    # enum RepeatMode

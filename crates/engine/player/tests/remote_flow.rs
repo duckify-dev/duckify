@@ -8,7 +8,7 @@ use duckify_domain::testing::FakeSink;
 use duckify_domain::{AudioFormat, AudioQuality, SourceError, TrackId};
 use duckify_player::{
     Elsewhere, PlayContext, Player, PlayerCommand, PlayerConfig, PlayerEvent, PlayerState,
-    QueueItem, RepeatMode,
+    QueueItem, QueueLocation, QueueSection, QueueSlot, RepeatMode,
 };
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -1011,4 +1011,30 @@ fn restart_of_the_player_does_not_concern_another_device() {
     phone_near_end(&r);
     fed(&r, "x");
     r.silent();
+}
+
+#[test]
+fn a_moved_track_plays_next_here_and_on_the_other_device() {
+    let to = |section, index| QueueSlot { section, index };
+    let moved = |index, t| QueueLocation::Context {
+        index,
+        track_id: id(t),
+    };
+    let r = rig();
+    r.play(&["a", "b", "c", "d"]);
+    r.start("a");
+    r.player.send(PlayerCommand::MoveInQueue {
+        from: moved(1, "c"),
+        to: to(QueueSection::Context, 0),
+    });
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("c")));
+
+    let r = queue_on_the_phone(&["a", "b", "c", "d"], RepeatMode::Off);
+    r.player.send(PlayerCommand::MoveInQueue {
+        from: moved(2, "d"),
+        to: to(QueueSection::Manual, 0),
+    });
+    phone_near_end(&r);
+    fed(&r, "d");
 }

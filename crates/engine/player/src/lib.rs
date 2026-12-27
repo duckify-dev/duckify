@@ -20,7 +20,7 @@ mod remote;
 mod smart;
 pub mod state;
 
-pub use command::{PlayContext, PlayerCommand, QueueItem, QueueLocation};
+pub use command::{PlayContext, PlayerCommand, QueueItem, QueueLocation, QueueSection, QueueSlot};
 pub use event::{Elsewhere, PlayerEvent, QueueSnapshot};
 pub use player::{Player, PlayerConfig, PlayerHandle};
 pub use policy::repeat::RepeatMode;

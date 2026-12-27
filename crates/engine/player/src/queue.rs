@@ -4,7 +4,7 @@
 //! ručni red (`up_next`, ima prednost), predloge koji se puštaju kad kontekst
 //! ponestane (`suggested`) i istoriju.
 
-use crate::command::{PlayContext, QueueItem, QueueLocation};
+use crate::command::{PlayContext, QueueItem, QueueLocation, QueueSection, QueueSlot};
 use crate::event::QueueSnapshot;
 use crate::policy::repeat::RepeatMode;
 use crate::policy::shuffle::{shuffle_fresh, ShuffleMode, ShuffleStrategy};
@@ -330,52 +330,109 @@ impl Queue {
     /// Uklanja jednu stavku iz snapshot reda. Identifikator sprečava da zastareo
     /// meni ukloni drugu pesmu ako se red promenio dok je meni bio otvoren.
     pub fn remove(&mut self, location: QueueLocation) -> bool {
-        match location {
+        self.take(&location).is_some()
+    }
+
+    /// Moves an upcoming song; one that goes to another list becomes a part of it.
+    /// `false` (and no change) if the queue is another one than when it was grabbed.
+    pub fn move_to(&mut self, from: QueueLocation, to: QueueSlot) -> bool {
+        if from.slot() == to {
+            return false;
+        }
+        if let (QueueLocation::Context { index, track_id }, QueueSection::Context) =
+            (&from, to.section)
+        {
+            // Only the order changes: without shuffle the list is again as it was.
+            let Some(position) = self.context_position(*index, track_id) else {
+                return false;
+            };
+            let item = self.order.remove(position);
+            let target = (self.upcoming_start() + to.index).min(self.order.len());
+            self.order.insert(target, item);
+            self.move_history(|p| {
+                Some(match p {
+                    p if p == position => target,
+                    p => {
+                        let p = p - usize::from(p > position);
+                        p + usize::from(p >= target)
+                    }
+                })
+            });
+            return true;
+        }
+        let Some(item) = self.take(&from) else {
+            return false;
+        };
+        match to.section {
+            QueueSection::Manual => {
+                let index = to.index.min(self.up_next.len());
+                self.up_next.insert(index, item);
+            }
+            QueueSection::Suggested => {
+                let index = to.index.min(self.suggested.len());
+                self.suggested.insert(index, item);
+            }
+            QueueSection::Context => {
+                let position = (self.upcoming_start() + to.index).min(self.order.len());
+                self.insert_in_context(position, item);
+            }
+        }
+        true
+    }
+
+    /// Takes an upcoming song out of its list. `None` (and no change) if it is no
+    /// longer there.
+    fn take(&mut self, location: &QueueLocation) -> Option<QueueItem> {
+        let mut item = match location {
             QueueLocation::Manual { index, track_id } => {
-                if !self
-                    .up_next
-                    .get(index)
-                    .is_some_and(|item| item.id == track_id)
-                {
-                    return false;
-                }
-                self.up_next.remove(index).is_some()
+                self.up_next.get(*index).filter(|i| i.id == *track_id)?;
+                self.up_next.remove(*index)?
             }
             QueueLocation::Suggested { index, track_id } => {
-                let found = self.suggested.get(index);
-                found.is_some_and(|item| item.id == track_id)
-                    && self.suggested.remove(index).is_some()
+                self.suggested.get(*index).filter(|i| i.id == *track_id)?;
+                self.suggested.remove(*index)?
             }
             QueueLocation::Context { index, track_id } => {
-                let Some(position) = self.upcoming_start().checked_add(index) else {
-                    return false;
-                };
-                let Some(item_index) = self.order.get(position).copied() else {
-                    return false;
-                };
-                if self.items[item_index].id != track_id {
-                    return false;
-                }
-
-                self.order.remove(position);
-                self.items.remove(item_index);
+                let position = self.context_position(*index, track_id)?;
+                let item_index = self.order.remove(position);
                 for index in &mut self.order {
-                    if *index > item_index {
-                        *index -= 1;
-                    }
+                    *index -= usize::from(*index > item_index);
                 }
-                use std::cmp::Ordering;
                 // Uz "ponovi sve" istorija može da sadrži pozicije iza trenutne.
-                for entry in &mut self.history {
-                    if let Origin::Context(p) = &mut entry.origin {
-                        match (*p).cmp(&position) {
-                            Ordering::Less => {}
-                            Ordering::Equal => entry.origin = Origin::Manual,
-                            Ordering::Greater => *p -= 1,
-                        }
-                    }
-                }
-                true
+                self.move_history(|p| (p != position).then(|| p - usize::from(p > position)));
+                self.items.remove(item_index)
+            }
+        };
+        // Only a part of the list that smart shuffle filled.
+        item.mixed_in = false;
+        Some(item)
+    }
+
+    /// Puts `item` in the list, behind the song it now follows, so it stays about there
+    /// without shuffle too.
+    fn insert_in_context(&mut self, position: usize, item: QueueItem) {
+        let before = position.checked_sub(1).map(|p| self.order[p]);
+        let item_index = before.map_or(0, |i| i + 1);
+        for index in &mut self.order {
+            *index += usize::from(*index >= item_index);
+        }
+        self.items.insert(item_index, item);
+        self.order.insert(position, item_index);
+        self.move_history(|p| Some(p + usize::from(p >= position)));
+    }
+
+    /// Position in `order` of the upcoming song at `index`, if it is still `track_id`.
+    fn context_position(&self, index: usize, track_id: &TrackId) -> Option<usize> {
+        let position = self.upcoming_start().checked_add(index)?;
+        let item = *self.order.get(position)?;
+        (self.items[item].id == *track_id).then_some(position)
+    }
+
+    /// New positions in `order` for the history; `None` = no longer in the list.
+    fn move_history(&mut self, moved: impl Fn(usize) -> Option<usize>) {
+        for entry in &mut self.history {
+            if let Origin::Context(p) = entry.origin {
+                entry.origin = moved(p).map_or(Origin::Manual, Origin::Context);
             }
         }
     }
@@ -439,11 +496,7 @@ impl Queue {
             }
             item.mixed_in = true;
             // After a repeat of the list, played tracks can stand behind this place.
-            for entry in &mut self.history {
-                if let Origin::Context(p) = &mut entry.origin {
-                    *p += usize::from(*p >= place);
-                }
-            }
+            self.move_history(|p| Some(p + usize::from(p >= place)));
             self.order.insert(place, self.items.len());
             self.items.push(item);
             place += 1;
@@ -1061,5 +1114,120 @@ mod tests {
         assert_eq!(q.snapshot().suggested, vec![TrackId::new("x1")]);
         assert!(id(q.previous()).is_some());
         assert_eq!(id(q.advance(true)), Some("x0".into()));
+    }
+
+    fn names(list: &[TrackId]) -> Vec<&str> {
+        list.iter().map(|t| t.as_str()).collect()
+    }
+
+    fn slot(section: QueueSection, index: usize) -> QueueSlot {
+        QueueSlot { section, index }
+    }
+
+    fn in_context(index: usize, track: &str) -> QueueLocation {
+        QueueLocation::Context {
+            index,
+            track_id: track.into(),
+        }
+    }
+
+    fn by_hand(index: usize, track: &str) -> QueueLocation {
+        QueueLocation::Manual {
+            index,
+            track_id: track.into(),
+        }
+    }
+
+    #[test]
+    fn songs_move_within_their_list() {
+        let mut q = q();
+        q.set_context(items(5), 0, PlayContext::None);
+        assert!(q.move_to(in_context(2, "t3"), slot(QueueSection::Context, 0)));
+        assert_eq!(
+            names(&q.snapshot().next_in_context),
+            ["t3", "t1", "t2", "t4"]
+        );
+        assert!(q.move_to(in_context(0, "t3"), slot(QueueSection::Context, 99)));
+        assert_eq!(
+            names(&q.snapshot().next_in_context),
+            ["t1", "t2", "t4", "t3"]
+        );
+        q.enqueue(["a", "b", "c"].map(|t| QueueItem::new(t.into())));
+        assert!(q.move_to(by_hand(0, "a"), slot(QueueSection::Manual, 1)));
+        assert_eq!(names(&q.snapshot().up_next), ["b", "a", "c"]);
+        assert_eq!(id(q.advance(false)), Some("b".into()));
+        // Shuffle on and off: the list itself did not change.
+        q.set_shuffle(ShuffleMode::On);
+        q.set_shuffle(ShuffleMode::Off);
+        assert_eq!(
+            names(&q.snapshot().next_in_context),
+            ["t1", "t2", "t3", "t4"]
+        );
+    }
+
+    #[test]
+    fn songs_move_from_one_list_to_another() {
+        let mut q = q();
+        q.set_context(items(4), 0, PlayContext::None);
+        q.enqueue([QueueItem::new("m".into())]);
+        suggest(&mut q, &["s"]);
+        assert!(q.move_to(in_context(1, "t2"), slot(QueueSection::Manual, 0)));
+        assert!(q.move_to(by_hand(1, "m"), slot(QueueSection::Context, 1)));
+        let from = QueueLocation::Suggested {
+            index: 0,
+            track_id: "s".into(),
+        };
+        assert!(q.move_to(from, slot(QueueSection::Context, 0)));
+        let s = q.snapshot();
+        assert_eq!(names(&s.up_next), ["t2"]);
+        assert_eq!(names(&s.next_in_context), ["s", "t1", "m", "t3"]);
+        assert!(s.suggested.is_empty());
+        assert!(q.move_to(in_context(3, "t3"), slot(QueueSection::Suggested, 0)));
+        for next in ["t2", "s", "t1", "m", "t3"] {
+            assert_eq!(id(q.advance(false)), Some(next.into()));
+        }
+        assert_eq!(q.advance(false), None);
+    }
+
+    #[test]
+    fn a_stale_or_pointless_move_changes_nothing() {
+        let mut q = q();
+        q.set_context(items(4), 0, PlayContext::None);
+        q.enqueue([QueueItem::new("m".into())]);
+        let before = q.snapshot();
+        let top = slot(QueueSection::Manual, 0);
+        assert!(!q.move_to(in_context(1, "t3"), top));
+        assert!(!q.move_to(in_context(1, "t3"), slot(QueueSection::Context, 0)));
+        assert!(!q.move_to(in_context(9, "t3"), top));
+        assert!(!q.move_to(by_hand(0, "m"), top));
+        assert_eq!(q.snapshot(), before);
+    }
+
+    #[test]
+    fn going_back_still_works_after_a_move_in_a_repeated_list() {
+        let mut q = q();
+        q.set_context(items(4), 2, PlayContext::None);
+        q.set_repeat(RepeatMode::All);
+        q.advance(false); // t3
+        q.advance(false); // t0; the history is t2, t3
+        assert!(q.move_to(in_context(2, "t3"), slot(QueueSection::Context, 0)));
+        assert_eq!(id(q.previous()), Some("t3".into()));
+        assert_eq!(names(&q.snapshot().next_in_context), ["t1", "t2"]);
+        assert_eq!(id(q.previous()), Some("t2".into()));
+        assert!(q.snapshot().next_in_context.is_empty());
+    }
+
+    #[test]
+    fn a_suggested_song_moved_by_hand_is_no_longer_suggested() {
+        let mut q = smart(20);
+        q.mix_in(suggested(1));
+        let next = q.snapshot().next_in_context;
+        let index = next.iter().position(is_suggested).unwrap();
+        assert!(q.move_to(in_context(index, "s0"), slot(QueueSection::Context, 0)));
+        assert_eq!(names(&q.snapshot().mixed_in), ["s0"], "still in the list");
+        assert!(q.move_to(in_context(0, "s0"), slot(QueueSection::Manual, 0)));
+        assert!(q.snapshot().mixed_in.is_empty());
+        assert_eq!(id(q.advance(false)), Some("s0".into()));
+        assert!(q.snapshot().mixed_in.is_empty());
     }
 }

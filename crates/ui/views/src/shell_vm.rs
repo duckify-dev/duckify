@@ -32,6 +32,8 @@ pub struct ShellVm {
     queue_open: bool,
     /// Fresh for every opening of the queue, so it opens at what comes next.
     queue_scroll: crate::ui::queue_scroll::QueueScroll,
+    /// The song that is being moved in the queue.
+    queue_drag: crate::ui::queue_drag::QueueDrag,
     /// Side panels covered by the currently open panel, newest last.
     side_panel_stack: Vec<SidePanel>,
     /// Language dropdown in Settings is open.
@@ -327,6 +329,7 @@ impl ShellVm {
             history: History::default(),
             queue_open: true,
             queue_scroll: Default::default(),
+            queue_drag: Default::default(),
             side_panel_stack: Vec::new(),
             lang_menu_open: false,
             palette_menu_open: false,
@@ -684,6 +687,10 @@ impl ShellVm {
 
     pub fn queue_scroll(&self) -> &crate::ui::queue_scroll::QueueScroll {
         &self.queue_scroll
+    }
+
+    pub fn queue_drag(&self) -> &crate::ui::queue_drag::QueueDrag {
+        &self.queue_drag
     }
 
     // --- navigacija ---
@@ -1479,6 +1486,15 @@ impl ShellVm {
     pub fn remove_from_queue(&mut self, location: QueueLocation, cx: &mut Context<Self>) {
         self.menu = None;
         self.app.remove_from_queue(location);
+        cx.notify();
+    }
+
+    /// The held song was let go: it moves to where its silhouette is.
+    pub fn drop_in_queue(&mut self, cx: &mut Context<Self>) {
+        let vm = crate::vm::QueueVm::from_state(&self.state);
+        if let Some((from, to)) = self.queue_drag.release(&vm) {
+            self.app.move_in_queue(from, to);
+        }
         cx.notify();
     }
 

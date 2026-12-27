@@ -7,7 +7,7 @@ use crate::services::{ArtistRequest, ClearHook, LibraryRequest, SessionRequest};
 use crate::store::{Action, AppState, KeptPage};
 use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
-    PlayContext, PlayerCommand, QueueItem, QueueLocation, RepeatMode, ShuffleMode,
+    PlayContext, PlayerCommand, QueueItem, QueueLocation, QueueSlot, RepeatMode, ShuffleMode,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -221,6 +221,10 @@ impl AppHandle {
 
     pub fn remove_from_queue(&self, location: QueueLocation) {
         self.cmd(PlayerCommand::RemoveFromQueue(location));
+    }
+
+    pub fn move_in_queue(&self, from: QueueLocation, to: QueueSlot) {
+        self.cmd(PlayerCommand::MoveInQueue { from, to });
     }
 
     // --- pretraga i biblioteka ---

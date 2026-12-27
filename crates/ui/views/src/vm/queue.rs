@@ -1,7 +1,7 @@
 //! Desni panel: šta svira, šta sledi i šta je već pušteno.
 
 use super::Route;
-use duckify_app::AppState;
+use duckify_app::{AppState, QueueSection};
 use duckify_domain::{ArtistRef, TrackId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +95,14 @@ impl QueueVm {
                 .collect(),
             suggested: suggested.iter().map(|id| entry(s, id)).collect(),
             history: q.history.iter().map(|id| entry(s, id)).collect(),
+        }
+    }
+
+    pub fn section(&self, section: QueueSection) -> &[QueueEntry] {
+        match section {
+            QueueSection::Manual => &self.up_next,
+            QueueSection::Context => &self.next_in_context,
+            QueueSection::Suggested => &self.suggested,
         }
     }
 
