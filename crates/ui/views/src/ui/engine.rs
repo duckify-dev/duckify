@@ -1,7 +1,6 @@
 //! Settings: which player plays, and the setup of Spotify Soloist.
 
-use super::section_label;
-use super::settings::{row, settings_dropdown};
+use super::settings::{group, row, rows, settings_dropdown};
 use crate::shell_vm::ShellVm;
 use crate::{EngineHook, EngineStatus};
 use duckify_components::{PillButton, PillStyle, Switch};
@@ -39,15 +38,10 @@ pub fn render(
             cx.refresh_windows();
         })
     };
-    div()
-        .flex()
-        .flex_col()
-        // The highlight reaches a little above the title.
-        .mt(m.space_8 - m.space_3)
-        .pt(m.space_3)
-        .rounded(m.radius_lg)
-        .when(mark > 0., |d| d.bg(c.accent.opacity(0.22 * mark)))
-        .child(section_label(t, t_("engine.title")).px(m.space_3))
+    let card = rows(t)
+        .when(mark > 0., |d| {
+            d.bg(c.card.blend(c.accent.opacity(0.22 * mark)))
+        })
         .child(row(t, &t_("engine.use_soloist"), choice))
         .child(note(t_("engine.about")))
         .when(!engine.captures_audio(), |d| {
@@ -103,7 +97,8 @@ pub fn render(
                     )
                     .child(paste_key(engine, shell, status == EngineStatus::NeedsKey)),
             )
-        })
+        });
+    group(t, t_("engine.title"), card)
 }
 
 fn normalization(

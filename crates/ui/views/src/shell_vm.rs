@@ -1044,6 +1044,7 @@ impl ShellVm {
             | Route::SettingsEqualizer
             | Route::SettingsCrossfade
             | Route::SettingsProxy
+            | Route::SettingsShortcuts
             | Route::Lyrics => {}
         }
     }

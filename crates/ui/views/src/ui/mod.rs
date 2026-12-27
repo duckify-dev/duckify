@@ -22,6 +22,7 @@ pub mod queue_scroll;
 pub mod search;
 pub mod settings;
 pub mod shell;
+pub mod shortcuts;
 pub mod sidebar;
 pub mod soloist_setup;
 pub mod track_list;
