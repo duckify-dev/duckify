@@ -7,7 +7,7 @@ use crate::services::{ArtistRequest, ClearHook, LibraryRequest, SessionRequest};
 use crate::store::{Action, AppState, KeptPage, SleepTimer};
 use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
-    PlayContext, PlayerCommand, QueueItem, QueueLocation, RepeatMode, ShuffleMode,
+    PlayContext, PlayerCommand, QueueItem, QueueLocation, QueueSlot, RepeatMode, ShuffleMode,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -227,6 +227,10 @@ impl AppHandle {
     /// Starts the sleep timer over; `None` turns it off.
     pub fn set_sleep_timer(&self, timer: Option<SleepTimer>) {
         let _ = self.sleep.send(timer);
+    }
+
+    pub fn move_in_queue(&self, from: QueueLocation, to: QueueSlot) {
+        self.cmd(PlayerCommand::MoveInQueue { from, to });
     }
 
     // --- pretraga i biblioteka ---

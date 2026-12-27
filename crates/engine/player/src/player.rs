@@ -526,6 +526,11 @@ impl<O: AudioSink> Engine<O> {
                     self.queue_changed();
                 }
             }
+            PlayerCommand::MoveInQueue { from, to } => {
+                if self.queue.move_to(from, to) {
+                    self.queue_changed();
+                }
+            }
             PlayerCommand::FadeOut(length) => self.fade_out = Some(FadeOut::new(length)),
             PlayerCommand::PauseAfterTrack => {
                 self.pause_after_track = true;

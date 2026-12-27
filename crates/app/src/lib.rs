@@ -27,6 +27,6 @@ pub use store::{
 };
 
 pub use duckify_player::{
-    PlayContext, PlayerCommand, PlayerConfig, QueueItem, QueueLocation, QueueSnapshot, RepeatMode,
-    ShuffleMode,
+    PlayContext, PlayerCommand, PlayerConfig, QueueItem, QueueLocation, QueueSection, QueueSlot,
+    QueueSnapshot, RepeatMode, ShuffleMode,
 };

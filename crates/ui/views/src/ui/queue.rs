@@ -1,14 +1,16 @@
 //! Desni panel: sada svira + sledeće; pre sledećih, skrolom nagore, već puštene.
 
+use super::queue_drag::{self, location, DraggedSong, Line};
 use super::{links, section_label};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{QueueEntry, QueueVm};
-use duckify_app::{AppHandle, QueueLocation};
-use duckify_components::{Cover, Icon, IconButton, IconName};
+use duckify_app::{AppHandle, QueueLocation, QueueSection};
+use duckify_components::{Cover, DragPreview, DragScroll, DropSlot, Icon, IconButton, IconName};
 use duckify_domain::TrackId;
 use duckify_theme::Theme;
 use gpui::{
-    div, prelude::*, relative, App, Div, Entity, FontWeight, MouseButton, Pixels, Stateful, Window,
+    div, prelude::*, relative, App, Axis, Div, Entity, FontWeight, MouseButton, Pixels,
+    SharedString, Stateful, Window,
 };
 
 /// Name of the row's group: a suggested song shows its buttons on hover.
@@ -70,6 +72,7 @@ fn entry_row(
     app: &AppHandle,
     shell: &Entity<ShellVm>,
     t: &Theme,
+    cx: &App,
 ) -> Stateful<Div> {
     let (c, m) = (t.colors, t.metrics.clone());
     let (app, id) = (app.clone(), e.id.clone());
@@ -97,8 +100,27 @@ fn entry_row(
     };
     let row_id = gpui::ElementId::Name(row_id.into());
     let hover = c.hover;
+    let held = location.clone().map(DraggedSong);
+    let (drag, title, artist) = (
+        shell.read(cx).queue_drag().clone(),
+        SharedString::from(e.title.clone()),
+        SharedString::from(e.artist.clone()),
+    );
+    let (seed, url, cover) = (e.cover_seed.clone(), e.cover_url.clone(), m.row_cover);
+    let width = row_width(t);
     div()
         .id(row_id)
+        // The whole row can be grabbed, also by its cover or title.
+        .when_some(held, |d, held| {
+            d.on_drag(held, move |held, held_at, _, cx| {
+                drag.grab(held.0.clone());
+                let preview = DragPreview::row(title.clone(), width, cover)
+                    .cover(seed.clone(), url.clone())
+                    .subtitle(artist.clone())
+                    .scaled(0.8, held_at);
+                cx.new(|_| preview)
+            })
+        })
         .group(ROW_GROUP)
         .relative()
         .cursor_pointer()
@@ -184,6 +206,11 @@ fn card(t: &Theme) -> Div {
         .bg(c.card)
 }
 
+/// Width of a row in the list.
+fn row_width(t: &Theme) -> Pixels {
+    t.metrics.queue_width - t.metrics.space_4 * 3.
+}
+
 fn list_label(t: &Theme, key: &str) -> Div {
     section_label(t, duckify_i18n::t(key))
         .px(t.metrics.space_3)
@@ -201,6 +228,8 @@ pub fn render(
     let (c, m) = (t.colors, t.metrics.clone());
     let app = shell.read(cx).app().clone();
     let scroll = shell.read(cx).queue_scroll().clone();
+    let drag = shell.read(cx).queue_drag().clone();
+    let held = drag.update(vm, &scroll, window, cx);
     let shell = shell.clone();
     let now_close_shell = shell.clone();
     let queue_header_shell = shell.clone();
@@ -308,52 +337,59 @@ pub fn render(
             );
     }
     let section = || div().flex().flex_col().flex_none().gap(m.space_2);
-    let rows = |entries: &[QueueEntry], place: &dyn Fn(usize, TrackId) -> Place| {
-        entries
-            .iter()
-            .enumerate()
-            .map(|(i, e)| entry_row(e, place(i, e.id.clone()), &app, &shell, t))
-            .collect::<Vec<_>>()
-    };
-    let upcoming = |location: fn(usize, TrackId) -> QueueLocation| {
-        move |i: usize, id: TrackId| Place::Upcoming(location(i, id))
-    };
+    let row = |e: &QueueEntry, place: Place| entry_row(e, place, &app, &shell, t, cx);
     // The track that plays next stands out a little, like a row under the pointer.
     let mut next_up = Some(c.hover.opacity(0.7));
-    let mut mark_next = |row: Stateful<Div>| match next_up.take() {
-        Some(bg) => row.bg(bg),
-        None => row,
-    };
     let mut played = section();
     if has_history {
         let count = vm.history.len();
         played = played
             .pb(m.space_4)
             .child(list_label(t, "queue.history"))
-            .children(rows(&vm.history, &|i, _| Place::Played(count - i)));
+            .children(
+                (vm.history.iter().enumerate()).map(|(i, e)| row(e, Place::Played(count - i))),
+            );
     }
     // At least as high as the list, so it can always be scrolled to its top.
     let mut coming = section().min_h(relative(1.));
-    if !vm.up_next.is_empty() {
-        let place = upcoming(|index, track_id| QueueLocation::Manual { index, track_id });
-        coming = coming
-            .child(list_label(t, "queue.up_next_manual"))
-            .children(rows(&vm.up_next, &place).into_iter().map(&mut mark_next));
+    let mut lines = Vec::new();
+    for (section, label) in [
+        (QueueSection::Manual, "queue.up_next_manual"),
+        (QueueSection::Context, "queue.up_next"),
+        (QueueSection::Suggested, "queue.suggested"),
+    ] {
+        let entries = vm.section(section);
+        if entries.is_empty() {
+            continue;
+        }
+        lines.push(Line::Label(section));
+        coming = coming.child(list_label(t, label));
+        for (line, index) in queue_drag::songs(section, entries.len(), held.as_ref()) {
+            lines.push(line);
+            let song = match (index, &held) {
+                (Some(index), _) => location(section, index, entries[index].id.clone()),
+                // Already dropped, so it stands in its new place.
+                (None, Some(held)) if held.dropped => held.from.clone(),
+                (None, _) => {
+                    next_up = None;
+                    let height = m.row_cover + m.space_2 * 2.;
+                    coming = coming.child(DropSlot::new(None, Some(height), m.radius_lg));
+                    continue;
+                }
+            };
+            let from = song.slot();
+            let Some(e) = vm.section(from.section).get(from.index) else {
+                continue;
+            };
+            let row = row(e, Place::Upcoming(song));
+            coming = coming.child(match next_up.take() {
+                Some(bg) => row.bg(bg),
+                None => row,
+            });
+        }
     }
-    if !vm.next_in_context.is_empty() {
-        let place = upcoming(|index, track_id| QueueLocation::Context { index, track_id });
-        coming = coming.child(list_label(t, "queue.up_next")).children(
-            rows(&vm.next_in_context, &place)
-                .into_iter()
-                .map(&mut mark_next),
-        );
-    }
-    if !vm.suggested.is_empty() {
-        let place = upcoming(|index, track_id| QueueLocation::Suggested { index, track_id });
-        coming = coming
-            .child(list_label(t, "queue.suggested"))
-            .children(rows(&vm.suggested, &place).into_iter().map(&mut mark_next));
-    }
+    let drawn = drag.clone();
+    coming = coming.on_children_prepainted(move |bounds, _, _| drawn.drawn(&lines, &bounds));
     if !has_next {
         coming = coming.child(
             div().flex().flex_1().items_center().justify_center().child(
@@ -365,7 +401,11 @@ pub fn render(
         );
     }
     let current = vm.current.as_ref().map(|cur| &cur.id);
-    scroll.follow(current, !cx.reduce_motion(), window);
+    // A list that moves by itself would take the place away from under the pointer.
+    if held.is_none() {
+        scroll.follow(current, !cx.reduce_motion(), window);
+    }
+    let (drop_shell, drop_out_shell) = (shell.clone(), shell.clone());
     let (on_scroll, on_choice) = (scroll.clone(), scroll.clone());
     let list = div()
         .id("queue-list")
@@ -380,9 +420,33 @@ pub fn render(
             cx.stop_propagation();
         })
         .on_click(move |_, _, _| on_choice.chose())
+        // Let go anywhere: the song lands where the silhouette is.
+        .capture_any_mouse_up(move |e, _, cx| {
+            if e.button == MouseButton::Left {
+                drop_shell.update(cx, |s, cx| s.drop_in_queue(cx));
+            }
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+            drop_out_shell.update(cx, |s, cx| s.drop_in_queue(cx));
+        })
         .child(played)
         .child(coming);
-    next = next.child(list);
+    next = next.child(
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(Pixels::ZERO)
+            .child(list)
+            .when(held.is_some(), |d| {
+                d.child(DragScroll::new(
+                    "queue-drag-scroll",
+                    scroll.handle(),
+                    Axis::Vertical,
+                ))
+            }),
+    );
     div()
         .id("queue-panel")
         .flex()

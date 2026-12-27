@@ -107,12 +107,16 @@ impl QueueScroll {
         &self.handle
     }
 
+    /// Offset that puts what comes next on top; unknown before the first layout.
+    pub fn next_offset(&self) -> Option<Pixels> {
+        let bounds = |ix| self.handle.bounds_for_item(ix);
+        let (first, next) = bounds(0).zip(bounds(NEXT))?;
+        Some(first.top() - next.top())
+    }
+
     /// Puts the list where it belongs in this frame.
     pub fn follow(&self, current: Option<&TrackId>, motion: bool, window: &mut Window) {
-        let bounds = |ix| self.handle.bounds_for_item(ix);
-        let next = bounds(0)
-            .zip(bounds(NEXT))
-            .map(|(first, next)| first.top() - next.top());
+        let next = self.next_offset();
         let offset = self.handle.offset();
         let mut follow = self.follow.borrow_mut();
         match follow.step(Instant::now(), current, offset.y, next, motion) {

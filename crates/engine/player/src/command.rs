@@ -54,6 +54,42 @@ pub enum QueueLocation {
     Suggested { index: usize, track_id: TrackId },
 }
 
+/// The lists that upcoming songs come from, in the order they play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueSection {
+    Manual,
+    Context,
+    Suggested,
+}
+
+/// Where a moved song lands: before the song that has this index once the moved one is
+/// taken out. Past the end of the list means at its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueueSlot {
+    pub section: QueueSection,
+    pub index: usize,
+}
+
+impl QueueLocation {
+    pub fn track_id(&self) -> &TrackId {
+        match self {
+            Self::Manual { track_id, .. }
+            | Self::Context { track_id, .. }
+            | Self::Suggested { track_id, .. } => track_id,
+        }
+    }
+
+    /// The slot that puts the song back where it is.
+    pub fn slot(&self) -> QueueSlot {
+        let (section, index) = match self {
+            Self::Manual { index, .. } => (QueueSection::Manual, *index),
+            Self::Context { index, .. } => (QueueSection::Context, *index),
+            Self::Suggested { index, .. } => (QueueSection::Suggested, *index),
+        };
+        QueueSlot { section, index }
+    }
+}
+
 /// Odakle dolaze pesme koje se puštaju.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PlayContext {
@@ -116,6 +152,11 @@ pub enum PlayerCommand {
     ClearQueue,
     /// Uklanja jednu stavku iz ručnog reda ili trenutnog konteksta.
     RemoveFromQueue(QueueLocation),
+    /// Moves one upcoming song to another place, also from one list to another.
+    MoveInQueue {
+        from: QueueLocation,
+        to: QueueSlot,
+    },
     /// Skok na pesmu iz reda (ručnog ili konteksta); preskočene idu u istoriju.
     SkipTo(TrackId),
     /// The other device that was playing is gone: control this player again.
