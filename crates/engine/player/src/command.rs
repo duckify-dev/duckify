@@ -170,6 +170,12 @@ pub enum PlayerCommand {
         context: PlayContext,
         position: Duration,
     },
+    /// Sleep timer: the music fades out over this long and then pauses.
+    FadeOut(Duration),
+    /// Sleep timer: pause when the current track ends, with the next one waiting.
+    PauseAfterTrack,
+    /// Takes back `FadeOut` and `PauseAfterTrack`.
+    StayAwake,
 }
 
 impl PlayerCommand {

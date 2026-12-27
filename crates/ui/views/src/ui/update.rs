@@ -1,7 +1,6 @@
-//! New version of Duckify: the dialog, and the section in Settings.
+//! New version of Duckify: the dialog, and its rows in Settings.
 
 use super::dialog::{self, Dialog};
-use super::section_label;
 use super::settings::row;
 use crate::shell_vm::ShellVm;
 use crate::vm::{update_line, UpdateDialogVm, UpdateLine};
@@ -49,7 +48,7 @@ pub fn render(
 }
 
 /// Settings: whether updates come by themselves, and a check on request.
-pub fn section(updates: &Arc<dyn UpdateHook>, shell: &Entity<ShellVm>, t: &Theme) -> Div {
+pub fn rows(updates: &Arc<dyn UpdateHook>, shell: &Entity<ShellVm>, t: &Theme) -> Div {
     let m = &t.metrics;
     let toggle = updates.clone();
     let switch = Switch::new("updates-switch", updates.automatic()).on_toggle(move |on, _, cx| {
@@ -73,11 +72,6 @@ pub fn section(updates: &Arc<dyn UpdateHook>, shell: &Entity<ShellVm>, t: &Theme
     div()
         .flex()
         .flex_col()
-        .child(
-            section_label(t, t_("update.title"))
-                .mt(m.space_8)
-                .px(m.space_3),
-        )
         .child(row(t, &t_("update.automatic"), switch))
         .child(
             div()

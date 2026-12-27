@@ -4,7 +4,7 @@
 
 use crate::bus::EventBus;
 use crate::services::{ArtistRequest, ClearHook, LibraryRequest, SessionRequest};
-use crate::store::{Action, AppState, KeptPage};
+use crate::store::{Action, AppState, KeptPage, SleepTimer};
 use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
     PlayContext, PlayerCommand, QueueItem, QueueLocation, QueueSlot, RepeatMode, ShuffleMode,
@@ -20,6 +20,7 @@ pub struct AppHandle {
     pub(crate) library: mpsc::UnboundedSender<LibraryRequest>,
     pub(crate) artist: mpsc::UnboundedSender<ArtistRequest>,
     pub(crate) session: mpsc::UnboundedSender<SessionRequest>,
+    pub(crate) sleep: mpsc::UnboundedSender<Option<SleepTimer>>,
     pub(crate) state: watch::Receiver<AppState>,
     pub(crate) bus: EventBus,
     pub(crate) suggests: bool,
@@ -221,6 +222,11 @@ impl AppHandle {
 
     pub fn remove_from_queue(&self, location: QueueLocation) {
         self.cmd(PlayerCommand::RemoveFromQueue(location));
+    }
+
+    /// Starts the sleep timer over; `None` turns it off.
+    pub fn set_sleep_timer(&self, timer: Option<SleepTimer>) {
+        let _ = self.sleep.send(timer);
     }
 
     pub fn move_in_queue(&self, from: QueueLocation, to: QueueSlot) {

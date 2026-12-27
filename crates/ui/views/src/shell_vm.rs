@@ -40,6 +40,7 @@ pub struct ShellVm {
     lang_menu_open: bool,
     palette_menu_open: bool,
     normalization_menu_open: bool,
+    sleep_menu_open: bool,
     /// Device picker above the volume is open, with the list read when opened.
     devices: Option<DevicesMenu>,
     /// Name of the other device that plays. Kept while the device list is read again.
@@ -334,6 +335,7 @@ impl ShellVm {
             lang_menu_open: false,
             palette_menu_open: false,
             normalization_menu_open: false,
+            sleep_menu_open: false,
             devices: None,
             playing_on: None,
             play_when_loaded: None,
@@ -1051,6 +1053,7 @@ impl ShellVm {
             | Route::SettingsEqualizer
             | Route::SettingsCrossfade
             | Route::SettingsProxy
+            | Route::SettingsShortcuts
             | Route::Lyrics => {}
         }
     }
@@ -1527,6 +1530,17 @@ impl ShellVm {
     pub fn set_normalization_menu(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.normalization_menu_open != open {
             self.normalization_menu_open = open;
+            cx.notify();
+        }
+    }
+
+    pub fn sleep_menu_open(&self) -> bool {
+        self.sleep_menu_open
+    }
+
+    pub fn set_sleep_menu(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.sleep_menu_open != open {
+            self.sleep_menu_open = open;
             cx.notify();
         }
     }

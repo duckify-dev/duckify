@@ -1427,6 +1427,7 @@ dependencies = [
  "anyhow",
  "duckify-app",
  "duckify-audio-out",
+ "duckify-autostart",
  "duckify-domain",
  "duckify-i18n",
  "duckify-images",
@@ -1479,6 +1480,18 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "duckify-autostart"
+version = "0.7.2"
+dependencies = [
+ "directories",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "tempfile",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

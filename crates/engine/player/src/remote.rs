@@ -8,6 +8,7 @@
 use crate::command::PlayerCommand;
 use crate::elsewhere::{Other, Sent};
 use crate::event::PlayerEvent;
+use crate::fade_out::FadeOut;
 use crate::player::{Msg, PlayerConfig, MAX_CONSECUTIVE_FAILURES, RESTART_THRESHOLD};
 use crate::queue::Queue;
 use crate::state::{PlaybackError, PlayerState};
@@ -39,6 +40,11 @@ const VOLUME_RETRY: Duration = Duration::from_secs(1);
 /// end of the current one. Not earlier: it would stay in that device's queue if
 /// something else is chosen.
 const FEED_BEFORE_END: Duration = Duration::from_secs(15);
+/// How often the player is told a new volume while the sleep timer fades out.
+const FADE_STEP: Duration = Duration::from_millis(500);
+/// Another device is paused this long before the end of the track, because the command
+/// takes a moment to reach it and the next track must not start.
+const SLEEP_BEFORE_END: Duration = Duration::from_secs(1);
 const RELEASE_TIMEOUT: Duration = Duration::from_millis(1500);
 /// A restart the player announced takes a few seconds at most.
 const RESTART_TIMEOUT: Duration = Duration::from_secs(30);
@@ -130,6 +136,10 @@ pub(crate) struct RemoteEngine<R: RemotePlayer, O: AudioSink> {
     buf: Vec<f32>,
     position_interval: Duration,
     last_position: Instant,
+    fade_out: Option<FadeOut>,
+    /// The fade out ended and the player was told to pause, then.
+    asleep: Option<Instant>,
+    pause_after_track: bool,
 }
 
 impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
@@ -189,6 +199,9 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             buf: Vec::new(),
             position_interval: config.position_interval,
             last_position: now,
+            fade_out: None,
+            asleep: None,
+            pause_after_track: false,
         }
     }
 
@@ -213,6 +226,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         self.pump();
         self.hand_over_next();
         self.feed_elsewhere();
+        self.follow_sleep_timer();
         if self
             .pending
             .as_ref()
@@ -404,7 +418,96 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                     self.emit_queue();
                 }
             }
+            PlayerCommand::FadeOut(length) => {
+                self.asleep = None;
+                self.fade_out = Some(FadeOut::new(length));
+            }
+            PlayerCommand::PauseAfterTrack => self.pause_after_track = true,
+            PlayerCommand::StayAwake => {
+                self.pause_after_track = false;
+                self.end_fade_out();
+            }
         }
+    }
+
+    // --- sleep timer ---
+
+    fn gain(&self) -> f32 {
+        self.fade_out.as_ref().map_or(1.0, FadeOut::gain)
+    }
+
+    fn follow_sleep_timer(&mut self) {
+        let near_end = || {
+            let left = self.elsewhere.remaining();
+            left.is_some_and(|left| left <= SLEEP_BEFORE_END)
+        };
+        if self.pause_after_track
+            && self.elsewhere.playing()
+            && self.elsewhere.settled_track().is_some()
+            && near_end()
+        {
+            self.sleep_elsewhere();
+        }
+        let Some(fade_out) = &self.fade_out else {
+            return;
+        };
+        if let Some(since) = self.asleep {
+            // The player pauses a moment after it is told to. Until then the volume
+            // stays down, unless something plays again.
+            let paused = matches!(self.state, PlayerState::Paused { .. } | PlayerState::Idle);
+            if !paused || since.elapsed() > SETTLE {
+                self.end_fade_out();
+            }
+        } else if fade_out.done() {
+            self.asleep = Some(Instant::now());
+            self.apply_volume();
+            // The volume of another device is not touched: it is only paused.
+            match self.elsewhere.state() {
+                Some(other) if !other.playing => {}
+                _ => self.command(PlayerCommand::Pause),
+            }
+            self.emit(PlayerEvent::FellAsleep);
+        } else if self.routed {
+            self.sink.set_volume(self.volume * self.gain());
+        } else if self.volume_sent.elapsed() >= FADE_STEP {
+            self.send_volume();
+        }
+    }
+
+    fn end_fade_out(&mut self) {
+        self.asleep = None;
+        if self.fade_out.take().is_some() {
+            self.apply_volume();
+        }
+    }
+
+    fn sleep_elsewhere(&mut self) {
+        self.pause_after_track = false;
+        self.command(PlayerCommand::Pause);
+        self.emit(PlayerEvent::FellAsleep);
+    }
+
+    /// The track ended and the sleep timer waited for that: the next one is ready, but
+    /// does not play. Without a next one, the same track can be played again.
+    fn sleep_after_track(&mut self) {
+        self.pause_after_track = false;
+        let next = if self.queue.peek_next().is_some() {
+            self.queue.advance(false).map(|i| i.id.clone())
+        } else {
+            self.state.track().cloned()
+        };
+        self.want_paused = true;
+        self.settle_until = Instant::now() + SETTLE;
+        self.send(RemoteCommand::Pause);
+        if let Some(c) = &mut self.capture {
+            c.discard();
+        }
+        if let Some(track) = next {
+            let position = Duration::ZERO;
+            self.wait_with(track.clone(), position);
+            self.emit(PlayerEvent::Position { track, position });
+        }
+        self.emit(PlayerEvent::FellAsleep);
     }
 
     // --- another device ---
@@ -489,6 +592,9 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
     /// The device is about to go on to something else than our next track, because it
     /// does not have it: hand it over.
     fn feed_elsewhere(&mut self) {
+        if self.pause_after_track {
+            return;
+        }
         let Some(sent) = self.sent.as_mut().filter(|s| s.fed().is_none()) else {
             return;
         };
@@ -651,6 +757,12 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
 
     fn set_volume(&mut self, v: f32) {
         self.volume = v;
+        self.apply_volume();
+        self.emit(PlayerEvent::VolumeChanged(v));
+    }
+
+    fn apply_volume(&mut self) {
+        let v = self.volume * self.gain();
         if matches!(self.state, PlayerState::Playing { .. }) {
             self.sink.set_volume(v);
         } else {
@@ -659,7 +771,6 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         if !self.routed {
             self.send_volume();
         }
-        self.emit(PlayerEvent::VolumeChanged(v));
     }
 
     /// Routed: the player runs at full level and our output sets the volume.
@@ -677,7 +788,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         if self.routed && self.releasing.is_none() {
             1.0
         } else {
-            self.volume
+            self.volume * self.gain()
         }
     }
 
@@ -730,17 +841,25 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 // Ours is on its way and takes the playback over.
                 if self.pending.is_none() {
                     let shown = self.elsewhere.state();
+                    let ended = self
+                        .elsewhere
+                        .remaining()
+                        .map_or(true, |left| left <= NEAR_END);
                     self.elsewhere.on_event(*event);
                     let now = self.elsewhere.state();
                     if shown != now {
-                        let before = shown.map(|e| e.track);
+                        let before = shown.as_ref().map(|e| e.track.clone());
                         let track = now.map(|e| e.track).filter(|t| before.as_ref() != Some(t));
                         let back = match (&mut self.sent, &track) {
                             (Some(sent), Some(track)) => sent.moved_to(track),
                             _ => false,
                         };
+                        let went_on = track.is_some() && shown.is_some() && ended;
                         self.emit_elsewhere();
                         self.follow_elsewhere(back);
+                        if self.pause_after_track && went_on {
+                            self.sleep_elsewhere();
+                        }
                     }
                 }
             }
@@ -969,6 +1088,11 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
     /// The current track ended. `playing` is what the player went on to, if anything.
     fn natural_end(&mut self, playing: Option<(TrackId, Option<Duration>)>) {
         let handed_over = self.ahead.pop_front();
+        if self.pause_after_track {
+            self.sleep_after_track();
+            self.emit_queue();
+            return;
+        }
         match self.queue.advance(false).cloned() {
             Some(next) => {
                 let right = playing.filter(|(id, _)| {
@@ -1126,7 +1250,8 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             }
             return;
         }
-        if self.volume_sent.elapsed() < VOLUME_RETRY {
+        // While fading out, a level that differs is only an earlier step.
+        if self.fade_out.is_some() || self.volume_sent.elapsed() < VOLUME_RETRY {
             return;
         }
         if self.started_at.elapsed() < FRESH_STREAM || self.pending.is_some() {
@@ -1209,6 +1334,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
 
     fn hand_over_next(&mut self) {
         if self.enqueue_tried
+            || self.pause_after_track
             || self.pending.is_some()
             || !matches!(self.state, PlayerState::Playing { .. })
             || !self.ahead.is_empty()
@@ -1241,7 +1367,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             CaptureState::Routed if !self.routed => {
                 tracing::info!("player audio goes through Duckify's equalizer and output");
                 self.routed = true;
-                self.sink.set_volume_immediately(self.volume);
+                self.sink.set_volume_immediately(self.volume * self.gain());
                 self.send_volume();
             }
             CaptureState::Direct if self.routed => {

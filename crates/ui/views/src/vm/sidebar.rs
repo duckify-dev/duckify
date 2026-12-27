@@ -105,6 +105,7 @@ impl SidebarVm {
                             Route::SettingsEqualizer
                                 | Route::SettingsCrossfade
                                 | Route::SettingsProxy
+                                | Route::SettingsShortcuts
                         )),
             })
             .collect();
@@ -204,6 +205,7 @@ mod tests {
             Route::SettingsEqualizer,
             Route::SettingsCrossfade,
             Route::SettingsProxy,
+            Route::SettingsShortcuts,
         ] {
             let vm = SidebarVm::from_state(&s, &route, true, &LibraryLayout::default());
             assert_eq!(vm.selected_count(), 1, "{route:?}");

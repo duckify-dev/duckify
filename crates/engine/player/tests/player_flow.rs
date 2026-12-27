@@ -4,7 +4,9 @@
 use duckify_domain::ports::{AudioSink, SinkEvent};
 use duckify_domain::testing::{FakeSink, FakeTrackSource};
 use duckify_domain::{AudioFormat, SourceError, TrackId};
-use duckify_player::{PlayContext, Player, PlayerCommand, PlayerConfig, PlayerEvent, QueueItem};
+use duckify_player::{
+    PlayContext, Player, PlayerCommand, PlayerConfig, PlayerEvent, PlayerState, QueueItem,
+};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -589,4 +591,123 @@ fn smart_crossfade_leaves_out_silence_between_tracks() {
         written.abs_diff(expected) < slack,
         "{written} vs {expected}"
     );
+}
+
+fn play(p: &Player, tracks: &[&str]) {
+    p.send(PlayerCommand::PlayTracks {
+        tracks: items(tracks),
+        start: 0,
+        context: PlayContext::None,
+    });
+}
+
+fn started(rx: &Receiver<PlayerEvent>, id: &str) {
+    wait_for(
+        rx,
+        |e| matches!(e, PlayerEvent::TrackChanged { track, .. } if track.as_str() == id),
+    );
+}
+
+fn fell_asleep(rx: &Receiver<PlayerEvent>) -> Vec<PlayerEvent> {
+    wait_for(rx, |e| *e == PlayerEvent::FellAsleep)
+}
+
+fn volume(sink: &SharedSink) -> f32 {
+    sink.0.lock().unwrap().volume
+}
+
+#[test]
+fn fade_out_goes_quiet_then_pauses_and_gives_the_volume_back() {
+    let (p, rx, sink) = setup(&[("a", 60_000)]);
+    p.send(PlayerCommand::SetVolume(0.8));
+    play(&p, &["a"]);
+    started(&rx, "a");
+    p.send(PlayerCommand::FadeOut(Duration::from_millis(400)));
+    let mut quietest = f32::MAX;
+    while !sink.0.lock().unwrap().paused {
+        quietest = quietest.min(volume(&sink));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(quietest < 0.1, "{quietest}");
+    let seen = fell_asleep(&rx);
+    assert!(seen
+        .iter()
+        .any(|e| matches!(e, PlayerEvent::StateChanged(PlayerState::Paused { .. }))));
+    // The user's volume never changed.
+    assert!(!seen
+        .iter()
+        .any(|e| matches!(e, PlayerEvent::VolumeChanged(_))));
+    p.send(PlayerCommand::Resume);
+    wait_for(&rx, |e| {
+        matches!(e, PlayerEvent::StateChanged(PlayerState::Playing { .. }))
+    });
+    assert_eq!(volume(&sink), 0.8);
+}
+
+#[test]
+fn staying_awake_during_the_fade_plays_on_at_full_volume() {
+    let (p, rx, sink) = setup(&[("a", 60_000)]);
+    play(&p, &["a"]);
+    started(&rx, "a");
+    p.send(PlayerCommand::FadeOut(Duration::from_millis(400)));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(volume(&sink) < 0.8);
+    p.send(PlayerCommand::StayAwake);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(volume(&sink), 1.0);
+    assert!(!sink.0.lock().unwrap().paused);
+    assert!(rx.try_iter().all(|e| e != PlayerEvent::FellAsleep));
+}
+
+#[test]
+fn pause_after_track_leaves_the_next_one_waiting() {
+    use duckify_mixer::{EqualPower, FadePolicy};
+    let mut cfg = PlayerConfig {
+        fade: FadePolicy::new(Duration::from_millis(200), Arc::new(EqualPower)),
+        ..Default::default()
+    };
+    cfg.mixer.preload_ahead = Duration::from_millis(400);
+    let src = FakeTrackSource::new()
+        .with_track("a", 440.0, Duration::from_millis(600))
+        .with_track("b", 440.0, Duration::from_millis(600));
+    let sink = SharedSink::new(AudioFormat::CD.samples_for(Duration::from_millis(300)));
+    sink.start_device();
+    let (p, rx) = Player::spawn(src, sink.clone(), cfg).unwrap();
+    p.send(PlayerCommand::PauseAfterTrack);
+    play(&p, &["a", "b"]);
+    let seen = fell_asleep(&rx);
+    let waiting = PlayerState::Paused {
+        track: TrackId::new("b"),
+        pos: Duration::ZERO,
+    };
+    assert!(seen.contains(&PlayerEvent::StateChanged(waiting)));
+    assert!(!seen.contains(&PlayerEvent::EndOfQueue));
+    // All of the first song, and nothing of the one that would overlap with it.
+    let written = sink.0.lock().unwrap().written.len();
+    let whole = AudioFormat::CD.samples_for(Duration::from_millis(600));
+    assert!(written.abs_diff(whole) <= 4096, "{written} {whole}");
+
+    // Only once: after that the music goes on as always.
+    p.send(PlayerCommand::Resume);
+    started(&rx, "b");
+    wait_for(&rx, |e| *e == PlayerEvent::EndOfQueue);
+}
+
+#[test]
+fn last_track_can_be_played_again_after_the_pause() {
+    let (p, rx, _sink) = setup(&[("a", 400)]);
+    play(&p, &["a"]);
+    p.send(PlayerCommand::PauseAfterTrack);
+    fell_asleep(&rx);
+    p.send(PlayerCommand::TogglePause);
+    started(&rx, "a");
+}
+
+#[test]
+fn taking_back_the_pause_after_track_plays_on() {
+    let (p, rx, _sink) = setup(&[("a", 400), ("b", 400)]);
+    p.send(PlayerCommand::PauseAfterTrack);
+    play(&p, &["a", "b"]);
+    p.send(PlayerCommand::StayAwake);
+    started(&rx, "b");
 }

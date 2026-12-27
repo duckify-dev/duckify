@@ -3,6 +3,7 @@
 pub mod about;
 pub mod artist;
 pub mod auth;
+mod autostart;
 pub mod crossfade;
 mod devices;
 mod dialog;
@@ -23,7 +24,9 @@ pub mod queue_scroll;
 pub mod search;
 pub mod settings;
 pub mod shell;
+pub mod shortcuts;
 pub mod sidebar;
+pub mod sleep_timer;
 pub mod soloist_setup;
 pub mod track_list;
 pub mod update;

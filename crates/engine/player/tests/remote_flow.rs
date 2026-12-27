@@ -1013,6 +1013,158 @@ fn restart_of_the_player_does_not_concern_another_device() {
     r.silent();
 }
 
+const FADE: Duration = Duration::from_millis(1200);
+
+fn fell_asleep(r: &Rig) {
+    r.wait(|e| *e == PlayerEvent::FellAsleep);
+}
+
+#[test]
+fn fade_out_turns_the_player_down_and_back_up_after_the_pause() {
+    let r = rig();
+    r.player.send(PlayerCommand::SetVolume(0.8));
+    r.expect(RemoteCommand::SetVolume(0.8));
+    r.play(&["a"]);
+    r.start("a");
+    r.player.send(PlayerCommand::FadeOut(FADE));
+    let mut told = Vec::new();
+    loop {
+        match r.commands.recv_timeout(Duration::from_secs(3)).unwrap() {
+            RemoteCommand::SetVolume(v) => {
+                // What the player reports back is not a choice of the user.
+                r.report([RemoteEvent::Volume(told.last().copied().unwrap_or(0.8))]);
+                told.push(v);
+            }
+            RemoteCommand::Pause => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(told.len() >= 3, "{told:?}");
+    assert!(told.windows(2).all(|w| w[1] < w[0]), "{told:?}");
+    assert_eq!(told.last(), Some(&0.0));
+    fell_asleep(&r);
+    let paused = Instant::now();
+    r.expect(RemoteCommand::SetVolume(0.8));
+    assert!(paused.elapsed() > Duration::from_millis(500));
+}
+
+#[test]
+fn playing_again_right_after_the_fade_is_heard_at_once() {
+    let r = rig();
+    r.play(&["a"]);
+    r.start("a");
+    r.player.send(PlayerCommand::FadeOut(Duration::ZERO));
+    r.expect(RemoteCommand::Pause);
+    let paused = Instant::now();
+    r.player.send(PlayerCommand::Resume);
+    r.expect(RemoteCommand::Resume);
+    r.expect(RemoteCommand::SetVolume(1.0));
+    assert!(paused.elapsed() < Duration::from_millis(500));
+}
+
+#[test]
+fn captured_audio_fades_in_our_output() {
+    let r = rig();
+    r.play(&["a"]);
+    r.start("a");
+    *r.capture.state.lock().unwrap() = CaptureState::Routed;
+    std::thread::sleep(Duration::from_millis(100));
+    while r.commands.try_recv().is_ok() {}
+    r.player.send(PlayerCommand::FadeOut(FADE));
+    std::thread::sleep(FADE / 2);
+    let volume = r.sink.0.lock().unwrap().volume;
+    assert!(volume > 0.0 && volume < 0.6, "{volume}");
+    // The player itself stays at the full level.
+    r.expect(RemoteCommand::Pause);
+    fell_asleep(&r);
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(r.sink.0.lock().unwrap().volume, 1.0);
+    r.silent();
+}
+
+#[test]
+fn pause_after_track_does_not_hand_over_the_next_one() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.start("a");
+    r.player.send(PlayerCommand::PauseAfterTrack);
+    r.near_end();
+    r.silent();
+    // The player goes on to a suggestion of its own.
+    r.track("x");
+    r.expect(RemoteCommand::Pause);
+    r.wait(|e| {
+        matches!(e, PlayerEvent::StateChanged(PlayerState::Paused { track, pos })
+            if *track == id("b") && pos.is_zero())
+    });
+    fell_asleep(&r);
+    r.player.send(PlayerCommand::Resume);
+    r.start("b");
+}
+
+#[test]
+fn pause_after_track_works_when_the_next_one_was_handed_over_already() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.start("a");
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("b")));
+    r.report([RemoteEvent::Enqueued]);
+    r.player.send(PlayerCommand::PauseAfterTrack);
+    r.silent();
+    r.track("b");
+    r.expect(RemoteCommand::Pause);
+    fell_asleep(&r);
+    r.player.send(PlayerCommand::Resume);
+    r.start("b");
+}
+
+#[test]
+fn another_device_is_paused_without_touching_its_volume() {
+    let r = rig();
+    phone_plays(&r, "x");
+    r.player.send(PlayerCommand::FadeOut(FADE));
+    r.wait(|e| match e {
+        PlayerEvent::ControlElsewhere(c) => {
+            assert_eq!(*c, ConnectCommand::Pause);
+            true
+        }
+        _ => false,
+    });
+    fell_asleep(&r);
+}
+
+#[test]
+fn another_device_is_paused_at_the_end_of_its_track() {
+    let r = rig();
+    let at = |s| RemoteEvent::Elsewhere(Box::new(RemoteEvent::Position(Duration::from_secs(s))));
+    phone_plays(&r, "x");
+    r.player.send(PlayerCommand::PauseAfterTrack);
+    // A track chosen on the phone meanwhile is not the end of this one.
+    phone_plays(&r, "y");
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(r.events.try_iter().all(|e| e != PlayerEvent::FellAsleep));
+    r.report([at(99)]);
+    r.wait(|e| *e == PlayerEvent::ControlElsewhere(ConnectCommand::Pause));
+    fell_asleep(&r);
+}
+
+#[test]
+fn another_device_that_already_went_on_is_paused() {
+    let r = rig();
+    phone_plays(&r, "x");
+    r.player.send(PlayerCommand::PauseAfterTrack);
+    r.report([RemoteEvent::Elsewhere(Box::new(RemoteEvent::Position(
+        Duration::from_secs(96),
+    )))]);
+    r.report([RemoteEvent::Elsewhere(Box::new(RemoteEvent::Track {
+        id: id("y"),
+        duration: Some(Duration::from_secs(100)),
+    }))]);
+    r.wait(|e| *e == PlayerEvent::ControlElsewhere(ConnectCommand::Pause));
+    fell_asleep(&r);
+}
+
 #[test]
 fn a_moved_track_plays_next_here_and_on_the_other_device() {
     let to = |section, index| QueueSlot { section, index };

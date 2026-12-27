@@ -13,6 +13,7 @@ use std::time::Duration;
 pub fn reduce(state: &mut AppState, action: Action) {
     match action {
         Action::Player(e) => reduce_player(state, e),
+        Action::Sleep(sleep) => state.sleep = sleep,
         Action::ElsewhereGone => {}
         Action::Session(s) => {
             if s == SessionStatus::LoggedOut {
@@ -321,7 +322,7 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
             };
             push_notice(state, text);
         }
-        PlayerEvent::Underrun => {}
+        PlayerEvent::Underrun | PlayerEvent::FellAsleep => {}
         PlayerEvent::DeviceChanged { name } => {
             pb.device = name.clone();
             state.playback.device = name;
