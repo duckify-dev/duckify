@@ -341,7 +341,7 @@ let catalog = Cached::new(
 
 ### 5.5 `integrations/soloist` (optional)
 
-A second player, in case Spotify refuses the audio keys that librespot requests. It is selected in settings (`backend = "soloist"`); librespot remains the default. A new user is asked once, after the first login (`ask_player` in `config.toml` until it is answered).
+A second player, in case Spotify refuses the audio keys that librespot requests. It is selected in settings (`backend = "soloist"`); librespot remains the default. A new user is asked once, after the first login (`ask_player` in `config.toml` until it is answered). With the built-in player, Soloist is also suggested once per run when the account turns out to get no audio keys (`SourceError::AccountRefused`): three different songs refused, each also when asked again, and not one key since the start. One refused song, the network or an expired login do not count.
 
 - **Process:** Duckify downloads the official `soloist` from Spotify's servers (it must not be shipped with the app), starts it and controls it over a local WebSocket. A build is valid for 90 days, so it is refreshed after 30. The process must not outlive Duckify.
 - **Key and pairing:** each user creates their own API key (Premium) and selects the "Duckify" device once in the Spotify app. Soloist itself stores the key in its own folder.

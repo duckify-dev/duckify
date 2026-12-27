@@ -1163,7 +1163,10 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
     fn play_failed(&mut self, error: SourceError) {
         if matches!(
             error,
-            SourceError::NotAuthenticated | SourceError::AccessDenied(_) | SourceError::Network(_)
+            SourceError::NotAuthenticated
+                | SourceError::AccessDenied(_)
+                | SourceError::AccountRefused
+                | SourceError::Network(_)
         ) {
             self.play_refused(error);
             return;

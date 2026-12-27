@@ -3,7 +3,7 @@
 
 use duckify_domain::ports::{AudioSink, SinkEvent};
 use duckify_domain::testing::{FakeSink, FakeTrackSource};
-use duckify_domain::{AudioFormat, TrackId};
+use duckify_domain::{AudioFormat, SourceError, TrackId};
 use duckify_player::{PlayContext, Player, PlayerCommand, PlayerConfig, PlayerEvent, QueueItem};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -266,21 +266,19 @@ fn skip_to_jumps_to_track_in_queue() {
 /// Izvor kod koga test odlučuje kada se koja pesma otvori i kako čitanje prolazi.
 struct GatedSource {
     opened: std::sync::mpsc::Sender<String>,
-    /// Ishod svakog otvaranja, redom: `true` = uspeh.
-    outcomes: Mutex<Receiver<bool>>,
+    /// Ishod svakog otvaranja, redom.
+    outcomes: Mutex<Receiver<Result<(), SourceError>>>,
 }
 
 impl duckify_domain::ports::TrackSource for GatedSource {
-    fn open(
-        &self,
-        id: &TrackId,
-    ) -> Result<Box<dyn duckify_domain::ports::PcmStream>, duckify_domain::SourceError> {
+    fn open(&self, id: &TrackId) -> Result<Box<dyn duckify_domain::ports::PcmStream>, SourceError> {
         let _ = self.opened.send(id.to_string());
         match self.outcomes.lock().unwrap().recv() {
-            Ok(true) => FakeTrackSource::new()
+            Ok(Ok(())) => FakeTrackSource::new()
                 .with_track(id.clone(), 440.0, Duration::from_secs(60))
                 .open(id),
-            _ => Err(duckify_domain::SourceError::Network("offline".into())),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(SourceError::Network("offline".into())),
         }
     }
 }
@@ -289,7 +287,7 @@ struct Gated {
     player: Player,
     events: Receiver<PlayerEvent>,
     opened: Receiver<String>,
-    outcomes: std::sync::mpsc::Sender<bool>,
+    outcomes: std::sync::mpsc::Sender<Result<(), SourceError>>,
 }
 
 impl Gated {
@@ -352,9 +350,9 @@ fn skipping_fast_opens_only_the_chosen_track() {
         &g.events,
         |e| matches!(e, PlayerEvent::StateChanged(s) if s.track().is_some_and(|t| t.as_str() == "d")),
     );
-    g.outcomes.send(true).unwrap();
+    g.outcomes.send(Ok(())).unwrap();
     assert_eq!(g.next_opened(), "d");
-    g.outcomes.send(true).unwrap();
+    g.outcomes.send(Ok(())).unwrap();
     g.wait_position("d");
 }
 
@@ -373,9 +371,11 @@ fn resume_while_still_opening_waits_for_the_same_open() {
         )
     });
     // Neuspeh posle nastavka ide na sledeću pesmu, kao i bez pauze.
-    g.outcomes.send(false).unwrap();
+    g.outcomes
+        .send(Err(SourceError::Network("offline".into())))
+        .unwrap();
     assert_eq!(g.next_opened(), "b");
-    g.outcomes.send(true).unwrap();
+    g.outcomes.send(Ok(())).unwrap();
     g.wait_position("b");
 }
 
@@ -386,19 +386,60 @@ fn resume_after_a_failed_open_tries_again() {
     assert_eq!(g.next_opened(), "a");
     g.player.send(PlayerCommand::Pause);
     g.wait_paused();
-    g.outcomes.send(false).unwrap();
+    g.outcomes
+        .send(Err(SourceError::Network("offline".into())))
+        .unwrap();
     wait_for(&g.events, |e| matches!(e, PlayerEvent::TrackFailed { .. }));
     g.player.send(PlayerCommand::Resume);
     assert_eq!(g.next_opened(), "a");
-    g.outcomes.send(true).unwrap();
+    g.outcomes.send(Ok(())).unwrap();
     g.wait_position("a");
+}
+
+/// Waits until playback stops with an error; the queue must not go on after it.
+fn assert_stopped(g: &Gated) {
+    let error = |e: &PlayerEvent| {
+        matches!(
+            e,
+            PlayerEvent::StateChanged(duckify_player::PlayerState::Error(_))
+        )
+    };
+    wait_for(&g.events, error);
+    assert!(g.opened.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+#[test]
+fn a_few_refused_tracks_are_skipped_and_then_it_stops() {
+    let g = Gated::new();
+    g.play(&["a", "b", "c", "d"]);
+    for id in ["a", "b"] {
+        assert_eq!(g.next_opened(), id);
+        g.outcomes
+            .send(Err(SourceError::AccessDenied("no key".into())))
+            .unwrap();
+        wait_for(&g.events, |e| matches!(e, PlayerEvent::TrackFailed { .. }));
+    }
+    assert_eq!(g.next_opened(), "c");
+    while g.events.try_recv().is_ok() {}
+    g.outcomes
+        .send(Err(SourceError::AccessDenied("no key".into())))
+        .unwrap();
+    assert_stopped(&g);
+}
+
+#[test]
+fn a_refused_account_stops_at_once() {
+    let g = Gated::new();
+    g.play(&["a", "b"]);
+    assert_eq!(g.next_opened(), "a");
+    g.outcomes.send(Err(SourceError::AccountRefused)).unwrap();
+    assert_stopped(&g);
 }
 
 #[test]
 fn failure_of_the_fading_track_does_not_stop_the_new_one() {
     use duckify_domain::ports::{PcmStream, TrackSource};
     use duckify_domain::testing::SineStream;
-    use duckify_domain::SourceError;
     use duckify_mixer::{EqualPower, FadePolicy};
 
     /// Puca u poslednjoj polovini sekunde, dakle usred prelaza.
@@ -463,7 +504,6 @@ fn failure_of_the_fading_track_does_not_stop_the_new_one() {
 fn smart_crossfade_leaves_out_silence_between_tracks() {
     use duckify_domain::ports::{PcmStream, TrackSource};
     use duckify_domain::testing::SineStream;
-    use duckify_domain::SourceError;
     use duckify_mixer::{EqualPower, FadeControl, FadePolicy};
 
     /// Six seconds, with silence outside of `from..to`.

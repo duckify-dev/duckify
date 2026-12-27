@@ -3,8 +3,8 @@
 use super::action::Action;
 use super::state::*;
 use duckify_domain::ports::ConnectCommand;
-use duckify_domain::{Track, TrackId};
-use duckify_player::{Elsewhere, PlayerEvent, PlayerState};
+use duckify_domain::{SourceError, Track, TrackId};
+use duckify_player::{Elsewhere, PlaybackError, PlayerEvent, PlayerState};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +23,12 @@ pub fn reduce(state: &mut AppState, action: Action) {
         Action::SignedOut => {
             state.library = LibraryState::default();
             state.search = SearchState::default();
+            state.refusal = Refusal::No;
+        }
+        Action::RefusalAnswered => {
+            if state.refusal == Refusal::Unanswered {
+                state.refusal = Refusal::Answered;
+            }
         }
         Action::PlaybackCleared => {
             state.restored_next.clear();
@@ -63,6 +69,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
         }
         Action::PlaylistsCached(list) => state.library.playlists = Loadable::Loaded(list),
         Action::LibraryCleared => {
+            state.refusal = Refusal::No;
             state.library = LibraryState {
                 // These already belong to the account that logged in.
                 top_artists: std::mem::take(&mut state.library.top_artists),
@@ -263,6 +270,7 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
             pb.position = Duration::ZERO;
             pb.duration = duration;
             pb.quality = quality;
+            state.refusal = Refusal::No;
         }
         PlayerEvent::DurationChanged { track, duration } => {
             if pb.track.as_ref() == Some(&track) {
@@ -303,10 +311,15 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
                 .tracks
                 .get(&track)
                 .map_or_else(|| track.to_string(), |t| t.name.clone());
-            push_notice(
-                state,
-                duckify_i18n::tf("notice.cannot_play", &[("name", &name), ("error", &error)]),
-            );
+            let text = if error == PlaybackError::Source(SourceError::AccountRefused) {
+                if state.refusal == Refusal::No {
+                    state.refusal = Refusal::Unanswered;
+                }
+                duckify_i18n::t("notice.account_refused")
+            } else {
+                duckify_i18n::tf("notice.cannot_play", &[("name", &name), ("error", &error)])
+            };
+            push_notice(state, text);
         }
         PlayerEvent::Underrun => {}
         PlayerEvent::DeviceChanged { name } => {
@@ -699,5 +712,33 @@ mod tests {
         let id = s.notices[0].id;
         reduce(&mut s, Action::DismissNotice(id));
         assert_eq!(s.notices.len(), MAX_NOTICES - 1);
+    }
+
+    #[test]
+    fn a_refused_account_is_asked_about_once() {
+        let fail = |error: SourceError| {
+            Action::Player(PlayerEvent::TrackFailed {
+                track: "a".into(),
+                error: error.into(),
+            })
+        };
+        let mut s = AppState::default();
+        for other in [
+            SourceError::AccessDenied("no key".into()),
+            SourceError::Unavailable("country".into()),
+            SourceError::Network("offline".into()),
+            SourceError::NotAuthenticated,
+        ] {
+            reduce(&mut s, fail(other));
+            assert_eq!(s.refusal, Refusal::No);
+        }
+        reduce(&mut s, fail(SourceError::AccountRefused));
+        assert_eq!(s.refusal, Refusal::Unanswered);
+        reduce(&mut s, Action::RefusalAnswered);
+        reduce(&mut s, fail(SourceError::AccountRefused));
+        assert_eq!(s.refusal, Refusal::Answered);
+        // Another account is another matter.
+        reduce(&mut s, Action::SignedOut);
+        assert_eq!(s.refusal, Refusal::No);
     }
 }

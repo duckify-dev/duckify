@@ -14,6 +14,9 @@ pub enum SourceError {
     NotAuthenticated,
     #[error("access denied: {0}")]
     AccessDenied(String),
+    /// Not about one song: the source plays nothing for this account.
+    #[error("this account cannot play here")]
+    AccountRefused,
     #[error("network error: {0}")]
     Network(String),
     #[error("decode error: {0}")]
