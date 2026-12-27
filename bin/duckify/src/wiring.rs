@@ -43,6 +43,8 @@ impl Args {
                 "--demo" => out.demo = true,
                 "--cli" => out.cli = true,
                 "--no-audio" => out.no_audio = true,
+                // Read at the very start of `main`.
+                duckify_views::BACKGROUND_ARG => {}
                 "-v" | "--verbose" => out.verbose = true,
                 "--crossfade" => {
                     let secs: f64 = args
@@ -54,7 +56,10 @@ impl Args {
                     out.crossfade = Some(fade);
                 }
                 "-h" | "--help" => {
-                    println!("duckify [--cli] [--demo] [--no-audio] [--crossfade SECONDS] [-v]");
+                    println!(
+                        "duckify [--cli] [--demo] [--background] [--no-audio] \
+                         [--crossfade SECONDS] [-v]"
+                    );
                     std::process::exit(0);
                 }
                 other => bail!("unknown argument: {other}"),
@@ -610,6 +615,7 @@ pub fn proxy_control(args: &Args, secrets: Arc<dyn SecretStore>) -> ProxyControl
 
 /// The app, plus the output device switch (none with `--no-audio`, or when the player
 /// uses an output of its own that cannot be chosen) and the player choice.
+#[allow(clippy::too_many_arguments)]
 pub fn build(
     args: &Args,
     cfg: Config,
@@ -618,6 +624,7 @@ pub fn build(
     fade: &FadeControl,
     secrets: Arc<dyn SecretStore>,
     proxy: &ProxyControl,
+    may_open_browser: &Arc<AtomicBool>,
 ) -> anyhow::Result<(App, Outputs, Engine)> {
     // On Windows Soloist opens the chosen output by itself.
     #[cfg(target_os = "windows")]
@@ -681,6 +688,7 @@ pub fn build(
             .or_else(|| Some(duckify_librespot::DEFAULT_WEB_API_CLIENT_ID.to_string())),
         audio_cache: paths.as_ref().map(audio_cache),
         proxy: proxy.relay().context("cannot start the proxy relay")?,
+        may_open_browser: may_open_browser.clone(),
         ..LibrespotConfig::default()
     };
     let (auth, source, recommendations) = duckify_librespot::connect(ls_cfg, secrets)?;
@@ -732,6 +740,7 @@ pub fn ui_hooks(
         .is_none()
         .then(|| Arc::new(FadeHook(fade)) as _);
     let (changed_tx, hooks_changed) = tokio::sync::mpsc::unbounded_channel();
+    let autostart = crate::autostart::hook(args, app.clone());
     let updates = crate::updates::hook(
         args,
         rt.clone(),
@@ -792,6 +801,8 @@ pub fn ui_hooks(
         crossfade,
         engine,
         updates,
+        autostart,
+        background: None,
         hooks_changed: Some(hooks_changed),
         proxy: (!args.demo).then_some(proxy as _),
         library_layout: (!args.demo)

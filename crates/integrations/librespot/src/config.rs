@@ -1,4 +1,6 @@
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 /// Duckify's own Spotify app for the Web API (public; PKCE login has no secret).
 /// Redirect URI on developer.spotify.com: `http://127.0.0.1:8898/login`.
@@ -35,6 +37,9 @@ pub struct LibrespotConfig {
     /// one that asks for no login (`http://host:port`). `None` = direct playback, and
     /// the system's proxy, if it has one, for the login.
     pub proxy: Option<String>,
+    /// While `false`, a login that needs the browser ends as cancelled instead of
+    /// opening it: nobody asked for Duckify yet.
+    pub may_open_browser: Arc<AtomicBool>,
 }
 
 impl Default for LibrespotConfig {
@@ -47,6 +52,7 @@ impl Default for LibrespotConfig {
             audio_cache: None,
             audio_cache_limit: Some(2 * 1024 * 1024 * 1024),
             proxy: None,
+            may_open_browser: Arc::new(AtomicBool::new(true)),
         }
     }
 }

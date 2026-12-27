@@ -5,6 +5,7 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod autostart;
 mod cli;
 #[cfg(any(target_os = "windows", test))]
 mod direct_output;
@@ -20,6 +21,8 @@ mod proxy;
 mod updates;
 mod wiring;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 #[cfg(not(target_os = "windows"))]
 use std::time::Duration;
 
@@ -33,8 +36,15 @@ fn main() -> anyhow::Result<()> {
         return handover::take();
     }
 
+    // The system starts Duckify this way, and the user may have been faster.
+    let background = std::env::args().any(|a| a == duckify_views::BACKGROUND_ARG);
+    #[cfg(target_os = "macos")]
+    if background && duckify_autostart::runs_already() {
+        return Ok(());
+    }
+
     #[cfg(target_os = "windows")]
-    let (_instance, activation_requests) = match instance::acquire()? {
+    let (_instance, activation_requests) = match instance::acquire(!background)? {
         Some(primary) => primary,
         None => return Ok(()),
     };
@@ -73,8 +83,18 @@ fn main() -> anyhow::Result<()> {
     let fade = wiring::fade_control(&args, &cfg);
     let secrets = wiring::secrets();
     let proxy = std::sync::Arc::new(wiring::proxy_control(&args, secrets.clone()));
-    let (app, outputs, engine) =
-        wiring::build(&args, cfg, paths, &eq, &fade, secrets.clone(), &proxy)?;
+    // Nobody is there to sign in, so that waits for the first window.
+    let browser = Arc::new(AtomicBool::new(args.cli || !background));
+    let (app, outputs, engine) = wiring::build(
+        &args,
+        cfg,
+        paths,
+        &eq,
+        &fade,
+        secrets.clone(),
+        &proxy,
+        &browser,
+    )?;
     let handle = app.handle();
 
     if args.cli {
@@ -85,7 +105,7 @@ fn main() -> anyhow::Result<()> {
     // Medijski tasteri na macOS-u stižu tek kad GPUI pokrene run loop, pa ih
     // kačimo malo posle starta prozora.
     handle.login();
-    let hooks = wiring::ui_hooks(
+    let mut hooks = wiring::ui_hooks(
         &args,
         rt.handle().clone(),
         handle.clone(),
@@ -97,9 +117,11 @@ fn main() -> anyhow::Result<()> {
         engine,
         proxy,
     )?;
+    if background {
+        hooks.background = Some(Arc::new(move || browser.store(true, Ordering::SeqCst)));
+    }
     #[cfg(target_os = "windows")]
     {
-        let mut hooks = hooks;
         hooks.activation_requests = Some(activation_requests);
         let media_handle = handle.clone();
         let runtime = rt.handle().clone();

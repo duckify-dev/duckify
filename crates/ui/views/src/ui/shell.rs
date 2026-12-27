@@ -859,6 +859,8 @@ impl Render for Shell {
                         .and_then(|h| h.proxy.clone()),
                     cx.try_global::<crate::Hooks>()
                         .and_then(|h| h.updates.clone()),
+                    cx.try_global::<crate::Hooks>()
+                        .and_then(|h| h.autostart.clone()),
                 )
             }
             Route::SettingsShortcuts => super::shortcuts::render(&t).into_any_element(),
