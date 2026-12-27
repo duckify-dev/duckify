@@ -861,6 +861,7 @@ impl Render for Shell {
                         .and_then(|h| h.updates.clone()),
                 )
             }
+            Route::SettingsShortcuts => super::shortcuts::render(&t).into_any_element(),
             Route::SettingsProxy => div().children(self.proxy_form.clone()).into_any_element(),
             Route::Saved | Route::Playlist(_) | Route::Album(_) | Route::Lyrics => {
                 div().into_any_element()

@@ -1,4 +1,4 @@
-//! Podešavanja: nalog, izgled, zvuk, prečice.
+//! Podešavanja, podeljena na grupe: svaka je naslov i kartica sa redovima.
 
 use super::section_label;
 use crate::shell_vm::ShellVm;
@@ -12,6 +12,29 @@ use gpui::{
     Context, Div, Entity, FontWeight, MouseButton, Pixels, SharedString, Stateful, Window,
 };
 use std::rc::Rc;
+
+/// Card with the rows of one group.
+pub(super) fn rows(t: &Theme) -> Div {
+    let m = &t.metrics;
+    div()
+        .flex()
+        .flex_col()
+        .p(m.space_3)
+        .rounded(m.radius_xl)
+        .bg(t.colors.card)
+}
+
+/// Named group of settings; `rows` is its card.
+pub(super) fn group(t: &Theme, title: String, rows: Div) -> Div {
+    let m = &t.metrics;
+    div()
+        .flex()
+        .flex_col()
+        .gap(m.space_3)
+        // In line with the text in the card.
+        .child(section_label(t, title).px(m.space_3 * 2.))
+        .child(rows)
+}
 
 pub(super) fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -44,10 +67,7 @@ pub(super) fn nav_row(
         .items_center()
         .justify_between()
         .gap(m.space_4)
-        .w_full()
-        .mx(-m.space_2)
-        .pl(m.space_4 + m.space_1)
-        .pr(m.space_3)
+        .px(m.space_3)
         .h(m.pill_height + px(4.))
         .rounded(m.radius_lg)
         .text_size(m.text_base)
@@ -394,74 +414,32 @@ pub fn render(
         },
     );
 
-    let p = t.platform.shortcut_prefix();
-    let shortcuts: [(SharedString, String); 8] = [
-        (t_("shortcuts.space").into(), t_("shortcuts.play_pause")),
-        ("← / →".into(), t_("shortcuts.seek")),
-        (format!("{p}F").into(), t_("shortcuts.search")),
-        (format!("{p}L").into(), t_("shortcuts.saved")),
-        (format!("{p}→ / {p}←").into(), t_("shortcuts.next_prev")),
-        (format!("{p}[ / {p}]").into(), t_("shortcuts.back_forward")),
-        (
-            if t.platform == duckify_theme::Platform::MacOs {
-                "⇧⌘M".into()
-            } else {
-                "Ctrl+Shift+M".into()
-            },
-            t_("shortcuts.mini_player"),
-        ),
-        (format!("{p},").into(), t_("settings.title")),
-    ];
-
-    div()
-        .flex()
-        .flex_col()
-        .p(m.space_8)
-        .max_w(gpui::px(720.))
-        .child(
-            div()
-                .text_size(m.text_display * 0.7)
-                .font_weight(FontWeight::BOLD)
-                .text_color(c.text)
-                .child(t_("settings.title")),
-        )
-        .child(
-            section_label(t, t_("settings.account"))
-                .mt(m.space_4)
-                .px(m.space_3),
-        )
-        .child(row(
-            t,
-            &vm.account,
-            div()
-                .flex()
-                .items_center()
-                .gap(m.space_3)
-                .when_some(vm.premium, |d, p| {
-                    d.child(
-                        muted(t_(if p {
-                            "settings.premium"
-                        } else {
-                            "settings.free"
-                        }))
-                        .text_size(m.text_small),
-                    )
-                })
-                .child(account_action),
-        ))
-        .child(
-            section_label(t, t_("settings.appearance"))
-                .mt(m.space_8)
-                .px(m.space_3),
-        )
-        .child(row(t, &t_("settings.color_palette"), palette_select))
-        .child(row(t, &t_("settings.dark_mode"), theme_switch))
+    let account = rows(t).child(row(
+        t,
+        &vm.account,
+        div()
+            .flex()
+            .items_center()
+            .gap(m.space_3)
+            .when_some(vm.premium, |d, p| {
+                d.child(
+                    muted(t_(if p {
+                        "settings.premium"
+                    } else {
+                        "settings.free"
+                    }))
+                    .text_size(m.text_small),
+                )
+            })
+            .child(account_action),
+    ));
+    let general = rows(t)
         .child(row(t, &t_("settings.language"), lang_select))
-        .child(
-            section_label(t, t_("settings.sound"))
-                .mt(m.space_8)
-                .px(m.space_3),
-        )
+        .child(super::shortcuts::entry(shell, t));
+    let appearance = rows(t)
+        .child(row(t, &t_("settings.color_palette"), palette_select))
+        .child(row(t, &t_("settings.dark_mode"), theme_switch));
+    let playback = rows(t)
         .child(row(
             t,
             &t_("settings.output_device"),
@@ -483,36 +461,16 @@ pub fn render(
             sleep_menu_open,
             shell,
             t,
-        ))
-        .when_some(engine, |d, engine| {
-            d.child(
-                super::engine::render(
-                    &engine,
-                    shell,
-                    t,
-                    engine_mark.strength,
-                    normalization_menu_open,
-                )
-                .id("settings-engine")
-                .anchor_scroll(Some(engine_mark.anchor)),
-            )
-        })
+        ));
+    let network_title = if proxy.is_some() {
+        "settings.network_storage"
+    } else {
+        "settings.storage"
+    };
+    let network = rows(t)
         .when_some(proxy, |d, proxy| {
-            d.child(
-                section_label(t, t_("settings.network"))
-                    .mt(m.space_8)
-                    .px(m.space_3),
-            )
-            .child(super::proxy::entry(&proxy, shell, t))
+            d.child(super::proxy::entry(&proxy, shell, t))
         })
-        .when_some(updates, |d, updates| {
-            d.child(super::update::section(&updates, shell, t))
-        })
-        .child(
-            section_label(t, t_("settings.storage"))
-                .mt(m.space_8)
-                .px(m.space_3),
-        )
         .child(row(
             t,
             &t_("settings.cache_folder"),
@@ -565,18 +523,41 @@ pub fn render(
                             .on_click(move |_, cx| s5.update(cx, |s, cx| s.clear_cache(cx))),
                     ),
             )
-        })
+        });
+
+    div()
+        .flex()
+        .flex_col()
+        .p(m.space_8)
+        .max_w(gpui::px(720.))
+        .gap(m.space_6)
         .child(
-            section_label(t, t_("settings.shortcuts"))
-                .mt(m.space_8)
-                .px(m.space_3),
+            div()
+                .text_size(m.text_display * 0.7)
+                .font_weight(FontWeight::BOLD)
+                .text_color(c.text)
+                .child(t_("settings.title")),
         )
-        .children(
-            shortcuts
-                .into_iter()
-                .map(|(k, v)| row(t, &v, muted(k.to_string()))),
-        )
-        .child(super::about::render(t))
+        .child(group(t, t_("settings.account"), account))
+        .child(group(t, t_("settings.general"), general))
+        .child(group(t, t_("settings.appearance"), appearance))
+        .child(group(t, t_("settings.playback"), playback))
+        .when_some(engine, |d, engine| {
+            d.child(
+                super::engine::render(
+                    &engine,
+                    shell,
+                    t,
+                    engine_mark.strength,
+                    normalization_menu_open,
+                )
+                .id("settings-engine")
+                .anchor_scroll(Some(engine_mark.anchor)),
+            )
+        })
+        .child(group(t, t_(network_title), network))
+        // Stays last: "About Duckify" in the menu scrolls to the end.
+        .child(super::about::render(updates.as_ref(), shell, t))
         .into_any_element()
 }
 

@@ -18,6 +18,8 @@ pub enum Route {
     SettingsCrossfade,
     /// Proxy settings, nested under the Settings screen.
     SettingsProxy,
+    /// Keyboard shortcuts, nested under the Settings screen.
+    SettingsShortcuts,
     /// Everything in the library (Liked Songs, folders, playlists).
     Library,
     /// Lyrics of the playing song, filling the main view.

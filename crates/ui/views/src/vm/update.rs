@@ -94,10 +94,7 @@ impl UpdatePrompt {
 pub fn update_line(status: &UpdateStatus) -> (String, Option<(String, UpdateLine)>) {
     let check = Some((t("update.check"), UpdateLine::Check));
     match status {
-        UpdateStatus::Unknown => (
-            tf("about.version", &[("version", &env!("CARGO_PKG_VERSION"))]),
-            check,
-        ),
+        UpdateStatus::Unknown => (t("update.not_checked"), check),
         UpdateStatus::Checking => (t("update.checking"), None),
         UpdateStatus::UpToDate => (t("update.up_to_date"), check),
         UpdateStatus::CheckFailed => (t("update.check_failed"), check),
