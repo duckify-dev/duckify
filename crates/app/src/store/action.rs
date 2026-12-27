@@ -1,6 +1,6 @@
 //! Akcije: jedini način da se promeni `AppState`.
 
-use super::state::{ArtistPage, CachedList, KeptPage, ListSource, SessionStatus};
+use super::state::{ArtistPage, CachedList, KeptPage, ListSource, SessionStatus, Sleep};
 use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track};
 use duckify_player::PlayerEvent;
 use std::sync::Arc;
@@ -8,6 +8,8 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Player(PlayerEvent),
+    /// The sleep timer was set, went on by a minute, or ended (`None`).
+    Sleep(Option<Sleep>),
     /// The device that was playing elsewhere is not active any more.
     ElsewhereGone,
     Session(SessionStatus),

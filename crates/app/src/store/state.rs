@@ -23,6 +23,8 @@ pub struct AppState {
     pub refusal: Refusal,
     /// This computer's own playback while `playback` shows another device's.
     pub local: Option<Box<PlaybackState>>,
+    /// `None` = the sleep timer is off, as it always is at startup.
+    pub sleep: Option<Sleep>,
     pub queue: QueueSnapshot,
     /// What follows the track of the last session, until the player gets a queue.
     pub restored_next: Vec<TrackId>,
@@ -74,6 +76,23 @@ pub enum Refusal {
     /// The user has not been asked about another player yet.
     Unanswered,
     Answered,
+}
+
+/// When the sleep timer pauses the music.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SleepTimer {
+    /// This long after it is set.
+    Minutes(u32),
+    /// When the track that plays ends.
+    EndOfTrack,
+}
+
+/// The sleep timer that runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sleep {
+    pub timer: SleepTimer,
+    /// Rounded up; `None` for `EndOfTrack`.
+    pub minutes_left: Option<u32>,
 }
 
 pub const MAX_NOTICES: usize = 5;

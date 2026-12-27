@@ -100,6 +100,8 @@ pub enum PlayerEvent {
     },
     /// Red je završen.
     EndOfQueue,
+    /// Done as asked by `FadeOut` or `PauseAfterTrack`: nothing plays any more.
+    FellAsleep,
     /// Another device plays (repeated as its position moves); `None` = no longer.
     /// The other events keep describing the player on this computer.
     Elsewhere(Option<Elsewhere>),

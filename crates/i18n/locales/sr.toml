@@ -372,6 +372,21 @@ album_note = "Pesme sa istog albuma se nastavljaju bez preklapanja."
 disabled_hint = "Uključi da bi se kraj jedne pesme preklopio sa početkom sledeće."
 unavailable = "Ne radi uz Soloist. Podešava se u Spotify aplikaciji."
 
+[sleep]
+title = "Sleep timer"
+off = "Isključen"
+end_of_track = "Na kraju pesme"
+
+[sleep.minutes]
+one = "{n} minut"
+few = "{n} minuta"
+other = "{n} minuta"
+
+[sleep.left]
+one = "Još {n} minut"
+few = "Još {n} minuta"
+other = "Još {n} minuta"
+
 [proxy]
 title = "Proxy"
 off = "Isključen"

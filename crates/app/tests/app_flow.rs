@@ -2,7 +2,7 @@
 
 use duckify_app::{
     App, AppHandle, AppState, KeptPage, ListSource, PlayContext, PlaybackStatus, SessionStatus,
-    ShuffleMode,
+    ShuffleMode, SleepTimer,
 };
 use duckify_domain::ports::{
     AccessToken, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt, ConnectCommand,
@@ -1545,4 +1545,28 @@ async fn refused_volume_goes_back_to_the_one_the_device_has() {
     let s = until(&h, |s| s.playback.volume == 0.9).await;
     assert!(!s.notices.is_empty());
     assert!(s.library.connect.loaded().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sleep_timer_is_off_until_it_is_set_and_after_it_worked() {
+    let src = FakeTrackSource::new()
+        .with_track("t1", 440.0, Duration::from_millis(300))
+        .with_track("t3", 440.0, Duration::from_secs(30));
+    let app = App::builder(
+        src,
+        FakeSink::new(AudioFormat::CD),
+        catalog(),
+        Arc::new(FakeAuth::default()),
+    )
+    .build()
+    .unwrap();
+    let h = app.handle();
+    assert_eq!(h.state().sleep, None);
+    h.set_sleep_timer(Some(SleepTimer::EndOfTrack));
+    until(&h, |s| s.sleep.is_some()).await;
+    h.play_ids(vec!["t1".into(), "t3".into()], 0);
+    let s = until(&h, |s| s.playback.status == PlaybackStatus::Paused).await;
+    assert_eq!(s.playback.track, Some("t3".into()));
+    assert_eq!(s.playback.position, Duration::ZERO);
+    until(&h, |s| s.sleep.is_none()).await;
 }
