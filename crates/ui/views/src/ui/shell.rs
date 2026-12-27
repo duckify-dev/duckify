@@ -808,6 +808,7 @@ impl Render for Shell {
                 let lang_open = self.vm.read(cx).lang_menu_open();
                 let palette_open = self.vm.read(cx).palette_menu_open();
                 let normalization_open = self.vm.read(cx).normalization_menu_open();
+                let sleep_open = self.vm.read(cx).sleep_menu_open();
                 let eq_screen_open = route == Route::SettingsEqualizer;
                 let crossfade_screen_open = route == Route::SettingsCrossfade;
                 let cache = cx
@@ -846,6 +847,7 @@ impl Render for Shell {
                     lang_open,
                     palette_open,
                     normalization_open,
+                    sleep_open,
                     eq_screen_open,
                     crossfade_screen_open,
                     cache,

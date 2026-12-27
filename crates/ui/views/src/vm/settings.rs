@@ -1,7 +1,7 @@
 //! Ekran podešavanja.
 
 use super::auth::{failure_title, retry_label};
-use duckify_app::{AppState, SessionStatus};
+use duckify_app::{AppState, SessionStatus, Sleep};
 use duckify_i18n::t;
 use duckify_theme::{AccentPalette, Appearance};
 
@@ -26,6 +26,7 @@ pub struct SettingsVm {
     pub action: AccountAction,
     pub premium: Option<bool>,
     pub device: String,
+    pub sleep: Option<Sleep>,
     pub appearance: Appearance,
     pub accent_palette: AccentPalette,
 }
@@ -67,6 +68,7 @@ impl SettingsVm {
                 .device
                 .clone()
                 .unwrap_or_else(|| t("settings.default_output")),
+            sleep: s.sleep,
             appearance,
             accent_palette,
         }

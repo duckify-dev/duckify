@@ -279,6 +279,7 @@ pub fn render(
     lang_menu_open: bool,
     palette_menu_open: bool,
     normalization_menu_open: bool,
+    sleep_menu_open: bool,
     eq_screen_open: bool,
     crossfade_screen_open: bool,
     cache: Option<(std::path::PathBuf, Option<u64>)>,
@@ -477,6 +478,12 @@ pub fn render(
             ))
         })
         .child(super::crossfade::entry(crossfade.as_ref(), shell, t))
+        .child(super::sleep_timer::entry(
+            vm.sleep,
+            sleep_menu_open,
+            shell,
+            t,
+        ))
         .when_some(engine, |d, engine| {
             d.child(
                 super::engine::render(

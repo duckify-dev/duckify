@@ -146,6 +146,8 @@ impl<C: ArtistReader + 'static> AutoplayService<C> {
                 self.from_player = tracks;
             }
             PlayerEvent::EndOfQueue => self.ended_at = Some(Instant::now()),
+            // The queue may have ended just before: it must not start again now.
+            PlayerEvent::FellAsleep => self.ended_at = None,
             PlayerEvent::StateChanged(state) => {
                 self.playing = matches!(state, PlayerState::Loading { .. }) || state.is_rendering();
                 if self.playing {
@@ -504,6 +506,17 @@ mod tests {
         r.queue(queue(2, None, 0));
         tokio::time::sleep(RESUME_WITHIN * 2).await;
         r.event(PlayerEvent::Suggestions(vec!["q".into()]));
+        assert_eq!(r.next().await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn music_that_the_sleep_timer_ended_does_not_go_on() {
+        let mut r = rig(found(&[]), true);
+        r.play(queue(1, Some("x"), 0));
+        r.event(PlayerEvent::EndOfQueue);
+        r.queue(queue(1, None, 0));
+        r.event(PlayerEvent::FellAsleep);
+        r.event(PlayerEvent::Suggestions(vec!["p".into()]));
         assert_eq!(r.next().await, None);
     }
 }
