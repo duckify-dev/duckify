@@ -145,7 +145,7 @@ pub enum MenuKind {
     DeletePlaylist(PlaylistId),
     Album(AlbumId),
     Artist(ArtistId),
-    /// The share button of a page.
+    /// A playlist outside the library: only sharing.
     Share(ShareLink),
     Folder(u64),
     /// One of the user's equalizer profiles, by name.
@@ -1456,7 +1456,8 @@ impl ShellVm {
             .is_some_and(|h| h.share.is_some())
     }
 
-    /// "Share" in a menu: opens the system's share window where the menu was.
+    /// Opens the system's share window where the menu was, or at the pointer. If it does
+    /// not open, the link is copied instead.
     pub fn share(&mut self, link: ShareLink, window: &mut Window, cx: &mut Context<Self>) {
         let at = self
             .menu
@@ -1481,13 +1482,10 @@ impl ShellVm {
             let opened = handle.and_then(|h| open(h, (at.x.into(), at.y.into()), &link));
             if let Err(e) = opened {
                 tracing::warn!(error = %e, "the share window did not open");
-                app.notice(duckify_i18n::tf(
-                    "notice.failed",
-                    &[
-                        ("action", &duckify_i18n::t("notice.action_share")),
-                        ("error", &e),
-                    ],
-                ));
+                let copy = ClipboardItem::new_string(link.url);
+                if cx.update(|_, cx| cx.write_to_clipboard(copy)).is_ok() {
+                    app.notice(duckify_i18n::t("notice.share_failed"));
+                }
             }
         })
         .detach();

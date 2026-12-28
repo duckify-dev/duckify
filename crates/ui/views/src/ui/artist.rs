@@ -18,6 +18,7 @@ fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
     let context = PlayContext::Artist(vm.id.clone());
     let (s1, s2) = (shell.clone(), shell.clone());
     let share = super::share::button(&context, shell, t, cx);
+    let more = super::share::more_button(&context, shell, t);
     let (tr1, tr2) = (vm.tracks.clone(), vm.tracks.clone());
     let (ctx1, ctx2) = (context.clone(), context);
     let tint = |a| Hsla { a, ..c.header_tint };
@@ -96,7 +97,8 @@ fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
                             )
                         })
                         .children(vm.followed.map(|f| follow_button(vm.id.clone(), f, shell)))
-                        .children(share),
+                        .children(share)
+                        .children(more),
                 ),
         )
 }

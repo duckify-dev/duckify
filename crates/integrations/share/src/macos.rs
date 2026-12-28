@@ -10,6 +10,12 @@ use objc2::AnyThread;
 use objc2_app_kit::{NSSharingServicePicker, NSView};
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSRectEdge, NSRunLoop, NSSize, NSString, NSURL};
 use raw_window_handle::RawWindowHandle;
+use std::cell::RefCell;
+
+thread_local! {
+    /// The menu that was opened last: it must not go away while the user is in it.
+    static OPEN: RefCell<Option<Retained<NSSharingServicePicker>>> = const { RefCell::new(None) };
+}
 
 /// The menu reads the title and the picture from the page, so `link.title` is not used.
 pub(crate) fn show(window: RawWindowHandle, at: (f32, f32), link: &Link) -> Result<(), ShareError> {
@@ -25,6 +31,8 @@ pub(crate) fn show(window: RawWindowHandle, at: (f32, f32), link: &Link) -> Resu
     // SAFETY: an array with an NSURL, which can be shared.
     let picker =
         unsafe { NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items) };
+
+    OPEN.set(Some(picker.clone()));
 
     let (x, y) = (f64::from(at.0), f64::from(at.1));
     // From the run loop, not from here: on macOS 12 and earlier the call returns only when
