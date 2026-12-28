@@ -6,6 +6,7 @@
 //! another place or onto folders; right click opens menus.
 
 use super::collection::{self, album_tile, artist_tile};
+use super::track_list::page_search;
 use super::{links, load_failed, loading_indicator};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{
@@ -22,7 +23,7 @@ use duckify_domain::{ArtistRef, Track, TrackId};
 use duckify_theme::Theme;
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Div, Entity,
-    FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful,
+    FocusHandle, FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful, Window,
 };
 use std::sync::Arc;
 
@@ -424,24 +425,11 @@ fn playlist_card(p: &PlaylistEntry, t: &Theme) -> Stateful<Div> {
     )
 }
 
-/// A playlist card. `place` is where it stands, `landing` where a playlist
-/// dragged over it would land.
-fn playlist_tile(
-    p: &PlaylistEntry,
-    place: PlaylistPlace,
-    landing: PlaylistPlace,
-    shell: &Entity<ShellVm>,
-    t: &Theme,
-) -> AnyElement {
-    let m = t.metrics.clone();
-    let (open, menu, drag) = (shell.clone(), shell.clone(), shell.clone());
+/// A playlist card that opens the playlist and has its menu.
+fn playlist_link(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> Stateful<Div> {
+    let (open, menu) = (shell.clone(), shell.clone());
     let (id, id2) = (p.id.clone(), p.id.clone());
-    let dragged = p.clone();
     playlist_card(p, t)
-        .relative()
-        .child(on_playlist_drag(shell, move |over| {
-            over.then(|| DragOver::Place(landing.clone()))
-        }))
         .on_click(move |_, _, cx| {
             open.update(cx, |s, cx| s.navigate(Route::Playlist(id.clone()), cx))
         })
@@ -451,6 +439,25 @@ fn playlist_tile(
                 s.open_menu(MenuKind::Playlist(id2.clone()), pos, cx)
             });
         })
+}
+
+/// A playlist card that can be moved. `place` is where it stands, `landing` where a
+/// playlist dragged over it would land.
+fn playlist_tile(
+    p: &PlaylistEntry,
+    place: PlaylistPlace,
+    landing: PlaylistPlace,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> AnyElement {
+    let m = t.metrics.clone();
+    let drag = shell.clone();
+    let dragged = p.clone();
+    playlist_link(p, shell, t)
+        .relative()
+        .child(on_playlist_drag(shell, move |over| {
+            over.then(|| DragOver::Place(landing.clone()))
+        }))
         .on_drag(PlaylistDragMark, move |_, held_at, _, cx| {
             let p = &dragged;
             drag.update(cx, |s, cx| {
@@ -938,7 +945,7 @@ pub fn render(
         })
 }
 
-/// Liked Songs, folders and top-level playlists as cards.
+/// Liked Songs, folders and top-level playlists as cards, or what the search found.
 fn library_items(
     vm: &SidebarVm,
     rename: Option<(u64, &Entity<TextField>)>,
@@ -949,7 +956,9 @@ fn library_items(
     let mut playlists = Playlists::new(vm, shell, t, cx);
     let mut top_level = Vec::new();
     let mut out = Vec::new();
-    for e in &vm.library {
+    let words = shell.read(cx).library_words(cx);
+    let found = (!words.is_empty()).then(|| vm.find(&words, rename.map(|(id, _)| id)));
+    for e in found.as_ref().unwrap_or(&vm.library) {
         match e {
             LibraryEntry::Saved { selected } => out.push(saved_tile(*selected, shell, t)),
             LibraryEntry::Folder {
@@ -970,6 +979,15 @@ fn library_items(
             LibraryEntry::Playlist(p) => top_level.push(p),
         }
     }
+    if found.is_some() {
+        // Without their neighbours they have no place to be moved to.
+        out.extend(
+            top_level
+                .iter()
+                .map(|p| playlist_link(p, shell, t).into_any_element()),
+        );
+        return out;
+    }
     let cards = playlists.cards(None, &top_level);
     let tail = playlists.tail(None, cards.is_empty());
     out.extend(cards);
@@ -977,23 +995,18 @@ fn library_items(
     out
 }
 
-/// "Library (n)", the tabs and the create button.
-fn library_header(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
+/// "+": a new playlist or folder.
+fn create_button(shell: &Entity<ShellVm>, t: &Theme) -> IconButton {
     let (c, m) = (t.colors, t.metrics.clone());
     let create = shell.clone();
-    let count = Some(vm.playlists.len() + 1);
-    collection::library_header(count, LibraryTab::Playlists, shell, t)
-        .child(div().flex_1())
-        .child(
-            IconButton::new("library-page-create", IconName::Plus)
-                .size(m.icon_button + px(4.))
-                .icon_size(m.icon_md)
-                .color(c.text)
-                .on_click(move |w, cx| {
-                    let pos = w.mouse_position();
-                    create.update(cx, |s, cx| s.open_menu(MenuKind::Create, pos, cx));
-                }),
-        )
+    IconButton::new("library-page-create", IconName::Plus)
+        .size(m.icon_button + px(4.))
+        .icon_size(m.icon_md)
+        .color(c.text)
+        .on_click(move |w, cx| {
+            let pos = w.mouse_position();
+            create.update(cx, |s, cx| s.open_menu(MenuKind::Create, pos, cx));
+        })
 }
 
 /// The library page: one of its tabs as a wrapping grid of cards.
@@ -1001,26 +1014,44 @@ pub fn render_library(
     vm: &SidebarVm,
     rename: Option<(u64, &Entity<TextField>)>,
     shell: &Entity<ShellVm>,
+    focus: &FocusHandle,
     t: &Theme,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     let m = t.metrics.clone();
     let tab = shell.read(cx).library_tab();
+    let search = page_search(shell, focus, t, window, cx);
+    let header = |count: Option<usize>, create: Option<IconButton>| {
+        // Next to the tabs, or under them in a narrow window.
+        let tools = div()
+            .flex()
+            .flex_1()
+            .justify_end()
+            .gap(m.space_2)
+            .children(search)
+            .children(create);
+        collection::library_header(count, tab, shell, t)
+            .flex_wrap()
+            .child(tools)
+    };
     if tab != LibraryTab::Playlists {
         let (count, body) = collection::tab(tab, shell, t, cx);
-        let header = collection::library_header(count, tab, shell, t);
         return div()
             .px(m.space_6)
             .pt(m.space_3)
-            .child(section(header, body, t));
+            .child(section(header(count, None), body, t));
     }
+    let items = library_items(vm, rename, shell, t, cx);
+    // While the playlists load, or without them, it is not known.
+    let not_found = items.is_empty() && !vm.loading && vm.error.is_none();
     let grid = div()
         .flex()
         .flex_wrap()
         .items_start()
         .gap(m.space_2)
         .px(m.space_4)
-        .children(library_items(vm, rename, shell, t, cx));
+        .children(items);
     let body = if vm.loading {
         div().child(loading_indicator(t, "library-loading"))
     } else if vm.error.is_some() {
@@ -1028,14 +1059,15 @@ pub fn render_library(
     } else {
         div()
     }
-    .child(grid);
+    .child(grid)
+    .when(not_found, |d| d.child(collection::not_found(t)));
     div()
         .flex()
         .flex_col()
         .px(m.space_6)
         .pt(m.space_3)
         .child(library_section(
-            library_header(vm, shell, t),
+            header(Some(vm.playlists.len() + 1), Some(create_button(shell, t))),
             body,
             shell,
             t,

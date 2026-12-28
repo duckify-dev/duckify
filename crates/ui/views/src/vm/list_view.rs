@@ -1,6 +1,7 @@
 //! How the open playlist is looked at: only the songs that match a search, in another
 //! order. The playlist itself stays as it is.
 
+use super::words::{plain, Words};
 use duckify_app::PlayContext;
 use duckify_domain::Track;
 use std::cmp::Ordering;
@@ -143,56 +144,19 @@ impl ListView {
         if self.is_plain() {
             return tracks.clone();
         }
-        let query = plain(&self.query);
-        let words: Vec<_> = query.split_whitespace().collect();
+        let words = Words::new(&self.query);
         let mut shown: Vec<_> = tracks
             .iter()
-            .filter(|t| words.is_empty() || has_words(t, &words))
+            .filter(|t| {
+                let album = t.album.as_ref().map_or("", |a| a.name.as_str());
+                words.are_in(&[&t.name, &t.artist_names(), album])
+            })
             .cloned()
             .collect();
         if let Some(sort) = self.sort {
             sort.sort(&mut shown);
         }
         Arc::new(shown)
-    }
-}
-
-/// Every word is somewhere in the title, the artists or the album.
-fn has_words(t: &Track, words: &[&str]) -> bool {
-    let album = t.album.as_ref().map_or("", |a| a.name.as_str());
-    let text = plain(&format!("{}\n{}\n{album}", t.name, t.artist_names()));
-    words.iter().all(|w| text.contains(w))
-}
-
-/// Lowercase and without marks on letters, so that "sasa" finds "Saša".
-fn plain(text: &str) -> String {
-    text.chars()
-        .flat_map(char::to_lowercase)
-        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
-        .map(plain_letter)
-        .collect()
-}
-
-fn plain_letter(c: char) -> char {
-    match c {
-        c if c.is_ascii() => c,
-        'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
-        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
-        'ď' | 'đ' | 'ð' => 'd',
-        'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e',
-        'ĝ' | 'ğ' | 'ġ' | 'ģ' => 'g',
-        'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => 'i',
-        'ĺ' | 'ļ' | 'ľ' | 'ł' => 'l',
-        'ñ' | 'ń' | 'ņ' | 'ň' => 'n',
-        'ò'..='ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => 'o',
-        'ŕ' | 'ŗ' | 'ř' => 'r',
-        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => 's',
-        'ţ' | 'ť' | 'ț' => 't',
-        'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => 'u',
-        'ý' | 'ÿ' => 'y',
-        'ź' | 'ż' | 'ž' => 'z',
-        '’' => '\'',
-        c => c,
     }
 }
 
@@ -250,7 +214,6 @@ mod tests {
         assert_eq!(shown("noc beyonce", None), "2");
         assert_eq!(shown("dacko žal", None), "1");
         assert_eq!(shown("žal beyonce", None), "");
-        assert_eq!(plain("S\u{30c}aša İ"), "sasa i");
         let by_title = Sort::new(SortBy::Title);
         assert_eq!(shown("saša", Some(by_title)), "31");
     }

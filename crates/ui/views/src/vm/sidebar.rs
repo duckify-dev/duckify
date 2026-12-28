@@ -1,6 +1,6 @@
 //! Sidebar: sekcije i plejliste. Uvek je izabrana najviše jedna stavka.
 
-use super::{LibraryLayout, Route};
+use super::{LibraryLayout, Route, Words};
 use duckify_app::{AppState, Loadable};
 use duckify_domain::PlaylistId;
 
@@ -163,6 +163,40 @@ impl SidebarVm {
         }
     }
 
+    /// The part of the library with these words in its names. A playlist found in a
+    /// folder stands on its own, unless its folder is found too and shows it. The folder
+    /// `renaming` stays, so that its name can be typed.
+    pub fn find(&self, words: &Words, renaming: Option<u64>) -> Vec<LibraryEntry> {
+        let (mut folders, mut playlists) = (Vec::new(), Vec::new());
+        for e in &self.library {
+            match e {
+                LibraryEntry::Saved { .. } => {
+                    if words.are_in(&[&duckify_i18n::t("nav.saved")]) {
+                        folders.push(e.clone());
+                    }
+                }
+                LibraryEntry::Folder {
+                    id,
+                    name,
+                    open,
+                    children,
+                } => {
+                    let found = renaming == Some(*id) || words.are_in(&[name]);
+                    if found {
+                        folders.push(e.clone());
+                    }
+                    if !(found && *open) {
+                        playlists.extend(children);
+                    }
+                }
+                LibraryEntry::Playlist(p) => playlists.push(p),
+            }
+        }
+        let playlists = playlists.into_iter().filter(|p| words.are_in(&[&p.name]));
+        folders.extend(playlists.cloned().map(LibraryEntry::Playlist));
+        folders
+    }
+
     pub fn selected_count(&self) -> usize {
         let lib = self
             .library
@@ -255,5 +289,39 @@ mod tests {
         assert_eq!(children.len(), 1);
         assert!(matches!(&vm.library[2], LibraryEntry::Playlist(p) if p.id.as_str() == "p1"));
         assert_eq!(vm.library.len(), 3);
+    }
+    #[test]
+    fn search_finds_playlists_in_folders_and_folders() {
+        let mut s = AppState::default();
+        let all = [("p1", "Žurka"), ("p2", "Rok žurka"), ("p3", "Trčanje")];
+        let all = all.map(|(id, name)| fake_playlist(id, name));
+        s.library.playlists = Loadable::Loaded(all.to_vec());
+        let mut layout = LibraryLayout::default();
+        let rock = layout.create_folder("Rok".into());
+        layout.move_playlist(&PlaylistId::new("p2"), Some(rock));
+        layout.move_playlist(&PlaylistId::new("p3"), Some(rock));
+        let find = |layout: &LibraryLayout, query: &str, renaming| {
+            let vm = SidebarVm::from_state(&s, &Route::Library, false, layout);
+            let found = vm.find(&Words::new(query), renaming).into_iter();
+            let names = found.map(|e| match e {
+                LibraryEntry::Saved { .. } => "saved".into(),
+                LibraryEntry::Folder { name, children, .. } => {
+                    format!("{name}({})", children.len())
+                }
+                LibraryEntry::Playlist(p) => p.id.to_string(),
+            });
+            names.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(find(&layout, "zurka", None), "p2 p1");
+        assert_eq!(
+            find(&layout, "rok", None),
+            "Rok(2)",
+            "the open folder shows p2"
+        );
+        assert_eq!(find(&layout, "zurka", Some(rock)), "Rok(2) p1");
+        assert_eq!(find(&layout, "nothing", None), "");
+        assert_eq!(find(&layout, &duckify_i18n::t("nav.saved"), None), "saved");
+        layout.toggle(rock);
+        assert_eq!(find(&layout, "rok", None), "Rok(2) p2");
     }
 }

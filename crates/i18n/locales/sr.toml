@@ -70,6 +70,8 @@ more = "Prikaži još"
 less = "Prikaži manje"
 
 [library]
+search = "Pretraži biblioteku"
+not_found = "Ništa ovde ne odgovara pretrazi."
 playlists = "Plejliste"
 albums = "Albumi"
 artists = "Izvođači"

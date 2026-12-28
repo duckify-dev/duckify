@@ -18,7 +18,7 @@ use crate::vm::{
     AuthAction, AuthDialog, AuthDialogVm, DragOver, EqMatch, EqNameProblem, EqProfiles, History,
     LibraryLayout, LibraryTab, ListView, PlayerChoiceVm, PlaylistDrag, PlaylistPlace, Route,
     SetupAction, SetupDialogVm, ShareLink, SoloistSetup, Sort, UpdateAction, UpdateDialogVm,
-    UpdatePrompt,
+    UpdatePrompt, Words,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
@@ -52,7 +52,7 @@ pub struct ShellVm {
     queue_drag: crate::ui::queue_drag::QueueDrag,
     /// The song that is being moved in the open playlist.
     track_drag: crate::ui::track_drag::TrackDrag,
-    /// Search field of the open playlist, new for every page.
+    /// Search field of the open playlist or of the library, new for every page.
     list_search: Option<(Entity<TextField>, Subscription)>,
     /// How the user sorted playlists since the start.
     list_sorts: std::collections::HashMap<Route, Sort>,
@@ -522,7 +522,7 @@ impl ShellVm {
         &self.track_drag
     }
 
-    /// `None` = the open page is not a playlist.
+    /// `None` = the open page is neither a playlist nor the library.
     pub fn list_search(&self) -> Option<&Entity<TextField>> {
         self.list_search.as_ref().map(|(field, _)| field)
     }
@@ -546,8 +546,13 @@ impl ShellVm {
     }
 
     fn new_list_search(&mut self, cx: &mut Context<Self>) {
-        self.list_search = matches!(self.route(), Route::Saved | Route::Playlist(_)).then(|| {
-            let field = cx.new(|cx| TextField::new(cx, duckify_i18n::t("list.search")));
+        let hint = match self.route() {
+            Route::Saved | Route::Playlist(_) => Some("list.search"),
+            Route::Library => Some("library.search"),
+            _ => None,
+        };
+        self.list_search = hint.map(|hint| {
+            let field = cx.new(|cx| TextField::new(cx, duckify_i18n::t(hint)));
             let changed = cx.observe(&field, |vm, _, cx| {
                 vm.load_rest(cx);
                 cx.notify();
