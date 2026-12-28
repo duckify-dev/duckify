@@ -1,6 +1,7 @@
 //! What the user does with the library: folders, playlists, likes.
 
 use super::*;
+use duckify_domain::Playlist;
 
 impl ShellVm {
     pub fn toggle_like(&mut self, id: TrackId, cx: &mut Context<Self>) {
@@ -222,26 +223,31 @@ impl ShellVm {
         cx.notify();
     }
 
-    /// Whether the user may add songs to the playlist.
+    /// Whether the user may change what is in the playlist.
     pub fn can_edit(&self, id: &PlaylistId) -> bool {
-        let SessionStatus::LoggedIn(me) = &self.state().session else {
-            return false;
-        };
-        let playlists = self.state().library.playlists.loaded();
-        playlists
-            .and_then(|all| all.iter().find(|p| &p.id == id))
-            .is_some_and(|p| p.collaborative || p.owner.id == me.id)
+        let playlist = self.state.library.playlist(id);
+        playlist.is_some_and(|p| p.collaborative || self.is_owner(p))
     }
 
     /// Whether the playlist is the user's own, so they may rename it.
     pub fn owns(&self, id: &PlaylistId) -> bool {
-        let SessionStatus::LoggedIn(me) = &self.state().session else {
-            return false;
-        };
-        let playlists = self.state().library.playlists.loaded();
+        let playlist = self.state.library.playlist(id);
+        playlist.is_some_and(|p| self.is_owner(p))
+    }
+
+    fn is_owner(&self, playlist: &Playlist) -> bool {
+        matches!(&self.state.session, SessionStatus::LoggedIn(me) if me.id == playlist.owner.id)
+    }
+
+    /// Playlists songs can be added to, with their names.
+    pub fn editable_playlists(&self) -> Vec<(PlaylistId, String)> {
+        let playlists = self.state.library.playlists.loaded();
         playlists
-            .and_then(|all| all.iter().find(|p| &p.id == id))
-            .is_some_and(|p| p.owner.id == me.id)
+            .into_iter()
+            .flatten()
+            .filter(|p| p.collaborative || self.is_owner(p))
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect()
     }
 
     /// Asks for another name of the playlist, in place of its menu or at `at`.
