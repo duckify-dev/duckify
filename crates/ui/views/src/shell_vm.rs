@@ -1144,16 +1144,14 @@ impl ShellVm {
 
     /// Opens what was found, now or lately; a song plays by itself.
     pub fn open_found(&mut self, found: RecentSearch, cx: &mut Context<Self>) {
-        let route = match &found {
-            RecentSearch::Query(q) => return self.search_submitted(q.clone(), cx),
-            RecentSearch::Track(t) => {
-                return self.play(std::slice::from_ref(&**t), 0, PlayContext::None)
-            }
-            RecentSearch::Album(a) => Route::Album(a.id.clone()),
-            RecentSearch::Artist(a) => Route::Artist(a.id.clone()),
-            RecentSearch::Playlist(p) => Route::Playlist(p.id.clone()),
+        self.app.remember_search(found.clone());
+        let route = match found {
+            RecentSearch::Query(q) => return self.search(q, cx),
+            RecentSearch::Track(t) => return self.play(&[*t], 0, PlayContext::None),
+            RecentSearch::Album(a) => Route::Album(a.id),
+            RecentSearch::Artist(a) => Route::Artist(a.id),
+            RecentSearch::Playlist(p) => Route::Playlist(p.id),
         };
-        self.app.remember_search(found);
         self.navigate(route, cx);
     }
 
@@ -1647,7 +1645,7 @@ impl ShellVm {
         self.app.search(query);
     }
 
-    /// Enter, or a recent search: only whole searches are remembered, not every pause
+    /// Enter: only whole searches are remembered, not every pause
     /// in typing.
     pub fn search_submitted(&mut self, query: String, cx: &mut Context<Self>) {
         let whole = query.trim();

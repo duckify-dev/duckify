@@ -4,17 +4,27 @@ use super::{loading_indicator, message, section_label, track_list};
 use crate::shell_vm::ShellVm;
 use crate::vm::{SearchItem, SearchVm};
 use duckify_app::{PlayContext, RecentSearch};
-use duckify_components::{Cover, Icon, IconButton, IconName, PillButton, TextField};
+use duckify_components::{Cover, Icon, IconButton, IconName, TextField};
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, px, Entity, FontWeight, Pixels, SharedString};
+use gpui::{
+    deferred, div, point, prelude::*, px, BoxShadow, Entity, FocusHandle, FontWeight, MouseButton,
+    Pixels, SharedString,
+};
 
 /// Height of an artist chip.
 const ARTIST_CHIP: Pixels = px(34.);
+
+/// A row of the recent searches, and its cover.
+const RECENT_ROW: Pixels = px(48.);
+const RECENT_COVER: Pixels = px(36.);
+/// How many of them fit without scrolling; the half shows that there are more.
+const RECENT_ROWS: f32 = 7.5;
 
 /// One recent search: a click opens it again, the cross takes it off the list.
 fn recent_row(
     item: &SearchItem,
     field: &Entity<TextField>,
+    page: &FocusHandle,
     shell: &Entity<ShellVm>,
     t: &Theme,
 ) -> impl IntoElement {
@@ -25,8 +35,8 @@ fn recent_row(
             .flex_none()
             .items_center()
             .justify_center()
-            .size(m.row_cover)
-            .rounded(m.row_cover / 2.)
+            .size(RECENT_COVER)
+            .rounded(RECENT_COVER / 2.)
             .bg(c.fill)
             .child(
                 Icon::new(IconName::Search)
@@ -35,28 +45,32 @@ fn recent_row(
             )
             .into_any_element(),
         found => {
-            let cover = Cover::new(item.key.clone(), m.row_cover).url(item.cover_url.clone());
+            let cover = Cover::new(item.key.clone(), RECENT_COVER).url(item.cover_url.clone());
             match found {
-                RecentSearch::Artist(_) => cover.radius(m.row_cover / 2.),
+                RecentSearch::Artist(_) => cover.radius(RECENT_COVER / 2.),
                 _ => cover,
             }
             .into_any_element()
         }
     };
-    let (open, field, found) = (shell.clone(), field.clone(), item.found.clone());
+    let (open, field, page) = (shell.clone(), field.clone(), page.clone());
+    let found = item.found.clone();
     let (forget, forgotten) = (shell.clone(), item.found.clone());
     let hover = c.hover;
     div()
         .id(SharedString::from(format!("recent-{}", item.key)))
         .flex()
         .items_center()
-        .gap(m.space_4)
-        .h(m.row_height)
+        .gap(m.space_3)
+        .flex_none()
+        .h(RECENT_ROW)
         .px(m.space_3)
-        .rounded(m.radius_lg)
+        .rounded(m.radius_inner - m.space_2)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
+            // Leaving the field closes the list.
+            page.focus(window, cx);
             if let RecentSearch::Query(q) = &found {
                 field.update(cx, |f, cx| f.set_text(q.clone(), cx));
             }
@@ -68,12 +82,12 @@ fn recent_row(
                 .flex()
                 .flex_col()
                 .flex_1()
-                .gap(px(2.))
+                .gap(px(1.))
                 .min_w(Pixels::ZERO)
                 .child(
                     div()
                         .truncate()
-                        .text_size(m.text_base)
+                        .text_size(m.text_small)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c.text)
                         .child(item.name.clone()),
@@ -82,7 +96,7 @@ fn recent_row(
                     d.child(
                         div()
                             .truncate()
-                            .text_size(m.text_small)
+                            .text_size(m.text_xs)
                             .text_color(c.text_muted)
                             .child(item.subtitle.clone()),
                     )
@@ -94,12 +108,76 @@ fn recent_row(
         )
 }
 
-pub fn render(
-    vm: &SearchVm,
+/// The recent searches in a small list under the search field. It is open as long as the
+/// field is focused, so a press in it must not take the focus.
+pub fn recent_list(
+    recent: &[RecentSearch],
     field: &Entity<TextField>,
+    page: &FocusHandle,
     shell: &Entity<ShellVm>,
     t: &Theme,
 ) -> impl IntoElement {
+    let (c, m) = (t.colors, t.metrics.clone());
+    let (clear, hover) = (shell.clone(), c.text);
+    let rows = recent
+        .iter()
+        .map(|found| recent_row(&SearchItem::recent(found), field, page, shell, t));
+    deferred(
+        div()
+            .absolute()
+            .top(m.search_height + m.space_2)
+            .left_0()
+            .w_full()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .flex()
+            .flex_col()
+            .gap(m.space_1)
+            .p(m.space_2)
+            .rounded(m.radius_inner)
+            .border_1()
+            .border_color(c.bar_border)
+            .bg(c.card)
+            .shadow(vec![BoxShadow {
+                color: c.bar_shadow,
+                offset: point(px(0.), px(8.)),
+                blur_radius: px(24.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(m.space_3)
+                    .py(m.space_1)
+                    .child(section_label(t, duckify_i18n::t("search.recent")))
+                    .child(
+                        section_label(t, duckify_i18n::t("search.clear_recent"))
+                            .id("clear-recent")
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(hover))
+                            .on_click(move |_, _, cx| clear.read(cx).app().clear_recent_searches()),
+                    ),
+            )
+            .child(
+                div()
+                    .id("recent-searches")
+                    .flex()
+                    .flex_col()
+                    .max_h(RECENT_ROW * RECENT_ROWS)
+                    .overflow_y_scroll()
+                    .children(rows),
+            ),
+    )
+    .with_priority(1)
+}
+
+pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let mut col = div().flex().flex_col().gap(m.space_4).p(m.space_6);
     if vm.loading {
@@ -110,29 +188,6 @@ pub fn render(
     }
     if let Some(msg) = vm.empty_message() {
         return col.child(message(t, msg));
-    }
-    if !vm.recent.is_empty() {
-        let clear = shell.clone();
-        return col
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(section_label(t, duckify_i18n::t("search.recent")))
-                    .child(
-                        PillButton::new("clear-recent", duckify_i18n::t("search.clear_recent"))
-                            .compact()
-                            .on_click(move |_, cx| clear.read(cx).app().clear_recent_searches()),
-                    ),
-            )
-            .child(
-                div().flex().flex_col().children(
-                    vm.recent
-                        .iter()
-                        .map(|item| recent_row(item, field, shell, t)),
-                ),
-            );
     }
     if !vm.rows.is_empty() {
         col = col

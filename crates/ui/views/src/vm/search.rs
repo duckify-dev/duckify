@@ -57,7 +57,7 @@ impl SearchItem {
     }
 
     /// Recent ones are of every kind, so each says which: "Album · Daft Punk".
-    fn recent(found: &RecentSearch) -> Self {
+    pub fn recent(found: &RecentSearch) -> Self {
         let mut item = Self::new(found.clone());
         let kind = match found {
             RecentSearch::Query(_) => return item,
@@ -84,8 +84,6 @@ pub struct SearchVm {
     pub tracks: Arc<Vec<Track>>,
     pub artists: Vec<Artist>,
     pub items: Vec<SearchItem>,
-    /// Shown while nothing is typed, newest first.
-    pub recent: Vec<SearchItem>,
 }
 
 impl SearchVm {
@@ -107,11 +105,6 @@ impl SearchVm {
             }
             None => (Arc::default(), Vec::new(), Vec::new()),
         };
-        let recent = if sr.query.trim().is_empty() {
-            s.recent_searches.iter().map(SearchItem::recent).collect()
-        } else {
-            Vec::new()
-        };
         Self {
             query: sr.query.clone(),
             loading: sr.loading,
@@ -124,7 +117,6 @@ impl SearchVm {
             tracks,
             artists,
             items,
-            recent,
         }
     }
 
@@ -133,9 +125,7 @@ impl SearchVm {
         if self.loading || self.error.is_some() {
             return None;
         }
-        if !self.recent.is_empty() {
-            None
-        } else if self.query.trim().is_empty() {
+        if self.query.trim().is_empty() {
             Some(duckify_i18n::t("search.hint"))
         } else if self.rows.is_empty() && self.items.is_empty() && self.artists.is_empty() {
             Some(duckify_i18n::tf(
@@ -188,24 +178,13 @@ mod tests {
         );
     }
     #[test]
-    fn recent_ones_show_only_while_nothing_is_typed() {
-        let mut s = AppState::default();
+    fn recent_ones_say_what_they_are() {
+        let recent = |found| SearchItem::recent(&found);
+        let query = recent(RecentSearch::Query("Daft".into()));
+        assert_eq!((query.name.as_str(), query.subtitle.as_str()), ("Daft", ""));
         let track = fake_track("t1", "Prva", "A", "al");
-        s.recent_searches = Arc::new(vec![
-            RecentSearch::Query("Daft".into()),
-            RecentSearch::Track(Box::new(track)),
-            RecentSearch::Playlist(fake_playlist("p1", "Lista")),
-        ]);
-        let vm = SearchVm::from_state(&s, &HashSet::new());
-        assert!(vm.empty_message().is_none());
-        let shown: Vec<_> = vm.recent.iter().map(|i| i.name.as_str()).collect();
-        assert_eq!(shown, ["Daft", "Prva", "Lista"]);
-        assert_eq!(vm.recent[0].subtitle, "");
         let song = duckify_i18n::t("search.kind_song");
-        assert_eq!(vm.recent[1].subtitle, format!("{song} · A"));
-
-        s.search.query = "pr".into();
-        let vm = SearchVm::from_state(&s, &HashSet::new());
-        assert!(vm.recent.is_empty());
+        let track = recent(RecentSearch::Track(Box::new(track)));
+        assert_eq!(track.subtitle, format!("{song} · A"));
     }
 }
