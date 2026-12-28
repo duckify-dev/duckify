@@ -107,6 +107,7 @@ open = "Open"
 [menu]
 play = "Play"
 play_next = "Play next"
+play_radio = "Play radio"
 add_to_queue = "Add to queue"
 remove_from_queue = "Remove from queue"
 add_to_playlist = "Add to playlist"
@@ -347,6 +348,9 @@ repository = "Duckify on GitHub"
 report_issue = "Report an Issue"
 
 [notice]
+radio_searching = "Looking for similar songs…"
+radio_empty = "Spotify has no radio for this."
+action_radio = "Playing the radio"
 smart_shuffle_on = "Smart shuffle is on"
 no_suggestions = "Smart shuffle found no songs to suggest, so your songs play shuffled."
 login_not_saved = "Login couldn't be saved, so you'll have to log in again next time."

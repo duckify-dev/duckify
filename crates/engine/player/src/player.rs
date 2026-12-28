@@ -418,6 +418,18 @@ impl<O: AudioSink> Engine<O> {
                 }
                 self.emit_queue();
             }
+            PlayerCommand::GoOnWith { tracks, context } => {
+                if self.state.track().is_some() && self.queue.go_on_with(&tracks, &context) {
+                    self.resume();
+                    self.queue_changed();
+                } else {
+                    self.command(PlayerCommand::PlayTracks {
+                        tracks,
+                        start: 0,
+                        context,
+                    });
+                }
+            }
             // Only a remote player knows about other devices.
             PlayerCommand::ForgetElsewhere
             | PlayerCommand::SentElsewhere(_)
