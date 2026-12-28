@@ -4,8 +4,8 @@
 
 use crate::bus::EventBus;
 use crate::services::{
-    ArtistRequest, Change, ClearHook, CollectionRequest, LibraryRequest, PlaylistMove, Radio,
-    RecentRequest, SessionRequest,
+    ArtistRequest, Change, ClearHook, CollectionRequest, ConnectRequest, LibraryRequest,
+    PlaylistMove, Radio, RecentRequest, SessionRequest,
 };
 use crate::store::{Action, AppState, KeptPage, RecentSearch, SleepTimer};
 use duckify_domain::ports::ReleaseKind;
@@ -25,6 +25,7 @@ pub struct AppHandle {
     pub(crate) radio: mpsc::UnboundedSender<Radio>,
     pub(crate) recent: mpsc::UnboundedSender<RecentRequest>,
     pub(crate) library: mpsc::UnboundedSender<LibraryRequest>,
+    pub(crate) connect: mpsc::UnboundedSender<ConnectRequest>,
     pub(crate) artist: mpsc::UnboundedSender<ArtistRequest>,
     pub(crate) collection: mpsc::UnboundedSender<CollectionRequest>,
     pub(crate) session: mpsc::UnboundedSender<SessionRequest>,
@@ -319,7 +320,7 @@ impl AppHandle {
 
     /// Reads the account's Spotify Connect devices.
     pub fn load_devices(&self) {
-        self.lib(LibraryRequest::LoadDevices);
+        let _ = self.connect.send(ConnectRequest::LoadDevices);
     }
 
     /// Moves playback to a Connect device: pauses here and continues the current
@@ -328,7 +329,7 @@ impl AppHandle {
         let s = self.state();
         if s.plays_elsewhere() {
             // From one device to another, with the queue it has there.
-            self.lib(LibraryRequest::PlayOn {
+            let _ = self.connect.send(ConnectRequest::PlayOn {
                 device,
                 tracks: Vec::new(),
                 position: Duration::ZERO,
@@ -342,7 +343,7 @@ impl AppHandle {
         if !tracks.is_empty() {
             self.cmd(PlayerCommand::SentElsewhere(tracks.clone()));
         }
-        self.lib(LibraryRequest::PlayOn {
+        let _ = self.connect.send(ConnectRequest::PlayOn {
             device,
             tracks,
             position,

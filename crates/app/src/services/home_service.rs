@@ -4,7 +4,7 @@
 //! The last answer is kept on disk and shown at once at the next start. What is old
 //! loads again, also while the app stays open.
 
-use super::library_service::{now_ms, LIST_CACHE_TTL};
+use super::disk::{is_fresh, now_ms, Disk};
 use crate::bus::EventBus;
 use crate::store::{Action, HomeShelves, SessionStatus};
 use duckify_domain::ports::{KeyValueStore, PersonalPlaylists, Shelf, TopItems};
@@ -65,16 +65,12 @@ pub struct HomeService<C> {
     personal: Option<Arc<dyn PersonalPlaylists>>,
     bus: EventBus,
     events: broadcast::Receiver<Action>,
-    disk: Option<Arc<dyn KeyValueStore>>,
+    disk: Disk,
     /// What is on screen. Before the login ends, that of the last account.
     shown: Option<Saved>,
     signed_in: bool,
     answers_tx: mpsc::UnboundedSender<(UserId, Answer)>,
     answers: mpsc::UnboundedReceiver<(UserId, Answer)>,
-}
-
-fn is_old(at_ms: u64, fresh: Duration) -> bool {
-    now_ms().saturating_sub(at_ms) >= fresh.as_millis() as u64
 }
 
 impl<C: TopItems + 'static> HomeService<C> {
@@ -90,7 +86,7 @@ impl<C: TopItems + 'static> HomeService<C> {
             personal,
             events: bus.subscribe(),
             bus,
-            disk,
+            disk: disk.into(),
             shown: None,
             signed_in: false,
             answers_tx,
@@ -99,7 +95,7 @@ impl<C: TopItems + 'static> HomeService<C> {
     }
 
     pub async fn run(mut self) {
-        self.shown = self.read();
+        self.shown = self.disk.read(KEY);
         if self.shown.is_some() {
             self.publish();
         }
@@ -116,9 +112,7 @@ impl<C: TopItems + 'static> HomeService<C> {
                     Ok(Action::SignedOut) => {
                         self.signed_in = false;
                         self.shown = None;
-                        if let Some(disk) = &self.disk {
-                            let _ = disk.delete(KEY);
-                        }
+                        self.disk.delete(KEY);
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                     _ => {}
@@ -150,7 +144,7 @@ impl<C: TopItems + 'static> HomeService<C> {
         let Some(s) = self.shown.as_ref().filter(|_| self.signed_in) else {
             return;
         };
-        if is_old(s.songs_at_ms, SONGS_FRESH) {
+        if !is_fresh(s.songs_at_ms, SONGS_FRESH) {
             let (c, tx, account) = (
                 self.catalog.clone(),
                 self.answers_tx.clone(),
@@ -164,7 +158,7 @@ impl<C: TopItems + 'static> HomeService<C> {
         let Some(personal) = &self.personal else {
             return;
         };
-        if is_old(s.releases_at_ms, RELEASES_FRESH) {
+        if !is_fresh(s.releases_at_ms, RELEASES_FRESH) {
             let (p, tx, account) = (personal.clone(), self.answers_tx.clone(), s.owner.clone());
             tokio::spawn(async move {
                 let r = p.new_releases().await;
@@ -175,7 +169,7 @@ impl<C: TopItems + 'static> HomeService<C> {
             (Shelf::MadeForYou, s.made_for_you_at_ms),
             (Shelf::TopMixes, s.top_mixes_at_ms),
         ] {
-            if is_old(at_ms, SHELVES_FRESH) {
+            if !is_fresh(at_ms, SHELVES_FRESH) {
                 let (p, tx, account) = (personal.clone(), self.answers_tx.clone(), s.owner.clone());
                 tokio::spawn(async move {
                     let r = p.shelf(shelf).await;
@@ -222,29 +216,7 @@ impl<C: TopItems + 'static> HomeService<C> {
                 return tracing::warn!(error = %e, "new releases not loaded")
             }
         }
-        self.write();
+        self.disk.cache(KEY, &self.shown);
         self.publish();
-    }
-
-    fn read(&self) -> Option<Saved> {
-        let bytes = self.disk.as_ref()?.get(KEY).ok()??;
-        serde_json::from_slice(&bytes)
-            .map_err(|e| tracing::debug!(error = %e, "saved Home unreadable"))
-            .ok()
-    }
-
-    fn write(&self) {
-        let (Some(disk), Some(shown)) = (&self.disk, &self.shown) else {
-            return;
-        };
-        let saved = serde_json::to_vec(shown)
-            .map_err(|e| e.to_string())
-            .and_then(|b| {
-                disk.put(KEY, &b, Some(LIST_CACHE_TTL))
-                    .map_err(|e| e.to_string())
-            });
-        if let Err(e) = saved {
-            tracing::warn!(error = %e, "Home not saved");
-        }
     }
 }

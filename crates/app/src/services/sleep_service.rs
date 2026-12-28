@@ -1,6 +1,7 @@
 //! Sleep timer: counts the time down and tells the player when to fade out. The player
 //! does the fading and the pausing, and reports when it is done.
 
+use super::support::wait_until;
 use crate::bus::EventBus;
 use crate::store::{Action, Sleep, SleepTimer};
 use duckify_player::{PlayerCommand, PlayerEvent};
@@ -77,12 +78,7 @@ impl SleepService {
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return,
                 },
-                () = async {
-                    match step {
-                        Some(at) => tokio::time::sleep_until(at).await,
-                        None => std::future::pending().await,
-                    }
-                } => self.step(),
+                () = wait_until(step) => self.step(),
             }
         }
     }

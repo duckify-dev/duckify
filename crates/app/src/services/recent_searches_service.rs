@@ -3,6 +3,7 @@
 //! Kept on this computer only, for the account that is logged in: another account does
 //! not see it, and a logout deletes it.
 
+use super::disk::Disk;
 use crate::bus::EventBus;
 use crate::store::{Action, RecentSearch, SessionStatus};
 use duckify_domain::ports::KeyValueStore;
@@ -31,7 +32,7 @@ pub struct RecentSearchesService {
     inbox: mpsc::UnboundedReceiver<RecentRequest>,
     bus: EventBus,
     events: broadcast::Receiver<Action>,
-    disk: Option<Arc<dyn KeyValueStore>>,
+    disk: Disk,
     /// `None` until someone logs in; nothing is remembered before that.
     shown: Option<Saved>,
 }
@@ -46,7 +47,7 @@ impl RecentSearchesService {
             inbox,
             events: bus.subscribe(),
             bus,
-            disk,
+            disk: disk.into(),
             shown: None,
         }
     }
@@ -60,11 +61,7 @@ impl RecentSearchesService {
                     Ok(Action::Session(SessionStatus::LoggedIn(p))) => self.logged_in(p.id),
                     Ok(Action::SignedOut) => {
                         self.shown = None;
-                        if let Some(disk) = &self.disk {
-                            if let Err(e) = disk.delete(KEY) {
-                                tracing::warn!(error = %e, "recent searches not deleted");
-                            }
-                        }
+                        self.disk.delete(KEY);
                         self.publish();
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
@@ -80,7 +77,7 @@ impl RecentSearchesService {
 
     fn logged_in(&mut self, account: UserId) {
         if !self.shown.as_ref().is_some_and(|s| s.owner == account) {
-            let saved = self.read().filter(|s| s.owner == account);
+            let saved = self.disk.read(KEY).filter(|s: &Saved| s.owner == account);
             self.shown = Some(saved.unwrap_or(Saved {
                 owner: account,
                 items: Vec::new(),
@@ -102,7 +99,7 @@ impl RecentSearchesService {
             RecentRequest::Remove(item) => items.retain(|i| !i.is_same(&item)),
             RecentRequest::Clear => items.clear(),
         }
-        self.write();
+        self.disk.keep(KEY, &self.shown);
         self.publish();
     }
 
@@ -110,24 +107,5 @@ impl RecentSearchesService {
         let items = self.shown.as_ref().map(|s| s.items.clone());
         self.bus
             .publish(Action::RecentSearches(Arc::new(items.unwrap_or_default())));
-    }
-
-    fn read(&self) -> Option<Saved> {
-        let bytes = self.disk.as_ref()?.get(KEY).ok()??;
-        serde_json::from_slice(&bytes)
-            .map_err(|e| tracing::debug!(error = %e, "saved recent searches unreadable"))
-            .ok()
-    }
-
-    fn write(&self) {
-        let (Some(disk), Some(shown)) = (&self.disk, &self.shown) else {
-            return;
-        };
-        let saved = serde_json::to_vec(shown)
-            .map_err(|e| e.to_string())
-            .and_then(|b| disk.put(KEY, &b, None).map_err(|e| e.to_string()));
-        if let Err(e) = saved {
-            tracing::warn!(error = %e, "recent searches not saved");
-        }
     }
 }

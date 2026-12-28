@@ -4,8 +4,8 @@
 //! take a minute, and lists must still open meanwhile. The order stays the one they
 //! were asked for, so a move or an undo never runs into a removal under way.
 
-use super::playlist_order::{Move, Moved, Mover};
-use super::playlist_undo::{restore, Before, Removal};
+use super::order::{Move, Moved, Mover};
+use super::undo::{restore, Before, Removal};
 use duckify_domain::ports::{PlaylistReader, PlaylistWriter, SavedTracks};
 use duckify_domain::{CatalogError, Playlist, PlaylistId, TrackId};
 use std::sync::Arc;
