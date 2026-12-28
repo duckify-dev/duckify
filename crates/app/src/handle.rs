@@ -118,9 +118,9 @@ impl AppHandle {
         self.cmd(PlayerCommand::Next);
     }
 
-    /// Skok na pesmu iz reda.
-    pub fn skip_to(&self, id: TrackId) {
-        self.cmd(PlayerCommand::SkipTo(id));
+    /// Jumps to an upcoming song of the queue.
+    pub fn skip_to(&self, location: QueueLocation) {
+        self.cmd(PlayerCommand::SkipTo(location));
     }
 
     pub fn previous(&self) {

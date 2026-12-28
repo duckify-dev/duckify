@@ -6,6 +6,7 @@ use duckify_domain::testing::{FakeSink, FakeTrackSource};
 use duckify_domain::{AudioFormat, SourceError, TrackId};
 use duckify_player::{
     PlayContext, Player, PlayerCommand, PlayerConfig, PlayerEvent, PlayerState, QueueItem,
+    QueueLocation,
 };
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -255,7 +256,10 @@ fn skip_to_jumps_to_track_in_queue() {
         &rx,
         |e| matches!(e, PlayerEvent::TrackChanged { track, .. } if track.as_str() == "a"),
     );
-    p.send(PlayerCommand::SkipTo(TrackId::new("c")));
+    p.send(PlayerCommand::SkipTo(QueueLocation::Context {
+        index: 1,
+        track_id: TrackId::new("c"),
+    }));
     let seen = wait_for(
         &rx,
         |e| matches!(e, PlayerEvent::TrackChanged { track, .. } if track.as_str() == "c"),

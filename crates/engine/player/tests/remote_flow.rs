@@ -96,6 +96,14 @@ struct Rig {
     sink: SharedSink,
 }
 
+/// The upcoming song of the played list at `index`.
+fn in_context(index: usize, id: &str) -> QueueLocation {
+    QueueLocation::Context {
+        index,
+        track_id: id.into(),
+    }
+}
+
 fn id(s: &str) -> TrackId {
     TrackId::new(s)
 }
@@ -601,7 +609,7 @@ fn own_queue_goes_on_after_another_device() {
     phone_plays(&r, "x");
     // Once the phone is gone a track plays here, and its late reports are ignored.
     r.player.send(PlayerCommand::ForgetElsewhere);
-    r.player.send(PlayerCommand::SkipTo(id("b")));
+    r.player.send(PlayerCommand::SkipTo(in_context(0, "b")));
     r.wait(|e| *e == PlayerEvent::Elsewhere(None));
     r.expect(RemoteCommand::Play(id("b")));
     r.report([
@@ -766,7 +774,7 @@ fn own_queue_plays_on_the_other_device() {
     phone_plays(&r, "b");
 
     // Chosen in the queue panel.
-    r.player.send(PlayerCommand::SkipTo(id("d")));
+    r.player.send(PlayerCommand::SkipTo(in_context(1, "d")));
     sent(&r, &["d"]);
     r.player.send(PlayerCommand::Previous);
     sent(&r, &["c", "d"]);

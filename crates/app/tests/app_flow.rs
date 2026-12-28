@@ -678,7 +678,11 @@ async fn smart_shuffle_mixes_in_suggested_songs_and_survives_restart() {
         );
         assert_eq!(asked.seeds.len(), 10);
 
-        h.skip_to("s1".into());
+        let place = s.queue.next_in_context.iter().position(|id| *id == "s1".into());
+        h.skip_to(duckify_app::QueueLocation::Context {
+            index: place.unwrap(),
+            track_id: "s1".into(),
+        });
         until(&h, |s| {
             s.playback.status == PlaybackStatus::Playing && s.playback.track == Some("s1".into())
         })

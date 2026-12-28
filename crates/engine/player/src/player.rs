@@ -465,8 +465,8 @@ impl<O: AudioSink> Engine<O> {
             }
             PlayerCommand::Seek(pos) => self.dispatch(Input::Seek(pos)),
             PlayerCommand::SkipTo(target) => {
-                let Some(item) = self.queue.advance_to(&target).cloned() else {
-                    tracing::warn!(%target, "track not in queue");
+                let Some(item) = self.queue.skip_to(&target).cloned() else {
+                    tracing::warn!(?target, "track not in queue");
                     return;
                 };
                 self.failures = 0;
