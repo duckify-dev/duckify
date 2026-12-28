@@ -210,6 +210,6 @@ mod tests {
         assert_eq!(tn("list.tracks", 1), "1 song");
         assert_eq!(tn("list.tracks", 3), "3 songs");
         assert_eq!(t("no.such.key"), "no.such.key");
-        assert_eq!(tf("home.greeting", &[("name", &"Ana")]), "Hi, Ana");
+        assert_eq!(tf("sidebar.move_to", &[("name", &"Rock")]), "Move to Rock");
     }
 }

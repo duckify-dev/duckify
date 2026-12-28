@@ -45,8 +45,9 @@ more = "Show more"
 
 [home]
 show_all = "Show all"
-greeting = "Hi, {name}"
-welcome = "Welcome"
+good_morning = "Good morning"
+good_afternoon = "Good afternoon"
+good_evening = "Good evening"
 now_playing = "Now playing"
 collection = "Your collection"
 saved_hint = "Every song you saved, in one place."
