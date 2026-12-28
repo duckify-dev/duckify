@@ -6,8 +6,8 @@ use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::TrackListVm;
 use duckify_app::PlayContext;
 use duckify_components::{
-    columns, Cover, DragPreview, DragScroll, DropSlot, IconButton, IconName, PillButton, PillStyle,
-    TrackRow, TrackRowData,
+    columns, Cover, DragPreview, DragScroll, DropSlot, IconName, PillButton, PillStyle, TrackRow,
+    TrackRowData,
 };
 use duckify_domain::Track;
 use duckify_theme::Theme;
@@ -140,8 +140,8 @@ fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
         PlayContext::Playlist(p) => Some(p.clone()),
         _ => None,
     };
-    let own = playlist.clone().filter(|id| shell.read(cx).owns(id));
-    let (s_menu, s_name) = (shell.clone(), shell.clone());
+    let own = playlist.filter(|id| shell.read(cx).owns(id));
+    let s_name = shell.clone();
     let cover_radius = m.radius_inner;
     let cover: gpui::AnyElement = if vm.context == PlayContext::SavedTracks {
         div()
@@ -276,19 +276,7 @@ fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
                             _ => None,
                         })
                         .children(super::share::button(&vm.context, shell, t, cx))
-                        .when_some(playlist, |d, id| {
-                            d.child(
-                                IconButton::new("list-more", IconName::More)
-                                    .size(m.pill_height)
-                                    .icon_size(m.icon_md)
-                                    .color(c.text_muted)
-                                    .on_click(move |w, cx| {
-                                        let pos = w.mouse_position();
-                                        let kind = MenuKind::Playlist(id.clone());
-                                        s_menu.update(cx, |s, cx| s.open_menu(kind, pos, cx));
-                                    }),
-                            )
-                        }),
+                        .children(super::share::more_button(&vm.context, shell, t)),
                 ),
         );
     div().px(m.space_6).pt(m.space_3).child(card)
