@@ -305,6 +305,41 @@ impl<A: AuthProvider, H: HttpTransport> PlaylistReader for WebApiCatalog<A, H> {
             .await?;
         mapping::playlist_items(&body, page)
     }
+
+    async fn places(
+        &self,
+        id: &PlaylistId,
+        offset: u32,
+        count: u32,
+    ) -> Result<Vec<Option<TrackId>>, CatalogError> {
+        let path = format!("playlists/{}/items", seg(id.as_str())?);
+        let end = offset + count;
+        let mut out = Vec::with_capacity(count as usize);
+        for start in (offset..end).step_by(PLAYLIST_ITEMS_MAX_LIMIT as usize) {
+            let page = PageReq::new(start, (end - start).min(PLAYLIST_ITEMS_MAX_LIMIT));
+            let [limit, from] = paging(page, PLAYLIST_ITEMS_MAX_LIMIT);
+            // Asked like `tracks`, so that every song has the same ID in both.
+            let query = [
+                limit,
+                from,
+                market(),
+                ("additional_types", "track".to_owned()),
+            ];
+            let items = mapping::playlist_places(&self.get(&path, &query).await?)?;
+            let last = items.len() < page.limit as usize;
+            out.extend(items);
+            if last {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    async fn snapshot(&self, id: &PlaylistId) -> Result<Option<String>, CatalogError> {
+        let path = format!("playlists/{}", seg(id.as_str())?);
+        let fields = ("fields", "snapshot_id".to_owned());
+        mapping::snapshot(&self.get(&path, &[fields]).await?)
+    }
 }
 
 impl<A: AuthProvider, H: HttpTransport> PlaylistWriter for WebApiCatalog<A, H> {
@@ -343,6 +378,36 @@ impl<A: AuthProvider, H: HttpTransport> PlaylistWriter for WebApiCatalog<A, H> {
             .await?;
         }
         Ok(())
+    }
+
+    async fn rename(&self, id: &PlaylistId, name: &str) -> Result<(), CatalogError> {
+        let path = format!("playlists/{}", seg(id.as_str())?);
+        let body = serde_json::json!({ "name": name }).to_string();
+        self.call(Method::Put, &path, &[], Some(body)).await?;
+        Ok(())
+    }
+
+    async fn reorder(
+        &self,
+        id: &PlaylistId,
+        from: u32,
+        before: u32,
+        snapshot: Option<&str>,
+    ) -> Result<Option<String>, CatalogError> {
+        let path = format!("playlists/{}/items", seg(id.as_str())?);
+        let mut body = serde_json::json!({
+            "range_start": from,
+            "insert_before": before,
+            "range_length": 1,
+        });
+        if let Some(snapshot) = snapshot {
+            body["snapshot_id"] = snapshot.into();
+        }
+        let r = self
+            .call(Method::Put, &path, &[], Some(body.to_string()))
+            .await?;
+        // The move is made: an unreadable answer only leaves the new version unknown.
+        Ok(mapping::snapshot(&r.body).unwrap_or_default())
     }
 
     /// `DELETE /me/library` with the playlist's URI (replaced

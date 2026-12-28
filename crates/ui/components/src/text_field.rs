@@ -97,6 +97,12 @@ impl TextField {
         self
     }
 
+    /// All of the text is selected, so typing replaces it.
+    pub fn selected(mut self) -> Self {
+        self.edit.select_all();
+        self
+    }
+
     pub fn without_icon(mut self) -> Self {
         self.icon = false;
         self

@@ -24,7 +24,7 @@ pub use button::{IconButton, PillButton, PillStyle, Switch};
 pub use caption::WindowCaption;
 pub use cover::{Cover, Covers};
 pub use cover_images::release_cover_images;
-pub use drag::{drag_hover, DragPreview, DragScroll, DropSlot};
+pub use drag::{drag_hover, DragPreview, DragScroll, DropSlot, Scrolled};
 pub use format::{format_duration, format_total};
 pub use horizontal_list::HorizontalList;
 pub use icon::{Icon, IconAssets, IconName, SPOTIFY_ICON_PATH};

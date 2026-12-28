@@ -1,5 +1,6 @@
 //! Biblioteka: plejliste, albumi, omiljene pesme. Liste se pune po stranicama.
 
+use super::playlist_order::{moved, save_moves, Move, MoveError, Moved};
 use crate::bus::EventBus;
 use crate::store::{Action, CachedList, CachedPlaylists, ListSource, SessionStatus};
 use duckify_domain::ports::{
@@ -178,6 +179,18 @@ fn saved_version(total: u32, newest: Option<&Track>) -> String {
     format!("{total}:{}", newest.map_or("", |t| t.id.as_str()))
 }
 
+/// A song of the open playlist goes to another place in it. The songs are named too,
+/// so that a list that changed meanwhile is noticed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistMove {
+    pub track: TrackId,
+    pub from: usize,
+    /// Its index after the move.
+    pub to: usize,
+    /// The song that stands at `to` now.
+    pub over: TrackId,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LibraryRequest {
     LoadPlaylists,
@@ -214,6 +227,14 @@ pub enum LibraryRequest {
     },
     /// Takes the playlist out of the library (unfollow).
     DeletePlaylist(PlaylistId),
+    RenamePlaylist {
+        playlist: PlaylistId,
+        name: String,
+    },
+    MoveInPlaylist {
+        playlist: PlaylistId,
+        song: PlaylistMove,
+    },
 }
 
 /// Spotify's list shows a change of the active device a moment later.
@@ -337,6 +358,18 @@ pub struct LibraryService<C> {
     elsewhere: Option<TrackId>,
     /// Quiet refresh of the device list under way.
     devices_task: Option<JoinHandle<()>>,
+    /// Moves inside playlists, saved in the background.
+    moves: Option<mpsc::UnboundedSender<Move>>,
+    moving: HashMap<PlaylistId, Moving>,
+}
+
+/// A playlist with moves that are not saved yet. They are already on screen.
+struct Moving {
+    waiting: usize,
+    /// The songs as they are on the server, as far as known.
+    saved: Arc<Vec<Track>>,
+    /// The list on screen does not have to be right: load it again at the end.
+    reload: bool,
 }
 
 impl<C> LibraryService<C>
@@ -372,6 +405,8 @@ where
             own_device: None,
             elsewhere: None,
             devices_task: None,
+            moves: None,
+            moving: HashMap::new(),
         }
     }
 
@@ -396,6 +431,10 @@ where
             self.bus.clone(),
             self.own_device.clone(),
         ));
+        let (moves, waiting) = mpsc::unbounded_channel();
+        let (done, mut moves_done) = mpsc::unbounded_channel();
+        self.moves = Some(moves);
+        tokio::spawn(save_moves(waiting, self.catalog.clone(), done));
         loop {
             let again = self.playlists_again;
             tokio::select! {
@@ -405,6 +444,7 @@ where
                 },
                 () = tokio::time::sleep_until(again.unwrap_or_else(tokio::time::Instant::now)),
                     if again.is_some() => self.load_playlists(),
+                Some(moved) = moves_done.recv() => self.move_done(moved).await,
                 ev = self.events.recv() => match ev {
                     // Posle prijave odmah učitaj plejliste.
                     Ok(Action::Session(SessionStatus::LoggedIn(profile))) => {
@@ -492,6 +532,7 @@ where
         self.snapshots.clear();
         self.playlist_names.clear();
         self.mixes.clear();
+        self.moving.clear();
         self.playlists = None;
         self.playlists_at = None;
         self.playlists_again = None;
@@ -577,6 +618,10 @@ where
                 self.open_mix(id);
             }
             LibraryRequest::OpenPlaylist(id) => {
+                if let Some(m) = self.moving.get_mut(&id) {
+                    // What loads now may still be the order before the moves.
+                    m.reload = true;
+                }
                 let (c, c2) = (self.catalog.clone(), self.catalog.clone());
                 let (pid, tid) = (id.clone(), id.clone());
                 let name = self.playlist_names.get(&id).cloned();
@@ -753,6 +798,146 @@ where
                 }
                 self.report(r, "notice.action_delete_playlist")
             }
+            LibraryRequest::RenamePlaylist { playlist, name } => {
+                let old = self.playlist_names.get(&playlist).cloned();
+                self.renamed(&playlist, &name);
+                let r = self.catalog.rename(&playlist, &name).await;
+                if let (Err(_), Some(old)) = (&r, old) {
+                    self.renamed(&playlist, &old);
+                }
+                self.report(r, "notice.action_rename_playlist")
+            }
+            LibraryRequest::MoveInPlaylist { playlist, song } => {
+                self.move_in_playlist(playlist, song)
+            }
+        }
+    }
+
+    fn renamed(&mut self, playlist: &PlaylistId, name: &str) {
+        self.playlist_names
+            .insert(playlist.clone(), name.to_owned());
+        self.edit_playlists(|l| {
+            for p in l.iter_mut().filter(|p| p.id == *playlist) {
+                p.name = name.to_owned();
+            }
+        });
+        let source = ListSource::Playlist(playlist.clone());
+        self.edit_cursor(&source, |c| c.title = Some(name.to_owned()));
+        self.bus.publish(Action::PlaylistRenamed {
+            id: playlist.clone(),
+            name: name.to_owned(),
+        });
+    }
+
+    /// The song moves on screen at once, and on the server in the background.
+    fn move_in_playlist(&mut self, playlist: PlaylistId, song: PlaylistMove) {
+        let source = ListSource::Playlist(playlist.clone());
+        let (from, to) = (song.from, song.to);
+        let mut order = None;
+        self.edit_cursor(&source, |c| {
+            let is = |i: usize, id: &TrackId| c.tracks.get(i).is_some_and(|t| t.id == *id);
+            if from == to || !is(from, &song.track) || !is(to, &song.over) {
+                return;
+            }
+            let before = c.tracks.clone();
+            c.tracks = Arc::new(moved(&before, from, to));
+            c.version = None;
+            let skipped = c.scanned().saturating_sub(before.len() as u32);
+            order = Some((before, c.tracks.clone(), skipped, c.to_cache(false)));
+        });
+        let Some((before, after, skipped, cached)) = order else {
+            if from != to {
+                self.bus
+                    .publish(Action::Notice(duckify_i18n::t("notice.playlist_changed")));
+                // After a failed refresh nothing else would bring the songs.
+                self.load_more(source);
+            }
+            return;
+        };
+        self.cache.put(&source, cached);
+        let moving = self.moving.entry(playlist.clone());
+        let moving = moving.or_insert_with(|| Moving {
+            waiting: 0,
+            saved: before.clone(),
+            reload: false,
+        });
+        moving.waiting += 1;
+        self.bus.publish(Action::TracksReordered {
+            source,
+            tracks: after.clone(),
+        });
+        if let Some(moves) = &self.moves {
+            let _ = moves.send(Move {
+                playlist,
+                before,
+                after,
+                from,
+                to,
+                skipped,
+            });
+        }
+    }
+
+    async fn move_done(&mut self, done: Moved) {
+        let id = done.playlist;
+        // Not there after a logout.
+        let Some(moving) = self.moving.get_mut(&id) else {
+            return;
+        };
+        moving.waiting = moving.waiting.saturating_sub(1);
+        let mut version = None;
+        match done.result {
+            Ok(v) => {
+                moving.saved = done.after;
+                version = v;
+            }
+            Err(e) => {
+                moving.reload = true;
+                match e {
+                    MoveError::Changed => self
+                        .bus
+                        .publish(Action::Notice(duckify_i18n::t("notice.playlist_changed"))),
+                    MoveError::Catalog(e) => {
+                        self.report(Err(e), "notice.action_reorder_playlist");
+                    }
+                }
+            }
+        }
+        if self.moving.get(&id).is_some_and(|m| m.waiting > 0) {
+            return;
+        }
+        let Some(moving) = self.moving.remove(&id) else {
+            return;
+        };
+        let source = ListSource::Playlist(id.clone());
+        if !moving.reload {
+            // The list is right as it is, so it does not have to load again.
+            let mut cached = None;
+            self.edit_cursor(&source, |c| {
+                if !c.stale && Arc::ptr_eq(&c.tracks, &moving.saved) {
+                    c.version = version.clone();
+                    cached = Some(c.to_cache(true));
+                }
+            });
+            if let (Some(cached), Some(version)) = (cached, version) {
+                self.snapshots.insert(id, version);
+                self.cache.put(&source, cached);
+            }
+            return;
+        }
+        // Back to what is on the server, first from memory and then as it is now.
+        if let Some(mut cached) = self.cache.get(&source) {
+            let skipped = cached.scanned.saturating_sub(cached.tracks.len() as u32);
+            cached.scanned = moving.saved.len() as u32 + skipped;
+            cached.tracks = moving.saved;
+            cached.fetched_at_ms = 0;
+            cached.version = None;
+            self.cache.put(&source, cached);
+        }
+        let mut open = false;
+        self.edit_cursor(&source, |_| open = true);
+        if open {
+            self.handle(LibraryRequest::OpenPlaylist(id)).await;
         }
     }
 
@@ -1127,6 +1312,23 @@ impl Cursor {
             version: c.version.clone(),
             stale: false,
             fetch,
+        }
+    }
+
+    /// How far the list was read on the server.
+    fn scanned(&self) -> u32 {
+        self.next.map_or(self.total, |n| n.offset)
+    }
+
+    fn to_cache(&self, fresh: bool) -> CachedList {
+        CachedList {
+            title: self.title.clone(),
+            album: self.album.clone(),
+            tracks: self.tracks.clone(),
+            total: self.total,
+            scanned: self.scanned(),
+            fetched_at_ms: if fresh { now_ms() } else { 0 },
+            version: self.version.clone(),
         }
     }
 

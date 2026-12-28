@@ -31,6 +31,7 @@ pub mod shortcuts;
 pub mod sidebar;
 pub mod sleep_timer;
 pub mod soloist_setup;
+pub mod track_drag;
 pub mod track_list;
 pub mod update;
 

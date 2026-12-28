@@ -1,8 +1,8 @@
 //! Integracioni testovi aplikacionog sloja sa lažnim adapterima.
 
 use duckify_app::{
-    App, AppHandle, AppState, KeptPage, ListSource, PlayContext, PlaybackStatus, RecentSearch,
-    SessionStatus, ShuffleMode, SleepTimer,
+    App, AppHandle, AppState, KeptPage, ListSource, PlayContext, PlaybackStatus, PlaylistMove,
+    RecentSearch, SessionStatus, ShuffleMode, SleepTimer,
 };
 use duckify_domain::ports::{
     AccessToken, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt, ConnectCommand,
@@ -1682,4 +1682,176 @@ async fn recent_searches_stay_until_logout_and_only_for_their_account() {
     h.remember_search(query("mine"));
     let s = until(&h, |s| !s.recent_searches.is_empty()).await;
     assert_eq!(*s.recent_searches, [query("mine")]);
+}
+
+// --- editing playlists ---
+
+/// Playlist "p" with these songs, open on screen. An "e" among them is an episode.
+async fn open_editable(ids: &[&str]) -> (Arc<FakeCatalog>, App) {
+    let tracks = ids.iter().filter(|id| !id.starts_with('e'));
+    let c = FakeCatalog::with_tracks(tracks.map(|id| fake_track(id, id, "a", "al")).collect());
+    let mut p = fake_playlist("p", "Moja lista");
+    p.snapshot_id = Some("v1".into());
+    c.add_playlist(p, ids.iter().map(|id| TrackId::new(*id)).collect());
+    let c = Arc::new(c);
+    let sink = FakeSink::new(AudioFormat::CD);
+    let auth = Arc::new(FakeAuth::default());
+    let app = App::builder(FakeTrackSource::new(), sink, c.clone(), auth)
+        .build()
+        .unwrap();
+    app.handle().login();
+    until(&app.handle(), |s| s.library.playlists.loaded().is_some()).await;
+    app.handle().open_playlist("p".into());
+    until(&app.handle(), |s| !shown(s).is_empty()).await;
+    (c, app)
+}
+
+fn shown(s: &AppState) -> Vec<String> {
+    let open = s.library.open.iter();
+    open.flat_map(|l| l.tracks.iter().map(|t| t.id.to_string()))
+        .collect()
+}
+
+fn move_song(h: &AppHandle, from: usize, to: usize) {
+    let shown = shown(&h.state());
+    move_named(h, (&shown[from], from), (&shown[to], to));
+}
+
+fn move_named(h: &AppHandle, song: (&str, usize), over: (&str, usize)) {
+    let song = PlaylistMove {
+        track: song.0.into(),
+        from: song.1,
+        to: over.1,
+        over: over.0.into(),
+    };
+    h.move_in_playlist("p".into(), song);
+}
+
+/// Waits until the server has this order.
+async fn on_server(c: &FakeCatalog, order: &[&str]) {
+    let wait = async {
+        loop {
+            let now = c.playlist_ids(&"p".into()).unwrap();
+            if now.iter().map(TrackId::as_str).eq(order.iter().copied()) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let done = tokio::time::timeout(Duration::from_secs(5), wait).await;
+    let now = c.playlist_ids(&"p".into());
+    assert!(done.is_ok(), "server has {now:?}, not {order:?}");
+}
+
+#[tokio::test]
+async fn songs_move_inside_a_playlist() {
+    let (c, app) = open_editable(&["a", "b", "c", "d"]).await;
+    let h = &app.handle();
+    move_song(h, 0, 2);
+    until(h, |s| shown(s) == ["b", "c", "a", "d"]).await;
+    on_server(&c, &["b", "c", "a", "d"]).await;
+    // Down to the very end, and at once another one up to the start.
+    move_named(h, ("b", 0), ("d", 3));
+    move_named(h, ("d", 2), ("c", 0));
+    until(h, |s| shown(s) == ["d", "c", "a", "b"]).await;
+    on_server(&c, &["d", "c", "a", "b"]).await;
+    // Opened again it still has that order.
+    h.open_playlist("p".into());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(shown(&h.state()), ["d", "c", "a", "b"]);
+    assert!(h.state().notices.is_empty());
+}
+
+#[tokio::test]
+async fn episodes_do_not_shift_the_moved_song() {
+    let (c, app) = open_editable(&["e1", "a", "b", "e2", "c", "d"]).await;
+    let h = &app.handle();
+    assert_eq!(shown(&h.state()), ["a", "b", "c", "d"]);
+    move_song(h, 3, 1);
+    on_server(&c, &["e1", "a", "d", "b", "e2", "c"]).await;
+    move_song(h, 0, 3);
+    on_server(&c, &["e1", "d", "b", "e2", "c", "a"]).await;
+}
+
+#[tokio::test]
+async fn a_playlist_changed_elsewhere_keeps_its_songs_in_place() {
+    use duckify_domain::ports::PlaylistWriter;
+    let (c, app) = open_editable(&["a", "b", "c", "d"]).await;
+    let h = &app.handle();
+    c.remove(&"p".into(), &["a".into()]).await.unwrap();
+    move_song(h, 1, 3);
+    let s = until(h, |s| !s.notices.is_empty() && shown(s) == ["b", "c", "d"]).await;
+    assert_eq!(
+        s.notices[0].text,
+        duckify_i18n::t("notice.playlist_changed")
+    );
+    on_server(&c, &["b", "c", "d"]).await;
+    // The list is right again, so the next move goes through.
+    until(h, |s| !s.library.open.as_ref().unwrap().refreshing).await;
+    move_song(h, 0, 2);
+    on_server(&c, &["c", "d", "b"]).await;
+}
+
+#[tokio::test]
+async fn a_refused_move_goes_back() {
+    let (c, app) = open_editable(&["a", "b", "c"]).await;
+    let h = &app.handle();
+    *c.edits_fail.lock().unwrap() = Some(CatalogError::Forbidden);
+    move_song(h, 0, 2);
+    until(h, |s| !s.notices.is_empty()).await;
+    until(h, |s| shown(s) == ["a", "b", "c"]).await;
+    on_server(&c, &["a", "b", "c"]).await;
+}
+
+#[tokio::test]
+async fn songs_named_wrong_do_not_move() {
+    let (c, app) = open_editable(&["a", "b", "c"]).await;
+    let h = &app.handle();
+    move_named(h, ("b", 0), ("c", 2));
+    move_named(h, ("a", 0), ("b", 2));
+    move_named(h, ("a", 0), ("x", 9));
+    until(h, |s| !s.notices.is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(shown(&h.state()), ["a", "b", "c"]);
+    on_server(&c, &["a", "b", "c"]).await;
+}
+
+#[tokio::test]
+async fn a_long_way_in_a_long_playlist() {
+    let ids: Vec<String> = (0..230).map(|i| format!("t{i}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let (c, app) = open_editable(&ids).await;
+    let h = &app.handle();
+    for page in 2..=4 {
+        h.load_more(ListSource::Playlist("p".into()));
+        until(h, |s| shown(s).len() == page * 50).await;
+    }
+    move_song(h, 199, 3);
+    let mut order = ids.clone();
+    let song = order.remove(199);
+    order.insert(3, song);
+    on_server(&c, &order).await;
+    // The last page still goes on where the others ended.
+    h.load_more(ListSource::Playlist("p".into()));
+    until(h, |s| shown(s) == order).await;
+}
+
+#[tokio::test]
+async fn a_playlist_is_renamed_everywhere_or_nowhere() {
+    let (c, app) = open_editable(&["a"]).await;
+    let h = &app.handle();
+    let named = |s: &AppState, name: &str| {
+        let open = s.library.open.as_ref().unwrap();
+        let listed = s.library.playlist(&"p".into()).unwrap();
+        open.title.as_deref() == Some(name) && listed.name == name
+    };
+    h.rename_playlist("p".into(), "Letnja".into());
+    until(h, |s| named(s, "Letnja")).await;
+    // The next one is refused only after the first is on the server.
+    h.rename_playlist("p".into(), "Zimska".into());
+    until(h, |s| named(s, "Zimska")).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    *c.edits_fail.lock().unwrap() = Some(CatalogError::Forbidden);
+    h.rename_playlist("p".into(), "Jesenja".into());
+    until(h, |s| !s.notices.is_empty() && named(s, "Zimska")).await;
 }

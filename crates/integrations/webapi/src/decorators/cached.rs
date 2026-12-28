@@ -314,6 +314,20 @@ impl<T: PlaylistReader> PlaylistReader for Cached<T> {
         )
         .await
     }
+
+    /// These ask what is on the server right now, so they are not cached.
+    async fn places(
+        &self,
+        id: &PlaylistId,
+        offset: u32,
+        count: u32,
+    ) -> Result<Vec<Option<TrackId>>, CatalogError> {
+        self.inner.places(id, offset, count).await
+    }
+
+    async fn snapshot(&self, id: &PlaylistId) -> Result<Option<String>, CatalogError> {
+        self.inner.snapshot(id).await
+    }
 }
 
 impl<T> Cached<T> {
@@ -347,6 +361,24 @@ impl<T: PlaylistWriter> PlaylistWriter for Cached<T> {
 
     async fn remove(&self, id: &PlaylistId, tracks: &[TrackId]) -> Result<(), CatalogError> {
         let r = self.inner.remove(id, tracks).await;
+        self.invalidate_playlist(id);
+        r
+    }
+
+    async fn rename(&self, id: &PlaylistId, name: &str) -> Result<(), CatalogError> {
+        let r = self.inner.rename(id, name).await;
+        self.invalidate_playlist(id);
+        r
+    }
+
+    async fn reorder(
+        &self,
+        id: &PlaylistId,
+        from: u32,
+        before: u32,
+        snapshot: Option<&str>,
+    ) -> Result<Option<String>, CatalogError> {
+        let r = self.inner.reorder(id, from, before, snapshot).await;
         self.invalidate_playlist(id);
         r
     }

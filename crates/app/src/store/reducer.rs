@@ -112,6 +112,22 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 list.total = list.total.saturating_sub(gone);
             }
         }
+        Action::TracksReordered { source, tracks } => {
+            if let Some(list) = state.library.open.as_mut().filter(|l| l.source == source) {
+                list.tracks = tracks;
+            }
+        }
+        Action::PlaylistRenamed { id, name } => {
+            let open = state.library.open.as_mut();
+            if let Some(list) = open.filter(|l| l.source == ListSource::Playlist(id.clone())) {
+                list.title = Some(name.clone());
+            }
+            if let Loadable::Loaded(list) = &mut state.library.playlists {
+                for p in list.iter_mut().filter(|p| p.id == id) {
+                    p.name = name.clone();
+                }
+            }
+        }
         Action::PlaylistCreated(p) => match &mut state.library.playlists {
             Loadable::Loaded(list) => list.insert(0, p),
             other => *other = Loadable::Loaded(vec![p]),

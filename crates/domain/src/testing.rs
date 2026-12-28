@@ -255,6 +255,8 @@ pub struct FakeCatalog {
     pub album_reads: std::sync::atomic::AtomicUsize,
     /// `my_playlists` fails with this until it is taken out.
     pub playlists_fail: std::sync::Mutex<Option<CatalogError>>,
+    /// Renaming and reordering a playlist fail with this until it is taken out.
+    pub edits_fail: std::sync::Mutex<Option<CatalogError>>,
 }
 
 /// Pravi pesmu sa zadatim ID-jem, imenom, izvođačem i albumom.
@@ -495,11 +497,79 @@ impl PlaylistReader for FakeCatalog {
                 .map(|(_, t)| t.clone())
                 .ok_or(CatalogError::NotFound)?
         };
-        Ok(paginate(&self.resolve(&ids), page))
+        let ids = paginate(&ids, page);
+        let items = self.resolve(&ids.items);
+        Ok(Page {
+            offset: ids.offset + (ids.items.len() - items.len()) as u32,
+            limit: ids.limit,
+            total: ids.total,
+            items,
+        })
+    }
+
+    /// An ID without a song stands for an episode.
+    async fn places(
+        &self,
+        id: &PlaylistId,
+        offset: u32,
+        count: u32,
+    ) -> Result<Vec<Option<TrackId>>, CatalogError> {
+        let ids = self.playlist_ids(id).ok_or(CatalogError::NotFound)?;
+        let song = |id: &TrackId| self.tracks.iter().any(|t| t.id == *id);
+        let places = ids.iter().skip(offset as usize).take(count as usize);
+        Ok(places.map(|id| song(id).then(|| id.clone())).collect())
+    }
+
+    async fn snapshot(&self, id: &PlaylistId) -> Result<Option<String>, CatalogError> {
+        Ok(PlaylistReader::playlist(self, id).await?.snapshot_id)
+    }
+}
+
+impl FakeCatalog {
+    /// The playlist as it is on the server.
+    pub fn playlist_ids(&self, id: &PlaylistId) -> Option<Vec<TrackId>> {
+        let g = self.playlists.lock().expect("lock");
+        g.iter().find(|(p, _)| p.id == *id).map(|(_, t)| t.clone())
     }
 }
 
 impl PlaylistWriter for FakeCatalog {
+    async fn rename(&self, id: &PlaylistId, name: &str) -> Result<(), CatalogError> {
+        if let Some(e) = self.edits_fail.lock().expect("lock").clone() {
+            return Err(e);
+        }
+        let mut g = self.playlists.lock().expect("lock");
+        let found = g.iter_mut().find(|(p, _)| &p.id == id);
+        found.ok_or(CatalogError::NotFound)?.0.name = name.into();
+        Ok(())
+    }
+
+    /// A version other than the current one is refused.
+    async fn reorder(
+        &self,
+        id: &PlaylistId,
+        from: u32,
+        before: u32,
+        snapshot: Option<&str>,
+    ) -> Result<Option<String>, CatalogError> {
+        if let Some(e) = self.edits_fail.lock().expect("lock").clone() {
+            return Err(e);
+        }
+        let mut g = self.playlists.lock().expect("lock");
+        let (p, t) = g
+            .iter_mut()
+            .find(|(p, _)| &p.id == id)
+            .ok_or(CatalogError::NotFound)?;
+        let (from, before) = (from as usize, before as usize);
+        if snapshot != p.snapshot_id.as_deref() || from >= t.len() || before > t.len() {
+            return Err(CatalogError::Server { status: 400 });
+        }
+        let track = t.remove(from);
+        t.insert(before - usize::from(before > from), track);
+        p.snapshot_id = Some(format!("{}'", snapshot.unwrap_or_default()));
+        Ok(p.snapshot_id.clone())
+    }
+
     async fn create(&self, name: &str) -> Result<Playlist, CatalogError> {
         let mut g = self.playlists.lock().expect("lock");
         let p = fake_playlist(&format!("new{}", g.len()), name);

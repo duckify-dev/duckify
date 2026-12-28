@@ -4,8 +4,8 @@
 
 use crate::bus::EventBus;
 use crate::services::{
-    ArtistRequest, Change, ClearHook, CollectionRequest, LibraryRequest, RecentRequest,
-    SessionRequest,
+    ArtistRequest, Change, ClearHook, CollectionRequest, LibraryRequest, PlaylistMove,
+    RecentRequest, SessionRequest,
 };
 use crate::store::{Action, AppState, KeptPage, RecentSearch, SleepTimer};
 use duckify_domain::{Album, AlbumId, Artist, ArtistId, PlaylistId, Track, TrackId};
@@ -396,6 +396,15 @@ impl AppHandle {
 
     pub fn delete_playlist(&self, playlist: PlaylistId) {
         self.lib(LibraryRequest::DeletePlaylist(playlist));
+    }
+
+    pub fn rename_playlist(&self, playlist: PlaylistId, name: String) {
+        self.lib(LibraryRequest::RenamePlaylist { playlist, name });
+    }
+
+    /// Moves a song of the open playlist to another place in it.
+    pub fn move_in_playlist(&self, playlist: PlaylistId, song: PlaylistMove) {
+        self.lib(LibraryRequest::MoveInPlaylist { playlist, song });
     }
 
     pub fn remove_from_playlist(&self, playlist: PlaylistId, tracks: Vec<TrackId>) {
