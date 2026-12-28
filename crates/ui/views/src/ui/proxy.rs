@@ -125,8 +125,11 @@ impl ProxyForm {
         cx.spawn(async move |this, cx| {
             let saved = reading.await;
             let _ = this.update(cx, |this, cx| {
-                this.password
-                    .update(cx, |f, cx| f.set_text(saved.clone(), cx));
+                // A new one may have been typed while the keychain was asking.
+                if this.password.read(cx).text().is_empty() {
+                    this.password
+                        .update(cx, |f, cx| f.set_text(saved.clone(), cx));
+                }
                 this.saved_password = Some(saved);
                 cx.notify();
             });
