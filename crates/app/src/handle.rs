@@ -4,9 +4,10 @@
 
 use crate::bus::EventBus;
 use crate::services::{
-    ArtistRequest, Change, ClearHook, CollectionRequest, LibraryRequest, SessionRequest,
+    ArtistRequest, Change, ClearHook, CollectionRequest, LibraryRequest, RecentRequest,
+    SessionRequest,
 };
-use crate::store::{Action, AppState, KeptPage, SleepTimer};
+use crate::store::{Action, AppState, KeptPage, RecentSearch, SleepTimer};
 use duckify_domain::{Album, AlbumId, Artist, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
     PlayContext, PlayerCommand, QueueItem, QueueLocation, QueueSlot, RepeatMode, ShuffleMode,
@@ -19,6 +20,7 @@ use tokio::sync::{mpsc, watch};
 pub struct AppHandle {
     pub(crate) player: mpsc::UnboundedSender<PlayerCommand>,
     pub(crate) search: mpsc::UnboundedSender<String>,
+    pub(crate) recent: mpsc::UnboundedSender<RecentRequest>,
     pub(crate) library: mpsc::UnboundedSender<LibraryRequest>,
     pub(crate) artist: mpsc::UnboundedSender<ArtistRequest>,
     pub(crate) collection: mpsc::UnboundedSender<CollectionRequest>,
@@ -241,6 +243,19 @@ impl AppHandle {
     /// Pretraga sa debounce-om; prazan upit briše rezultate.
     pub fn search(&self, query: impl Into<String>) {
         let _ = self.search.send(query.into());
+    }
+
+    /// Puts it on top of the recent searches.
+    pub fn remember_search(&self, item: RecentSearch) {
+        let _ = self.recent.send(RecentRequest::Add(item));
+    }
+
+    pub fn forget_search(&self, item: RecentSearch) {
+        let _ = self.recent.send(RecentRequest::Remove(item));
+    }
+
+    pub fn clear_recent_searches(&self) {
+        let _ = self.recent.send(RecentRequest::Clear);
     }
 
     pub fn load_playlists(&self) {

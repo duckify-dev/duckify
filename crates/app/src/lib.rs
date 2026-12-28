@@ -23,8 +23,8 @@ pub use error::AppError;
 pub use handle::AppHandle;
 pub use store::{
     reduce, Action, AppState, ArtistPage, FollowAccess, KeptPage, ListSource, Loadable, Notice,
-    PlaybackState, PlaybackStatus, Refusal, SearchState, SessionStatus, Sleep, SleepTimer,
-    TrackList,
+    PlaybackState, PlaybackStatus, RecentSearch, Refusal, SearchState, SessionStatus, Sleep,
+    SleepTimer, TrackList,
 };
 
 pub use duckify_player::{

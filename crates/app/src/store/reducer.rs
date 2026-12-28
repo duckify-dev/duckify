@@ -62,6 +62,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 }
             }
         }
+        Action::RecentSearches(items) => state.recent_searches = items,
         // A list already on screen stays there while it is refreshed.
         Action::PlaylistsLoading => {
             if state.library.playlists.loaded().is_none() {

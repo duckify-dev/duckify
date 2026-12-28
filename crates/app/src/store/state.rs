@@ -29,6 +29,8 @@ pub struct AppState {
     /// What follows the track of the last session, until the player gets a queue.
     pub restored_next: Vec<TrackId>,
     pub search: SearchState,
+    /// Newest first.
+    pub recent_searches: Arc<Vec<RecentSearch>>,
     pub library: LibraryState,
     /// Poznati metapodaci pesama (za prikaz reda i "now playing").
     pub tracks: Arc<HashMap<TrackId, Track>>,
@@ -203,6 +205,30 @@ pub struct SearchState {
     pub loading: bool,
     pub results: Option<SearchResults>,
     pub error: Option<String>,
+}
+
+/// Something the user searched for, or opened from the results.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum RecentSearch {
+    Query(String),
+    Track(Box<Track>),
+    Album(Album),
+    Artist(Artist),
+    Playlist(Playlist),
+}
+
+impl RecentSearch {
+    /// The same thing, whatever else is known about it.
+    pub fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Query(a), Self::Query(b)) => a.to_lowercase() == b.to_lowercase(),
+            (Self::Track(a), Self::Track(b)) => a.id == b.id,
+            (Self::Album(a), Self::Album(b)) => a.id == b.id,
+            (Self::Artist(a), Self::Artist(b)) => a.id == b.id,
+            (Self::Playlist(a), Self::Playlist(b)) => a.id == b.id,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

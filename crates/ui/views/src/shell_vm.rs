@@ -9,8 +9,8 @@ use crate::vm::{
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
-    AppHandle, AppState, FollowAccess, PlayContext, PlaybackStatus, QueueLocation, Refusal,
-    SessionStatus,
+    AppHandle, AppState, FollowAccess, PlayContext, PlaybackStatus, QueueLocation, RecentSearch,
+    Refusal, SessionStatus,
 };
 use duckify_components::{TextField, TextFieldEvent};
 use duckify_domain::ports::OutputSelector;
@@ -1178,9 +1178,26 @@ impl ShellVm {
     // --- radnje ---
 
     pub fn play(&self, tracks: &[Track], index: usize, context: PlayContext) {
-        if tracks.get(index).is_some_and(|t| t.playable) {
+        if let Some(track) = tracks.get(index).filter(|t| t.playable) {
+            if self.route() == &Route::Search {
+                let found = RecentSearch::Track(Box::new(track.clone()));
+                self.app.remember_search(found);
+            }
             self.app.play(tracks, index, context);
         }
+    }
+
+    /// Opens what was found, now or lately; a song plays by itself.
+    pub fn open_found(&mut self, found: RecentSearch, cx: &mut Context<Self>) {
+        self.app.remember_search(found.clone());
+        let route = match found {
+            RecentSearch::Query(q) => return self.search(q, cx),
+            RecentSearch::Track(t) => return self.play(&[*t], 0, PlayContext::None),
+            RecentSearch::Album(a) => Route::Album(a.id),
+            RecentSearch::Artist(a) => Route::Artist(a.id),
+            RecentSearch::Playlist(p) => Route::Playlist(p.id),
+        };
+        self.navigate(route, cx);
     }
 
     /// Plays a list from its beginning, or shuffled if shuffle is on.
@@ -1712,6 +1729,17 @@ impl ShellVm {
             }
         }
         self.app.search(query);
+    }
+
+    /// Enter: only whole searches are remembered, not every pause
+    /// in typing.
+    pub fn search_submitted(&mut self, query: String, cx: &mut Context<Self>) {
+        let whole = query.trim();
+        if !whole.is_empty() {
+            self.app
+                .remember_search(RecentSearch::Query(whole.to_string()));
+        }
+        self.search(query, cx);
     }
 
     pub fn set_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
