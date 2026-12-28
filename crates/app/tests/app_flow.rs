@@ -1660,7 +1660,7 @@ async fn recent_searches_stay_until_logout_and_only_for_their_account() {
             h.remember_search(query(&i.to_string()));
         }
         let s = until(&h, |s| s.recent_searches.first() == Some(&query("29"))).await;
-        assert_eq!(s.recent_searches.len(), 20);
+        assert_eq!(s.recent_searches.len(), 14);
         h.logout();
         until(&h, |s| s.session == SessionStatus::LoggedOut).await;
         until(&h, |s| s.recent_searches.is_empty()).await;

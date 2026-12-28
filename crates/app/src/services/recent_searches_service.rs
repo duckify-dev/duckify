@@ -10,7 +10,7 @@ use duckify_domain::UserId;
 use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc};
 
-const MOST: usize = 20;
+const MOST: usize = 14;
 const KEY: &str = "recent_searches";
 
 #[derive(Clone, Debug)]
