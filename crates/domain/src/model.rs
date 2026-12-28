@@ -47,6 +47,10 @@ pub struct Track {
     pub track_number: u32,
     pub explicit: bool,
     pub playable: bool,
+    /// When it was added to the list it was read from, as the service returns it:
+    /// "2026-12-01T19:00:00Z". Such times sort as text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<String>,
 }
 
 impl Track {

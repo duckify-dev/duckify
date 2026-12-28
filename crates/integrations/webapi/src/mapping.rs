@@ -297,6 +297,9 @@ struct SnapshotDto {
 
 #[derive(Deserialize)]
 struct PlaylistItemDto {
+    /// `null` in very old playlists.
+    #[serde(default)]
+    added_at: Option<String>,
     /// Nova polja (feb 2026): `item`; staro: `track`.
     #[serde(default)]
     item: Option<TrackDto>,
@@ -306,6 +309,8 @@ struct PlaylistItemDto {
 
 #[derive(Deserialize)]
 struct SavedTrackDto {
+    #[serde(default)]
+    added_at: Option<String>,
     #[serde(default)]
     track: Option<TrackDto>,
     #[serde(default)]
@@ -422,7 +427,14 @@ fn map_track(t: TrackDto, album_override: Option<&AlbumRef>) -> Option<Track> {
         track_number: t.track_number,
         explicit: t.explicit,
         playable,
+        added_at: None,
     })
+}
+
+/// A song of a playlist or of the liked songs, with the time it was added.
+fn map_added(track: Option<TrackDto>, added_at: Option<String>) -> Option<Track> {
+    let track = map_track(track?, None)?;
+    Some(Track { added_at, ..track })
 }
 
 fn map_album(a: AlbumDto) -> Album {
@@ -575,7 +587,7 @@ pub(crate) fn playlist_page(body: &str, req: PageReq) -> Result<Page<Playlist>, 
 pub(crate) fn playlist_items(body: &str, req: PageReq) -> Result<Page<Track>, CatalogError> {
     let dto: PagingDto<PlaylistItemDto> = parse(body)?;
     Ok(map_page(dto, req, |i| {
-        i.item.or(i.track).and_then(|t| map_track(t, None))
+        map_added(i.item.or(i.track), i.added_at)
     }))
 }
 
@@ -597,7 +609,7 @@ pub(crate) fn snapshot(body: &str) -> Result<Option<String>, CatalogError> {
 pub(crate) fn saved_tracks(body: &str, req: PageReq) -> Result<Page<Track>, CatalogError> {
     let dto: PagingDto<SavedTrackDto> = parse(body)?;
     Ok(map_page(dto, req, |i| {
-        i.item.or(i.track).and_then(|t| map_track(t, None))
+        map_added(i.item.or(i.track), i.added_at)
     }))
 }
 

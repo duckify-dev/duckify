@@ -240,6 +240,8 @@ async fn playlists_read_new_and_legacy_shapes() {
     assert_eq!(query_of(&req)["limit"], "5");
     // item, staro track, lokalni fajl; null i epizoda se preskaču.
     assert_eq!(page.items.len(), 3);
+    let added = page.items[0].added_at.as_deref();
+    assert_eq!(added, Some("2026-03-01T10:00:00Z"));
     assert_eq!(
         page.items[0].name, "One More Time",
         "item ima prednost nad track"
@@ -325,6 +327,8 @@ async fn saved_tracks_use_library_endpoints() {
 
     let saved = api.saved(PageReq::first(1)).await.unwrap();
     assert_eq!(saved.items[0].name, "Get Lucky");
+    let added = saved.items[0].added_at.as_deref();
+    assert_eq!(added, Some("2026-12-01T19:00:00Z"));
     assert_eq!(saved.total, 321);
 
     let ids: Vec<TrackId> = (0..45).map(|i| TrackId::new(format!("t{i}"))).collect();

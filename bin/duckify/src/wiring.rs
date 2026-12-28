@@ -101,6 +101,7 @@ fn demo_catalog() -> FakeCatalog {
             );
             t.duration = Duration::from_secs(20);
             t.track_number = (i % 3 + 1) as u32;
+            t.added_at = Some(format!("2026-0{}-01T00:00:00Z", (i * 5) % 6 + 1));
             t
         })
         .collect();

@@ -432,6 +432,33 @@ async fn liking_a_song_while_liked_songs_load_keeps_the_list_right() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn wanted_whole_a_list_loads_to_its_end() {
+    let ids: Vec<_> = (0..330).map(|i| format!("s{i}")).collect();
+    let songs = ids.iter().map(|id| fake_track(id, id, "Duck", "A"));
+    let catalog = FakeCatalog::with_tracks(songs.collect());
+    catalog.add_playlist(
+        fake_playlist("long", "Long"),
+        ids.iter().map(|id| id.as_str().into()).collect(),
+    );
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        Arc::new(catalog),
+        Arc::new(FakeAuth::default()),
+    )
+    .build()
+    .unwrap();
+    let h = app.handle();
+    let source = ListSource::Playlist("long".into());
+    h.open_playlist("long".into());
+    // Before the first page is here, and more than once.
+    h.load_whole(source.clone());
+    h.load_whole(source);
+    let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+    assert_eq!(open_ids(&s), ids);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn unliking_a_song_while_liked_songs_load_keeps_it_unliked() {
     let app = app_with_many_liked();
     let h = app.handle();

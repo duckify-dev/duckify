@@ -8,6 +8,7 @@ mod auth;
 mod collection;
 mod equalizer;
 mod library;
+mod list_view;
 mod now_playing;
 mod player_choice;
 mod playlist_drag;
@@ -26,6 +27,7 @@ pub use auth::{failure_title, retry_label, AuthAction, AuthDialog, AuthDialogVm,
 pub use collection::{album_card, followed_artists, saved_albums, CollectionVm, LibraryTab};
 pub use equalizer::{EqMatch, EqNameProblem, EqProfile, EqProfiles, EQ_PRESETS};
 pub use library::{Folder, LibraryLayout, PlaylistPlace};
+pub use list_view::{ListView, Sort, SortBy};
 pub use now_playing::NowPlayingVm;
 pub use player_choice::{PlayerCard, PlayerChoiceVm};
 pub use playlist_drag::{DragOver, PlaylistDrag};
