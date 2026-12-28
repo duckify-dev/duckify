@@ -1431,21 +1431,34 @@ mod artists {
             .build()
             .unwrap()
         };
+        let new_album = Album {
+            id: "new".into(),
+            name: "Nov album".into(),
+            kind: AlbumKind::Album,
+            artists: vec![],
+            images: vec![],
+            release_date: Some("2026-12-25".into()),
+            total_tracks: 0,
+        };
         let whole = |s: &AppState| {
             let shelves = &s.library.shelves;
             s.library.top_songs.len() == 3
                 && shelves.made_for_you.len() == 1
                 && shelves.top_mixes.len() == 1
+                && s.library.new_releases.len() == 1
         };
         {
             let mixes = FakePersonalPlaylists {
                 playlists: vec![fake_playlist("mix", "Daily Mix 1")],
+                releases: vec![new_album.clone()],
                 songs: vec![fake_track("m1", "Iz miksa", "ar1", "al1")],
             };
             let app = app(catalog(1), mixes);
             let h = app.handle();
             h.login();
-            until(&h, whole).await;
+            let s = until(&h, whole).await;
+            // Its card and menu find it.
+            assert_eq!(s.album(&"new".into()), Some(&new_album));
             // The catalog does not know this playlist.
             h.open_playlist("mix".into());
             let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
@@ -1466,6 +1479,7 @@ mod artists {
         until(&h, |s| s.library.top_songs.is_empty()).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(h.state().library.shelves.iter().count(), 0);
+        assert!(h.state().library.new_releases.is_empty());
         assert!(!store.0.lock().unwrap().contains_key("home"));
     }
 
@@ -1881,4 +1895,49 @@ async fn a_playlist_is_renamed_everywhere_or_nowhere() {
     *c.edits_fail.lock().unwrap() = Some(CatalogError::Forbidden);
     h.rename_playlist("p".into(), "Jesenja".into());
     until(h, |s| !s.notices.is_empty() && named(s, "Zimska")).await;
+}
+
+fn songs(ids: &[&str]) -> Vec<duckify_domain::Track> {
+    let song = |i: &&str| fake_track(i, &format!("Song {i}"), "ar1", "al1");
+    ids.iter().map(song).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn radio_goes_on_from_the_song_that_plays() {
+    use duckify_domain::ports::RecommendationSource;
+    let mut found = songs(&["t3", "t4", "r1", "r2"]);
+    // Another release of the song that plays.
+    found[2].name = "SONG 3".into();
+    let source = Arc::new(FakeRecommendations::with_tracks(found));
+    let app = smart_app(Arc::new(MemKv::default()), source.clone());
+    let h = app.handle();
+    let list = list_songs();
+    h.play(&list, 3, PlayContext::SavedTracks);
+    until(&h, |s| s.playback.status == PlaybackStatus::Playing).await;
+    let song = Box::new(list[3].clone());
+    h.play_radio(duckify_app::Radio::Track(song));
+    let s = until(&h, |s| s.queue.context == PlayContext::None).await;
+    assert_eq!(s.queue.current, Some("t3".into()));
+    let next: Vec<_> = s.queue.next_in_context.iter().map(|t| t.as_str()).collect();
+    assert_eq!(next, ["t4", "r2"]);
+    assert!(s.queue.history.is_empty(), "the song goes on");
+
+    h.play_radio(duckify_app::Radio::Artist("ar1".into()));
+    let s = until(&h, |s| s.queue.next_in_context.len() == 3).await;
+    assert_eq!(s.queue.current, Some("t3".into()));
+    let asked = source.requests.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(asked.source, RecommendationSource::Artist("ar1".into()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_radio_that_is_not_found_leaves_the_music_alone() {
+    let app = smart_app(Arc::default(), Arc::default());
+    let h = app.handle();
+    h.play(&list_songs(), 0, PlayContext::SavedTracks);
+    until(&h, |s| s.playback.status == PlaybackStatus::Playing).await;
+    h.play_radio(duckify_app::Radio::Album("al1".into()));
+    let text = duckify_i18n::t("notice.radio_empty");
+    let s = until(&h, |s| s.notices.iter().any(|n| n.text == text)).await;
+    assert_eq!(s.queue.context, PlayContext::SavedTracks);
+    assert_eq!(s.playback.status, PlaybackStatus::Playing);
 }

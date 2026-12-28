@@ -456,7 +456,9 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 PlayerCommand::Next | PlayerCommand::Previous | PlayerCommand::SkipTo(_) => {
                     self.play_saved(&saved, Duration::ZERO);
                 }
-                PlayerCommand::PlayTracks { .. } | PlayerCommand::PlayFromStart { .. } => {}
+                PlayerCommand::PlayTracks { .. }
+                | PlayerCommand::PlayFromStart { .. }
+                | PlayerCommand::GoOnWith { .. } => {}
                 PlayerCommand::Seek(pos) => {
                     // Pomeranje pre puštanja: zapamti, pusti se odatle.
                     saved.position_ms = pos.as_millis() as u64;
@@ -483,7 +485,8 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         if let PlayerCommand::PlayTracks {
             tracks, context, ..
         }
-        | PlayerCommand::PlayFromStart { tracks, context } = &cmd
+        | PlayerCommand::PlayFromStart { tracks, context }
+        | PlayerCommand::GoOnWith { tracks, context } = &cmd
         {
             self.session.session.queue = tracks.iter().map(SavedItem::from).collect();
             self.session.session.set_context(context);

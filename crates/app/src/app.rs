@@ -5,7 +5,8 @@ use crate::error::AppError;
 use crate::handle::AppHandle;
 use crate::services::{
     ArtistService, AutoplayService, ClearHook, CollectionService, HomeService, LibraryService,
-    ListCache, PlayerService, RecentSearchesService, SearchService, SessionService, SleepService,
+    ListCache, PlayerService, RadioService, RecentSearchesService, SearchService, SessionService,
+    SleepService,
 };
 use crate::store::spawn_store;
 use duckify_domain::ports::{
@@ -143,6 +144,7 @@ where
         };
         let (player_tx, player_rx) = mpsc::unbounded_channel();
         let (search_tx, search_rx) = mpsc::unbounded_channel();
+        let (radio_tx, radio_rx) = mpsc::unbounded_channel();
         let (recent_tx, recent_rx) = mpsc::unbounded_channel();
         let (library_tx, library_rx) = mpsc::unbounded_channel();
         let (artist_tx, artist_rx) = mpsc::unbounded_channel();
@@ -172,6 +174,15 @@ where
             store_task,
             tokio::spawn(autoplay.run()),
             tokio::spawn(player_service.run()),
+            tokio::spawn(
+                RadioService::new(
+                    radio_rx,
+                    player_tx.clone(),
+                    bus.clone(),
+                    self.recommendations.clone(),
+                )
+                .run(),
+            ),
             tokio::spawn(SleepService::new(sleep_rx, player_tx.clone(), bus.clone()).run()),
             tokio::spawn(
                 SearchService::new(
@@ -237,6 +248,7 @@ where
         let handle = AppHandle {
             player: player_tx,
             search: search_tx,
+            radio: radio_tx,
             recent: recent_tx,
             library: library_tx,
             artist: artist_tx,

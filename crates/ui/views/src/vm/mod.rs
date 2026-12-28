@@ -24,7 +24,7 @@ mod update;
 
 pub use artist::{AlbumCard, ArtistCard, ArtistVm, MixCard, PartStatus};
 pub use auth::{failure_title, retry_label, AuthAction, AuthDialog, AuthDialogVm, AuthTone};
-pub use collection::{followed_artists, saved_albums, CollectionVm, LibraryTab};
+pub use collection::{album_card, followed_artists, saved_albums, CollectionVm, LibraryTab};
 pub use equalizer::{EqMatch, EqNameProblem, EqProfile, EqProfiles, EQ_PRESETS};
 pub use library::{Folder, LibraryLayout, PlaylistPlace};
 pub use list_view::{ListView, Sort, SortBy};

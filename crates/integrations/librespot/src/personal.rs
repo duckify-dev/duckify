@@ -1,4 +1,5 @@
-//! `PersonalPlaylists`: "Made for you" and "Your top mixes" from Spotify's home page.
+//! `PersonalPlaylists`: "Made for you" and "Your top mixes" from Spotify's home page, and
+//! the new releases behind its "What's New" bell.
 //!
 //! The public Web API does not have them. This is what Spotify's own web player asks;
 //! it is not documented and can stop working at any time. Then Home goes without them.
@@ -6,7 +7,10 @@
 use crate::recommendations::{metadata, session_error, songs_of_context, spotify_error};
 use crate::session::SessionManager;
 use duckify_domain::ports::{PersonalFuture, PersonalPlaylists, Shelf};
-use duckify_domain::{CatalogError, Image, Playlist, PlaylistId, Track, UserId, UserRef};
+use duckify_domain::{
+    Album, AlbumId, AlbumKind, ArtistId, ArtistRef, CatalogError, Image, Playlist, PlaylistId,
+    Track, UserId, UserRef,
+};
 use librespot_core::Session;
 use serde_json::Value;
 use std::future::Future;
@@ -14,8 +18,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
-/// Names the query on Spotify's side; the server keeps its text.
-const QUERY_HASH: &str = "eb3fba2d388cf4fc4d696b1757a58584e9538a3b515ea742e9cc9465807340be";
+/// These name the queries on Spotify's side; the server keeps their text.
+const SECTION_HASH: &str = "eb3fba2d388cf4fc4d696b1757a58584e9538a3b515ea742e9cc9465807340be";
+const WHATS_NEW_HASH: &str = "d889c8c936ab192af8ced595427f5ba2acdf63478fdc0a181c8d477f8322630e";
+/// As many as Spotify's own apps ask for, and how many of the newest are kept.
+const RELEASES_PAGE: usize = 50;
+const MAX_RELEASES: usize = 30;
 const PAGE: usize = 20;
 const MAX_PAGES: usize = 3;
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -63,23 +71,54 @@ impl LibrespotPersonalPlaylists {
         offset: usize,
     ) -> Result<Value, CatalogError> {
         let token = session.login5().auth_token().await.map_err(spotify_error)?;
+        let time_zone = iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into());
+        let variables = serde_json::json!({
+            "uri": section(shelf),
+            "country": session.country(),
+            "timeZone": time_zone,
+            "sp_t": token.access_token,
+            "sectionItemsLimit": PAGE,
+            "sectionItemsOffset": offset,
+        });
+        self.query(session, "homeSection", SECTION_HASH, variables)
+            .await
+    }
+
+    /// Only reads: the releases stay marked as new in Spotify's own apps.
+    async fn read_releases(&self) -> Result<Vec<Album>, CatalogError> {
+        let session = self.sessions.get().await.map_err(session_error)?;
+        let variables = serde_json::json!({
+            "offset": 0,
+            "limit": RELEASES_PAGE,
+            "onlyUnPlayedItems": false,
+            "includedContentTypes": ["ALBUM"],
+            "includeEpisodeContentRatingsV2": false,
+        });
+        let answer = self
+            .query(&session, "queryWhatsNewFeed", WHATS_NEW_HASH, variables)
+            .await?;
+        let albums = parse_releases(&answer)?;
+        tracing::info!(found = albums.len(), "new releases");
+        Ok(albums)
+    }
+
+    async fn query(
+        &self,
+        session: &Session,
+        name: &str,
+        hash: &str,
+        variables: Value,
+    ) -> Result<Value, CatalogError> {
+        let token = session.login5().auth_token().await.map_err(spotify_error)?;
         let client_token = session
             .spclient()
             .client_token()
             .await
             .map_err(spotify_error)?;
-        let time_zone = iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into());
         let body = serde_json::json!({
-            "operationName": "homeSection",
-            "variables": {
-                "uri": section(shelf),
-                "country": session.country(),
-                "timeZone": time_zone,
-                "sp_t": token.access_token,
-                "sectionItemsLimit": PAGE,
-                "sectionItemsOffset": offset,
-            },
-            "extensions": { "persistedQuery": { "version": 1, "sha256Hash": QUERY_HASH } },
+            "operationName": name,
+            "variables": variables,
+            "extensions": { "persistedQuery": { "version": 1, "sha256Hash": hash } },
         });
         let answer = self
             .http
@@ -111,6 +150,10 @@ impl LibrespotPersonalPlaylists {
 impl PersonalPlaylists for LibrespotPersonalPlaylists {
     fn shelf(&self, shelf: Shelf) -> PersonalFuture<'_, Playlist> {
         Box::pin(in_time(self.read_shelf(shelf)))
+    }
+
+    fn new_releases(&self) -> PersonalFuture<'_, Album> {
+        Box::pin(in_time(self.read_releases()))
     }
 
     fn songs(&self, id: PlaylistId) -> PersonalFuture<'_, Track> {
@@ -165,9 +208,7 @@ struct ShelfPage {
 fn parse(answer: &Value) -> Result<ShelfPage, CatalogError> {
     let first = answer.pointer("/data/homeSections/sections/0/sectionItems");
     let Some(items) = first.and_then(|s| s.get("items")?.as_array()) else {
-        let reason = answer.pointer("/errors/0/message").and_then(Value::as_str);
-        let reason = reason.unwrap_or("no section in the answer");
-        return Err(CatalogError::Decode(reason.to_owned()));
+        return Err(refused(answer, "no section in the answer"));
     };
     let total = first.and_then(|s| s.get("totalCount")?.as_u64());
     Ok(ShelfPage {
@@ -177,6 +218,84 @@ fn parse(answer: &Value) -> Result<ShelfPage, CatalogError> {
     })
 }
 
+fn refused(answer: &Value, otherwise: &str) -> CatalogError {
+    let reason = answer.pointer("/errors/0/message").and_then(Value::as_str);
+    CatalogError::Decode(reason.unwrap_or(otherwise).to_owned())
+}
+
+/// Newest first, each once.
+fn parse_releases(answer: &Value) -> Result<Vec<Album>, CatalogError> {
+    let items = answer.pointer("/data/whatsNewFeedItems/items");
+    let Some(items) = items.and_then(Value::as_array) else {
+        return Err(refused(answer, "no releases in the answer"));
+    };
+    let mut albums: Vec<Album> = Vec::new();
+    for a in items.iter().filter_map(album) {
+        if albums.iter().all(|known| known.id != a.id) {
+            albums.push(a);
+        }
+    }
+    // Dates like "2026-12-25" sort as text; the ones without a date go last.
+    albums.sort_by(|a, b| b.release_date.cmp(&a.release_date));
+    albums.truncate(MAX_RELEASES);
+    Ok(albums)
+}
+
+fn album(item: &Value) -> Option<Album> {
+    let data = item.pointer("/content/data")?;
+    let text = |path: &str| data.pointer(path).and_then(Value::as_str);
+    let id = text("/uri")?.strip_prefix("spotify:album:")?;
+    if id.is_empty() {
+        return None;
+    }
+    let kind = text("/albumType").unwrap_or_default().to_lowercase();
+    let precision = match text("/date/precision") {
+        Some("YEAR") => 4,
+        Some("MONTH") => 7,
+        _ => 10,
+    };
+    let artists = data.pointer("/artists/items").and_then(Value::as_array);
+    Some(Album {
+        id: AlbumId::new(id),
+        name: text("/name")?.to_owned(),
+        kind: match kind.as_str() {
+            "single" | "ep" => AlbumKind::Single,
+            "compilation" => AlbumKind::Compilation,
+            _ => AlbumKind::Album,
+        },
+        artists: artists
+            .into_iter()
+            .flatten()
+            .filter_map(|a| {
+                let uri = a.get("uri")?.as_str()?;
+                Some(ArtistRef {
+                    id: ArtistId::new(uri.strip_prefix("spotify:artist:")?),
+                    name: a.pointer("/profile/name")?.as_str()?.to_owned(),
+                })
+            })
+            .collect(),
+        images: images(data.pointer("/coverArt/sources")),
+        release_date: text("/date/isoString").map(|d| d.get(..precision).unwrap_or(d).to_owned()),
+        total_tracks: 0,
+    })
+}
+
+fn images(sources: Option<&Value>) -> Vec<Image> {
+    let size = |s: &Value, key: &str| s.get(key)?.as_u64()?.try_into().ok();
+    sources
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            Some(Image {
+                url: s.get("url")?.as_str()?.to_owned(),
+                width: size(s, "width"),
+                height: size(s, "height"),
+            })
+        })
+        .collect()
+}
+
 fn playlist(card: &Value) -> Option<Playlist> {
     let data = card.pointer("/content/data")?;
     let text = |path: &str| data.pointer(path).and_then(Value::as_str);
@@ -184,8 +303,6 @@ fn playlist(card: &Value) -> Option<Playlist> {
     if id.is_empty() || id == DJ {
         return None;
     }
-    let sources = data.pointer("/images/items/0/sources");
-    let size = |s: &Value, key: &str| s.get(key)?.as_u64()?.try_into().ok();
     Some(Playlist {
         id: PlaylistId::new(id),
         name: text("/name")?.to_owned(),
@@ -198,18 +315,7 @@ fn playlist(card: &Value) -> Option<Playlist> {
             ),
             display_name: text("/ownerV2/data/name").map(str::to_owned),
         },
-        images: sources
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|s| {
-                Some(Image {
-                    url: s.get("url")?.as_str()?.to_owned(),
-                    width: size(s, "width"),
-                    height: size(s, "height"),
-                })
-            })
-            .collect(),
+        images: images(data.pointer("/images/items/0/sources")),
         total_tracks: 0,
         collaborative: false,
         snapshot_id: None,
@@ -272,6 +378,58 @@ mod tests {
         assert_eq!(p.description.as_deref(), Some("Drake, Tyler & more"));
         assert_eq!(p.images[0].url, "https://i.scdn.co/image/a");
         assert_eq!(p.owner.id.as_str(), "spotify");
+    }
+
+    #[test]
+    fn new_releases_come_newest_first_and_once() {
+        let item = |id: &str, kind: &str, date: &str, precision: &str| {
+            serde_json::json!({ "content": {
+                "__typename": "AlbumResponseWrapper",
+                "data": {
+                    "__typename": "Album",
+                    "uri": format!("spotify:album:{id}"),
+                    "name": id,
+                    "albumType": kind,
+                    "date": { "isoString": date, "precision": precision },
+                    "artists": { "items": [
+                        { "uri": "spotify:artist:ar", "profile": { "name": "Artist" } }
+                    ] },
+                    "coverArt": { "sources": [
+                        { "url": "https://i.scdn.co/image/a", "width": 300, "height": 300 }
+                    ] },
+                },
+            } })
+        };
+        let answer = serde_json::json!({ "data": { "whatsNewFeedItems": { "items": [
+            item("old", "ALBUM", "2026-01-01T00:00:00Z", "YEAR"),
+            item("new", "EP", "2026-12-25T00:00:00Z", "DAY"),
+            { "content": { "data": { "__typename": "Episode", "uri": "spotify:episode:x" } } },
+            { "content": { "__typename": "UnknownType" } },
+            item("new", "EP", "2026-12-25T00:00:00Z", "DAY"),
+        ] } } });
+        let albums = parse_releases(&answer).unwrap();
+        let seen: Vec<_> = albums
+            .iter()
+            .map(|a| (a.id.as_str(), a.kind, a.release_date.as_deref()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("new", AlbumKind::Single, Some("2026-12-25")),
+                ("old", AlbumKind::Album, Some("2026")),
+            ]
+        );
+        assert_eq!(albums[0].artists[0].id.as_str(), "ar");
+        assert_eq!(albums[0].artists[0].name, "Artist");
+        assert_eq!(albums[0].images[0].width, Some(300));
+
+        let none = serde_json::json!({ "data": { "whatsNewFeedItems": { "items": [] } } });
+        assert_eq!(parse_releases(&none), Ok(vec![]));
+        let error = serde_json::json!({ "errors": [{ "message": "PersistedQueryNotFound" }] });
+        assert_eq!(
+            parse_releases(&error),
+            Err(CatalogError::Decode("PersistedQueryNotFound".into()))
+        );
     }
 
     #[test]

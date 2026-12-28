@@ -81,6 +81,26 @@ impl Appearance {
     }
 }
 
+/// What the user chose: always one appearance, or the one of the system.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AppearanceMode {
+    System,
+    #[default]
+    Dark,
+    Light,
+}
+
+impl AppearanceMode {
+    /// The appearance to show while the system has `system`.
+    pub const fn resolve(self, system: Appearance) -> Appearance {
+        match self {
+            Self::System => system,
+            Self::Dark => Appearance::Dark,
+            Self::Light => Appearance::Light,
+        }
+    }
+}
+
 /// Kompletna tema: boje + mere za jednu platformu i šemu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
@@ -207,6 +227,15 @@ mod tests {
     fn appearance_toggles() {
         assert_eq!(Appearance::Dark.toggled(), Appearance::Light);
         assert_eq!(Appearance::Light.toggled(), Appearance::Dark);
+    }
+
+    #[test]
+    fn only_the_system_mode_follows_the_system() {
+        for system in [Appearance::Dark, Appearance::Light] {
+            assert_eq!(AppearanceMode::System.resolve(system), system);
+            assert_eq!(AppearanceMode::Dark.resolve(system), Appearance::Dark);
+            assert_eq!(AppearanceMode::Light.resolve(system), Appearance::Light);
+        }
     }
 
     #[test]

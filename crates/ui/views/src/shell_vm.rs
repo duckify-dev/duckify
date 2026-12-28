@@ -16,7 +16,7 @@ use duckify_app::{
 use duckify_components::{TextField, TextFieldEvent};
 use duckify_domain::ports::OutputSelector;
 use duckify_domain::{AlbumId, ArtistId, AuthError, PlaylistId, Track, TrackId};
-use duckify_theme::{AccentPalette, Appearance, Theme};
+use duckify_theme::{AccentPalette, Appearance, AppearanceMode, Theme};
 use gpui::{
     AppContext, ClipboardItem, Context, Entity, Focusable, Pixels, Point, Subscription, Task,
     Window,
@@ -47,6 +47,7 @@ pub struct ShellVm {
     side_panel_stack: Vec<SidePanel>,
     /// Language dropdown in Settings is open.
     lang_menu_open: bool,
+    theme_menu_open: bool,
     palette_menu_open: bool,
     normalization_menu_open: bool,
     sleep_menu_open: bool,
@@ -364,6 +365,7 @@ impl ShellVm {
             list_sorts: Default::default(),
             side_panel_stack: Vec::new(),
             lang_menu_open: false,
+            theme_menu_open: false,
             palette_menu_open: false,
             normalization_menu_open: false,
             sleep_menu_open: false,
@@ -1859,6 +1861,17 @@ impl ShellVm {
         }
     }
 
+    pub fn theme_menu_open(&self) -> bool {
+        self.theme_menu_open
+    }
+
+    pub fn set_theme_menu(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.theme_menu_open != open {
+            self.theme_menu_open = open;
+            cx.notify();
+        }
+    }
+
     pub fn palette_menu_open(&self) -> bool {
         self.palette_menu_open
     }
@@ -1937,7 +1950,20 @@ impl ShellVm {
         self.search(query, cx);
     }
 
-    pub fn set_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
+    /// The user's choice in Settings.
+    pub fn set_appearance(&mut self, mode: AppearanceMode, cx: &mut Context<Self>) {
+        self.theme_menu_open = false;
+        let appearance = crate::appearance::set_mode(mode, cx);
+        self.show_appearance(appearance, cx);
+        if let Some(save) = cx
+            .try_global::<crate::Hooks>()
+            .and_then(|h| h.save_appearance.clone())
+        {
+            save(mode);
+        }
+    }
+
+    pub(crate) fn show_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
         self.cover_colors.stop_fade();
         Theme::set_appearance(cx, appearance);
         cx.notify();

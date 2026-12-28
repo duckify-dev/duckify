@@ -1,14 +1,15 @@
 //! Home: a greeting, the most played songs, a large hero card (what plays now, or
-//! Liked Songs), the playlists Spotify makes for the user, and their top artists.
+//! Liked Songs), new releases of followed artists, the playlists Spotify makes for the
+//! user, and their top artists.
 //!
 //! The library page: Liked Songs, folders and playlists as cards. Playlists drag to
 //! another place or onto folders; right click opens menus.
 
-use super::collection::{self, artist_tile};
+use super::collection::{self, album_tile, artist_tile};
 use super::{links, load_failed, loading_indicator};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{
-    track_cover, ArtistCard, DragOver, LibraryEntry, LibraryTab, MixCard, PlaylistDrag,
+    track_cover, AlbumCard, ArtistCard, DragOver, LibraryEntry, LibraryTab, MixCard, PlaylistDrag,
     PlaylistEntry, PlaylistPlace, Route, SidebarVm, COVER_SMALL,
 };
 use duckify_app::PlayContext;
@@ -61,6 +62,8 @@ pub struct Picks {
     pub songs: Arc<Vec<Track>>,
     /// The song in the player.
     pub current: Option<TrackId>,
+    /// Of the artists the user follows, newest first.
+    pub new_releases: Vec<AlbumCard>,
     pub made_for_you: Vec<MixCard>,
     pub top_mixes: Vec<MixCard>,
     pub artists: Vec<ArtistCard>,
@@ -852,14 +855,24 @@ pub fn render(
             artists.map(|a| artist_tile("home-artist", a, shell, t))
         });
 
-    let mixes = |id: &'static str, title: &str, cards: &[MixCard]| {
-        let list = HorizontalList::new(id)
-            .gap(m.space_2)
-            .padding(m.space_4)
-            .arrow_center(tile_arrows)
-            .children(cards.iter().map(|p| mix_tile(id, p, shell, t)));
-        (!cards.is_empty()).then(|| section(section_title(duckify_i18n::t(title), t), list, t))
+    // A row without cards does not show.
+    let row = |id: &'static str, title: &str, cards: Vec<AnyElement>| {
+        (!cards.is_empty()).then(|| {
+            let list = HorizontalList::new(id)
+                .gap(m.space_2)
+                .padding(m.space_4)
+                .arrow_center(tile_arrows)
+                .children(cards);
+            section(section_title(duckify_i18n::t(title), t), list, t)
+        })
     };
+    let mixes = |id: &'static str, title: &str, cards: &[MixCard]| {
+        let cards = cards.iter().map(|p| mix_tile(id, p, shell, t));
+        row(id, title, cards.collect())
+    };
+    let releases = picks.new_releases.iter();
+    let releases = releases.map(|a| album_tile("home-new", a, shell, t));
+    let new_releases = row("home-new", "home.new_releases", releases.collect());
     let made_for_you = mixes("home-made", "home.made_for_you", &picks.made_for_you);
     let top_mixes = mixes("home-mixes", "home.top_mixes", &picks.top_mixes);
 
@@ -881,6 +894,7 @@ pub fn render(
             d.child(top_songs(picks, shell, t, available_width))
         })
         .child(hero(hero_vm, shell, t, available_width))
+        .children(new_releases)
         .children(made_for_you)
         .children(top_mixes)
         .when(!picks.artists.is_empty(), |d| {

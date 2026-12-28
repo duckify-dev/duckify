@@ -1,5 +1,5 @@
-//! What Home shows besides the library: the songs the user plays the most, and the
-//! playlists Spotify makes for them.
+//! What Home shows besides the library: the songs the user plays the most, new releases
+//! of the artists they follow, and the playlists Spotify makes for them.
 //!
 //! The last answer is kept on disk and shown at once at the next start. What is old
 //! loads again, also while the app stays open.
@@ -8,7 +8,7 @@ use super::library_service::{now_ms, LIST_CACHE_TTL};
 use crate::bus::EventBus;
 use crate::store::{Action, HomeShelves, SessionStatus};
 use duckify_domain::ports::{KeyValueStore, PersonalPlaylists, Shelf, TopItems};
-use duckify_domain::{CatalogError, PageReq, Playlist, Track, UserId};
+use duckify_domain::{Album, CatalogError, PageReq, Playlist, Track, UserId};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc};
@@ -19,6 +19,7 @@ const TOP_SONGS: u32 = 20;
 const SONGS_FRESH: Duration = Duration::from_secs(24 * 3600);
 /// Spotify changes some of the mixes every day.
 const SHELVES_FRESH: Duration = Duration::from_secs(6 * 3600);
+const RELEASES_FRESH: Duration = Duration::from_secs(3 * 3600);
 /// How often it is checked whether something is old, or failed to load.
 const CHECK: Duration = Duration::from_secs(30 * 60);
 const KEY: &str = "home";
@@ -31,6 +32,11 @@ struct Saved {
     shelves: Arc<HomeShelves>,
     made_for_you_at_ms: u64,
     top_mixes_at_ms: u64,
+    // Not in what older versions saved.
+    #[serde(default)]
+    releases: Arc<Vec<Album>>,
+    #[serde(default)]
+    releases_at_ms: u64,
 }
 
 impl Saved {
@@ -42,6 +48,8 @@ impl Saved {
             shelves: Arc::default(),
             made_for_you_at_ms: 0,
             top_mixes_at_ms: 0,
+            releases: Arc::default(),
+            releases_at_ms: 0,
         }
     }
 }
@@ -49,6 +57,7 @@ impl Saved {
 enum Answer {
     Songs(Result<Vec<Track>, CatalogError>),
     Shelf(Shelf, Result<Vec<Playlist>, CatalogError>),
+    Releases(Result<Vec<Album>, CatalogError>),
 }
 
 pub struct HomeService<C> {
@@ -132,6 +141,7 @@ impl<C: TopItems + 'static> HomeService<C> {
         if let Some(s) = &self.shown {
             self.bus.publish(Action::TopSongs(s.songs.clone()));
             self.bus.publish(Action::HomeShelves(s.shelves.clone()));
+            self.bus.publish(Action::NewReleases(s.releases.clone()));
         }
     }
 
@@ -154,6 +164,13 @@ impl<C: TopItems + 'static> HomeService<C> {
         let Some(personal) = &self.personal else {
             return;
         };
+        if is_old(s.releases_at_ms, RELEASES_FRESH) {
+            let (p, tx, account) = (personal.clone(), self.answers_tx.clone(), s.owner.clone());
+            tokio::spawn(async move {
+                let r = p.new_releases().await;
+                let _ = tx.send((account, Answer::Releases(r)));
+            });
+        }
         for (shelf, at_ms) in [
             (Shelf::MadeForYou, s.made_for_you_at_ms),
             (Shelf::TopMixes, s.top_mixes_at_ms),
@@ -191,11 +208,18 @@ impl<C: TopItems + 'static> HomeService<C> {
                     }
                 }
             }
+            Answer::Releases(Ok(albums)) => {
+                s.releases = Arc::new(albums);
+                s.releases_at_ms = now_ms();
+            }
             Answer::Songs(Err(e)) => {
                 return tracing::warn!(error = %e, "most played songs not loaded")
             }
             Answer::Shelf(shelf, Err(e)) => {
                 return tracing::warn!(error = %e, ?shelf, "Spotify's playlists not loaded")
+            }
+            Answer::Releases(Err(e)) => {
+                return tracing::warn!(error = %e, "new releases not loaded")
             }
         }
         self.write();

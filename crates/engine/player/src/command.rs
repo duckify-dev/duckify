@@ -115,6 +115,12 @@ pub enum PlayerCommand {
         tracks: Vec<QueueItem>,
         context: PlayContext,
     },
+    /// Like `PlayTracks` from the first one, but if that is the current track already, it
+    /// goes on where it is and only what follows changes.
+    GoOnWith {
+        tracks: Vec<QueueItem>,
+        context: PlayContext,
+    },
     /// Songs heard before this run of the app, the newest first. Shuffle puts them late.
     SetRecent(Vec<TrackId>),
     Pause,
