@@ -42,6 +42,7 @@ use crate::paths::AppPaths;
 use duckify_domain::{Normalization, StorageError};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Verzija formata koju ovaj kod piše.
 pub const CONFIG_VERSION: u32 = 1;
@@ -435,6 +436,7 @@ impl ConfigStore {
 
     /// Saves the proxy settings, also over values that cannot be read.
     pub fn set_proxy(&self, proxy: ProxyConfig) -> Result<(), StorageError> {
+        let _writing = writing();
         let mut doc = self.read()?.map(|(doc, _)| doc).unwrap_or_default();
         if let Some(toml::Value::Table(section)) = doc.get_mut("proxy") {
             section.retain(|field, value| field_readable("proxy", field, value));
@@ -460,6 +462,7 @@ impl ConfigStore {
 
     /// Upisuje konfiguraciju atomično (privremeni fajl pa `rename`).
     pub fn save(&self, config: &Config) -> Result<(), StorageError> {
+        let _writing = writing();
         self.write(&to_table(config)?)
     }
 
@@ -476,6 +479,7 @@ impl ConfigStore {
     /// Učita, izmeni i sačuva u jednom koraku. Only the changed fields are replaced, so
     /// values this build cannot read survive.
     pub fn update(&self, f: impl FnOnce(&mut Config)) -> Result<Config, StorageError> {
+        let _writing = writing();
         let doc = self.read()?.map(|(doc, _)| doc).unwrap_or_default();
         let before = to_config(&doc);
         let mut config = before.clone();
@@ -484,6 +488,13 @@ impl ConfigStore {
         self.write(&merge(doc, &before, &config)?)?;
         Ok(config)
     }
+}
+
+/// Held from reading the file to writing it: settings are saved from more than one
+/// thread, each with its own [`ConfigStore`], and must not undo each other.
+fn writing() -> MutexGuard<'static, ()> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    WRITING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Serialize)]
@@ -811,6 +822,26 @@ mod tests {
         assert_eq!(c.ui, UiConfig::default());
         assert_eq!(c.audio.buffer_ms, AudioConfig::default().buffer_ms);
         assert!(c.audio.eq_enabled);
+    }
+
+    #[test]
+    fn settings_saved_at_the_same_time_all_stay() {
+        let (_d, s) = store();
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let s = &s;
+                scope.spawn(move || {
+                    let add = |c: &mut Config| {
+                        c.audio.eq_profiles.push(EqProfile {
+                            name: format!("Profile {i}"),
+                            gains: vec![0.0; 10],
+                        });
+                    };
+                    s.update(add).unwrap();
+                });
+            }
+        });
+        assert_eq!(s.load().unwrap().audio.eq_profiles.len(), 8);
     }
 
     #[test]
