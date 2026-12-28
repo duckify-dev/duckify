@@ -461,6 +461,22 @@ async fn wanted_whole_a_list_loads_to_its_end() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_rest_of_a_list_comes_quietly_until_it_is_left() {
+    let app = app_with_many_liked();
+    let h = app.handle();
+    h.open_saved_tracks();
+    until(&h, |s| open_ids(s).len() == 50).await;
+    h.load_quietly(ListSource::Saved);
+    h.leave_list();
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    assert_eq!(open_ids(&h.state()).len(), 50);
+
+    h.load_quietly(ListSource::Saved);
+    let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+    assert_eq!(open_ids(&s).len(), 80);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn unliking_a_song_while_liked_songs_load_keeps_it_unliked() {
     let app = app_with_many_liked();
     let h = app.handle();

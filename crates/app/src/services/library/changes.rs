@@ -4,6 +4,7 @@
 use super::super::support::failed_text;
 use super::edits::{Edit, Edited};
 use super::order::{moved, Move, MoveError, Moved};
+use super::paging::Rest;
 use super::undo::{Before, Removal};
 use super::{LibraryRequest, LibraryService, PlaylistMove};
 use crate::store::{Action, ListSource};
@@ -190,7 +191,7 @@ where
                 self.bus
                     .publish(Action::Notice(duckify_i18n::t("notice.playlist_changed")));
                 // After a failed refresh nothing else would bring the songs.
-                self.load_more(source, false);
+                self.load_more(source, Rest::OnScroll);
             }
             return;
         };

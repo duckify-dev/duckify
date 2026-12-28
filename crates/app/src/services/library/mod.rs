@@ -27,7 +27,7 @@ use duckify_domain::ports::{
 use duckify_domain::{AlbumId, CatalogError, Page, PageReq, Playlist, PlaylistId, TrackId, UserId};
 use duckify_player::PlayerEvent;
 use edits::{Edit, Editor};
-use paging::Cursor;
+use paging::{Cursor, Rest};
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -66,6 +66,10 @@ pub enum LibraryRequest {
     LoadMore(ListSource),
     /// All pages of the open list that are still missing.
     LoadWhole(ListSource),
+    /// The same, but with pauses: nobody waits for them.
+    LoadQuietly(ListSource),
+    /// The user left the open list: ends `LoadQuietly`.
+    LeaveList,
     Save(Vec<TrackId>),
     Unsave(Vec<TrackId>),
     ClearCache,
@@ -377,8 +381,10 @@ where
             LibraryRequest::OpenPlaylist(id) => self.open_playlist(id),
             LibraryRequest::OpenAlbum(id) => self.open_album(id),
             LibraryRequest::OpenSaved => self.open_saved(),
-            LibraryRequest::LoadMore(source) => self.load_more(source, false),
-            LibraryRequest::LoadWhole(source) => self.load_more(source, true),
+            LibraryRequest::LoadMore(source) => self.load_more(source, Rest::OnScroll),
+            LibraryRequest::LoadWhole(source) => self.load_more(source, Rest::Wanted),
+            LibraryRequest::LoadQuietly(source) => self.load_more(source, Rest::Quiet),
+            LibraryRequest::LeaveList => self.stop_quiet(),
             LibraryRequest::ClearCache => self.cache.clear(),
             LibraryRequest::FreeMemory(kept) => {
                 if let Some(t) = self.open_task.take() {

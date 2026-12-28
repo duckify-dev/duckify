@@ -308,6 +308,17 @@ impl AppHandle {
         self.lib(LibraryRequest::LoadWhole(source));
     }
 
+    /// The same with pauses between the pages, until [`Self::leave_list`]. Gives up if
+    /// Spotify keeps refusing.
+    pub fn load_quietly(&self, source: crate::store::ListSource) {
+        self.lib(LibraryRequest::LoadQuietly(source));
+    }
+
+    /// The open list is not on screen any more.
+    pub fn leave_list(&self) {
+        self.lib(LibraryRequest::LeaveList);
+    }
+
     /// Shows a message to the user.
     pub fn notice(&self, message: String) {
         self.bus.publish(crate::store::Action::Notice(message));

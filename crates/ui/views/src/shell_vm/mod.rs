@@ -561,7 +561,8 @@ impl ShellVm {
         });
     }
 
-    /// Long lists load while they are scrolled, but a search or a sort needs all songs.
+    /// Long lists load while they are scrolled. The rest comes quietly, for the length of
+    /// the list; a search or a sort needs all songs at once.
     fn load_rest(&self, cx: &gpui::App) {
         let Some(open) = self.state.library.open.as_ref() else {
             return;
@@ -569,9 +570,15 @@ impl ShellVm {
         let shown = match self.route() {
             Route::Saved => duckify_app::ListSource::Saved,
             Route::Playlist(id) => duckify_app::ListSource::Playlist(id.clone()),
+            Route::Album(id) => duckify_app::ListSource::Album(id.clone()),
             _ => return,
         };
-        if open.source == shown && !open.complete && !self.list_view(cx).is_plain() {
+        if open.source != shown || open.complete {
+            return;
+        }
+        if self.list_view(cx).is_plain() {
+            self.app.load_quietly(shown);
+        } else {
             self.app.load_whole(shown);
         }
     }
@@ -614,6 +621,7 @@ impl ShellVm {
         self.retry_lyrics();
         self.ensure_lyrics(cx);
         self.new_list_search(cx);
+        self.app.leave_list();
         match self.history.current() {
             Route::Saved => self.app.open_saved_tracks(),
             Route::Playlist(id) => self.app.open_playlist(id.clone()),

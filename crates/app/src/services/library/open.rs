@@ -1,9 +1,11 @@
 //! Opening of lists: the saved copy at once, and the first page anew if it may have
-//! changed. The other pages come when the user gets to them.
+//! changed. The other pages come when the user gets to them, or quietly in the background.
 
 use super::super::disk::now_ms;
 use super::cache::is_fresh;
-use super::paging::{fetch_pages, Cursor, Header, PageCtx, PageFetch, LOAD_MORE_BACKOFF};
+use super::paging::{
+    fetch_pages, After, Cursor, Header, PageCtx, PageFetch, Rest, LOAD_MORE_BACKOFF, QUIET_TRIES,
+};
 use super::{check_liked, LibraryService, PAGE};
 use crate::store::{Action, ListSource};
 use duckify_domain::ports::{AlbumReader, PlaylistReader, PlaylistWriter, SavedTracks};
@@ -161,8 +163,9 @@ where
     }
 
     /// Otvara listu: keširana verzija (ako postoji) odmah, a sveža samo prva
-    /// stranica. Ostale stranice stižu tek kad korisnik skroluje (`LoadMore`), da
-    /// otvaranje velike liste ne bi bilo nalet zahteva (Spotify tada vraća 429).
+    /// stranica. Ostale stranice stižu kad korisnik skroluje (`LoadMore`) ili polako,
+    /// jedna po jedna (`LoadQuietly`), da otvaranje velike liste ne bi bilo nalet
+    /// zahteva (Spotify tada vraća 429).
     fn open<F, Fut, T>(
         &mut self,
         source: ListSource,
@@ -217,8 +220,10 @@ where
                 total: 0,
                 next: Some(PageReq::first(PAGE)),
                 loading: true,
-                whole: false,
+                rest: Rest::OnScroll,
+                pause: None,
                 failed_at: None,
+                fails: 0,
                 version: known_version.clone(),
                 stale: false,
                 fetch: fetch.clone(),
@@ -293,14 +298,14 @@ where
                     });
                 }
             }
-            fetch_pages(ctx, gen, PageReq::first(PAGE), fetch).await;
+            fetch_pages(ctx, gen, After::Page(PageReq::first(PAGE)), fetch).await;
         }));
     }
 
     /// Sledeća stranica otvorene liste (skrol do kraja). Ako se stranica već
     /// učitava, lista je cela ili je nedavno pala, zahtev se ignoriše.
-    /// `whole`: i sve stranice posle nje.
-    pub(super) fn load_more(&mut self, source: ListSource, whole: bool) {
+    /// `rest`: ko čeka i stranice posle nje.
+    pub(super) fn load_more(&mut self, source: ListSource, rest: Rest) {
         let job = {
             let Ok(mut c) = self.cursor.lock() else {
                 return;
@@ -308,20 +313,45 @@ where
             let Some(cur) = c.as_mut().filter(|c| c.source == source) else {
                 return;
             };
-            cur.whole |= whole;
+            cur.rest = cur.rest.max(rest);
             let backoff = cur
                 .failed_at
                 .is_some_and(|t| t.elapsed() < LOAD_MORE_BACKOFF);
+            let quiet = rest == Rest::Quiet;
             match cur.next {
-                Some(req) if !cur.loading && !backoff => {
-                    cur.loading = true;
-                    Some((cur.gen, req, cur.fetch.clone()))
+                Some(_) if backoff || (quiet && cur.fails >= QUIET_TRIES) => None,
+                Some(_) if cur.loading => {
+                    // The user is here before the pause is over.
+                    if let Some(pause) = cur.pause.as_ref().filter(|_| !quiet) {
+                        pause.notify_one();
+                    }
+                    None
                 }
-                _ => None,
+                Some(_) if quiet => {
+                    cur.widen();
+                    Some((cur.gen, cur.rest_for(cur.quiet_pause()), cur.fetch.clone()))
+                }
+                Some(req) => {
+                    cur.loading = true;
+                    Some((cur.gen, After::Page(req), cur.fetch.clone()))
+                }
+                None => None,
             }
         };
-        if let Some((gen, req, fetch)) = job {
-            tokio::spawn(fetch_pages(self.page_ctx(), gen, req, fetch));
+        if let Some((gen, start, fetch)) = job {
+            tokio::spawn(fetch_pages(self.page_ctx(), gen, start, fetch));
+        }
+    }
+
+    /// The user left the list, so nobody needs its length any more.
+    pub(super) fn stop_quiet(&self) {
+        if let Ok(mut c) = self.cursor.lock() {
+            if let Some(cur) = c.as_mut().filter(|c| c.rest == Rest::Quiet) {
+                cur.rest = Rest::OnScroll;
+                if let Some(pause) = &cur.pause {
+                    pause.notify_one();
+                }
+            }
         }
     }
 
