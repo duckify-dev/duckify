@@ -84,6 +84,8 @@ pub enum Action {
     TopSongs(Arc<Vec<Track>>),
     /// The playlists Spotify makes for the user.
     HomeShelves(Arc<HomeShelves>),
+    /// New albums of the artists the user follows.
+    NewReleases(Arc<Vec<Album>>),
     ListPage {
         source: ListSource,
         /// Starts the list over; the others go after what is there.

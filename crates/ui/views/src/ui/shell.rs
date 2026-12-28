@@ -840,6 +840,7 @@ impl Render for Shell {
                 let mixes = |list: &[duckify_domain::Playlist]| -> Vec<MixCard> {
                     list.iter().map(MixCard::from).collect()
                 };
+                let releases = state.library.new_releases.iter();
                 home::render(
                     &greeting,
                     &home::Picks {
@@ -847,6 +848,7 @@ impl Render for Shell {
                         current: state.playback.track.clone(),
                         made_for_you: mixes(&state.library.shelves.made_for_you),
                         top_mixes: mixes(&state.library.shelves.top_mixes),
+                        new_releases: releases.map(crate::vm::album_card).collect(),
                         artists,
                     },
                     &hero,

@@ -773,12 +773,17 @@ impl Recommendations for FakeRecommendations {
 #[derive(Debug, Default)]
 pub struct FakePersonalPlaylists {
     pub playlists: Vec<Playlist>,
+    pub releases: Vec<Album>,
     pub songs: Vec<Track>,
 }
 
 impl PersonalPlaylists for FakePersonalPlaylists {
     fn shelf(&self, _shelf: Shelf) -> PersonalFuture<'_, Playlist> {
         Box::pin(std::future::ready(Ok(self.playlists.clone())))
+    }
+
+    fn new_releases(&self) -> PersonalFuture<'_, Album> {
+        Box::pin(std::future::ready(Ok(self.releases.clone())))
     }
 
     fn songs(&self, _id: PlaylistId) -> PersonalFuture<'_, Track> {

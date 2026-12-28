@@ -1404,21 +1404,34 @@ mod artists {
             .build()
             .unwrap()
         };
+        let new_album = Album {
+            id: "new".into(),
+            name: "Nov album".into(),
+            kind: AlbumKind::Album,
+            artists: vec![],
+            images: vec![],
+            release_date: Some("2026-12-25".into()),
+            total_tracks: 0,
+        };
         let whole = |s: &AppState| {
             let shelves = &s.library.shelves;
             s.library.top_songs.len() == 3
                 && shelves.made_for_you.len() == 1
                 && shelves.top_mixes.len() == 1
+                && s.library.new_releases.len() == 1
         };
         {
             let mixes = FakePersonalPlaylists {
                 playlists: vec![fake_playlist("mix", "Daily Mix 1")],
+                releases: vec![new_album.clone()],
                 songs: vec![fake_track("m1", "Iz miksa", "ar1", "al1")],
             };
             let app = app(catalog(1), mixes);
             let h = app.handle();
             h.login();
-            until(&h, whole).await;
+            let s = until(&h, whole).await;
+            // Its card and menu find it.
+            assert_eq!(s.album(&"new".into()), Some(&new_album));
             // The catalog does not know this playlist.
             h.open_playlist("mix".into());
             let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
@@ -1439,6 +1452,7 @@ mod artists {
         until(&h, |s| s.library.top_songs.is_empty()).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(h.state().library.shelves.iter().count(), 0);
+        assert!(h.state().library.new_releases.is_empty());
         assert!(!store.0.lock().unwrap().contains_key("home"));
     }
 

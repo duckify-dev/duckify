@@ -142,6 +142,7 @@ fn demo_mixes() -> FakePersonalPlaylists {
                 p
             })
             .collect(),
+        releases: demo_catalog().albums,
         songs: demo_catalog().tracks,
     }
 }
