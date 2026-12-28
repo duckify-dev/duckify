@@ -1,7 +1,8 @@
-//! Artist page: name and picture, best known songs, albums.
+//! Artist page: name and picture, best known songs, albums, singles, similar artists
+//! and the biography.
 
 use super::{image_url, track_row, Route, COVER_LARGE, COVER_MEDIUM};
-use duckify_app::{AppState, Loadable};
+use duckify_app::{AppState, Loadable, Releases};
 use duckify_components::TrackRowData;
 use duckify_domain::{
     Album, AlbumId, AlbumKind, Artist, ArtistId, Playlist, PlaylistId, Track, TrackId,
@@ -82,6 +83,38 @@ pub(super) fn album_kind(kind: AlbumKind) -> String {
     })
 }
 
+/// How much of a biography shows at first, in characters, and how much more it has to
+/// have to be shortened at all.
+const SHORT_BIOGRAPHY: usize = 420;
+const WORTH_HIDING: usize = 120;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Biography {
+    pub text: String,
+    /// The start of a long one.
+    pub short: Option<String>,
+}
+
+impl Biography {
+    fn new(text: &str) -> Self {
+        let long = text.chars().nth(SHORT_BIOGRAPHY + WORTH_HIDING).is_some();
+        let end = text.char_indices().nth(SHORT_BIOGRAPHY).map(|(i, _)| i);
+        let short = end.filter(|_| long).map(|end| {
+            let start = &text[..end];
+            // Not in the middle of a word.
+            let start = start
+                .rfind(char::is_whitespace)
+                .map_or(start, |i| &start[..i]);
+            let start = start.trim_end_matches(|c: char| !c.is_alphanumeric());
+            format!("{start}…")
+        });
+        Self {
+            text: text.to_owned(),
+            short,
+        }
+    }
+}
+
 /// A part of the page that loads by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PartStatus {
@@ -100,6 +133,38 @@ impl PartStatus {
     }
 }
 
+/// The artist's albums, or their singles.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReleasesVm {
+    pub status: PartStatus,
+    pub cards: Vec<AlbumCard>,
+    /// Those on the server, also the ones not loaded yet.
+    pub total: u32,
+    pub more: bool,
+    pub loading_more: bool,
+}
+
+impl ReleasesVm {
+    /// `None` while the page is not there yet.
+    fn of(r: Option<&Releases>) -> Self {
+        let list = r.and_then(|r| r.list.loaded());
+        Self {
+            status: r.map_or(PartStatus::Loading, |r| PartStatus::of(&r.list)),
+            cards: list
+                .map(|all| all.iter().map(AlbumCard::from).collect())
+                .unwrap_or_default(),
+            total: r.map_or(0, |r| r.total),
+            more: r.is_some_and(|r| r.more.is_some()),
+            loading_more: r.is_some_and(|r| r.loading_more),
+        }
+    }
+
+    /// An artist can have none: no empty section then.
+    pub fn is_empty(&self) -> bool {
+        self.status == PartStatus::Ready && self.cards.is_empty()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArtistVm {
     pub id: ArtistId,
@@ -113,12 +178,11 @@ pub struct ArtistVm {
     pub tracks: Arc<Vec<Track>>,
     pub more_songs: bool,
     pub loading_songs: bool,
-    pub albums: PartStatus,
-    pub album_cards: Vec<AlbumCard>,
-    /// Albums on the server, also those not loaded yet.
-    pub total_albums: u32,
-    pub more_albums: bool,
-    pub loading_albums: bool,
+    pub albums: ReleasesVm,
+    pub singles: ReleasesVm,
+    /// Empty also when they can't be had.
+    pub similar: Vec<ArtistCard>,
+    pub biography: Option<Biography>,
 }
 
 impl ArtistVm {
@@ -128,6 +192,7 @@ impl ArtistVm {
             return None;
         };
         let page = s.library.artist.as_ref().filter(|p| p.id == *id);
+        let profile = page.and_then(|p| p.profile.as_ref());
         let current = s.playback.track.as_ref();
         let artist = page.and_then(|p| p.artist.loaded());
         let tracks = page
@@ -147,14 +212,14 @@ impl ArtistVm {
             tracks,
             more_songs: page.is_some_and(|p| p.more_songs.is_some()),
             loading_songs: page.is_some_and(|p| p.loading_songs),
-            albums: page.map_or(PartStatus::Loading, |p| PartStatus::of(&p.albums)),
-            album_cards: page
-                .and_then(|p| p.albums.loaded())
-                .map(|all| all.iter().map(AlbumCard::from).collect())
+            albums: ReleasesVm::of(page.map(|p| &p.albums)),
+            singles: ReleasesVm::of(page.map(|p| &p.singles)),
+            similar: profile
+                .map(|p| p.similar.iter().map(ArtistCard::from).collect())
                 .unwrap_or_default(),
-            total_albums: page.map_or(0, |p| p.total_albums),
-            more_albums: page.is_some_and(|p| p.more_albums.is_some()),
-            loading_albums: page.is_some_and(|p| p.loading_albums),
+            biography: profile
+                .and_then(|p| p.biography.as_deref())
+                .map(Biography::new),
         })
     }
 }
@@ -181,7 +246,7 @@ mod tests {
             genres: vec![],
         });
         page.songs = Loadable::Loaded(Arc::new(vec![fake_track("t1", "Pesma", "ar1", "al1")]));
-        page.albums = Loadable::Failed("x".into());
+        page.albums.list = Loadable::Failed("x".into());
         s.library.artist = Some(page);
         s.playback.track = Some("t1".into());
         let ready = vm(&s, &route).unwrap();
@@ -189,11 +254,29 @@ mod tests {
         assert_eq!(ready.followed, Some(false));
         assert_eq!((ready.songs, ready.rows.len()), (PartStatus::Ready, 1));
         assert!(ready.rows[0].active);
-        assert_eq!(ready.albums, PartStatus::Failed);
+        assert_eq!(ready.albums.status, PartStatus::Failed);
+        assert_eq!(ready.singles.status, PartStatus::Loading);
+        assert!(ready.similar.is_empty() && ready.biography.is_none());
 
         let other = vm(&s, &Route::Artist("ar2".into())).unwrap();
         assert!(other.name.is_empty() && other.rows.is_empty());
         assert_eq!(other.followed, None);
+    }
+
+    #[test]
+    fn only_a_long_biography_is_shortened_and_between_words() {
+        let short = |text: &str| Biography::new(text).short;
+        assert_eq!(short("Kratka."), None);
+        // Hiding a few words is not worth a button.
+        assert_eq!(short(&"č".repeat(SHORT_BIOGRAPHY + WORTH_HIDING)), None);
+        let long = "Četiri, ".repeat(100);
+        let start = short(&long).unwrap();
+        assert!(start.ends_with("Četiri…"), "{start}");
+        assert!(start.chars().count() <= SHORT_BIOGRAPHY + 1);
+        assert_eq!(
+            short(&"č".repeat(1000)).unwrap().chars().count(),
+            SHORT_BIOGRAPHY + 1
+        );
     }
 
     #[test]

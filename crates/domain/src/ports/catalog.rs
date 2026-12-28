@@ -37,6 +37,15 @@ pub trait AlbumReader: Send + Sync {
     ) -> impl Future<Output = Result<Page<Track>, CatalogError>> + Send;
 }
 
+/// Which of an artist's releases to list. Each list has its own pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReleaseKind {
+    /// Also compilations.
+    Albums,
+    /// Also EPs.
+    Singles,
+}
+
 pub trait ArtistReader: Send + Sync {
     fn artist(&self, id: &ArtistId) -> impl Future<Output = Result<Artist, CatalogError>> + Send;
     /// The artist's songs, the best known first. Takes the whole artist, because an
@@ -49,6 +58,7 @@ pub trait ArtistReader: Send + Sync {
     fn artist_albums(
         &self,
         id: &ArtistId,
+        kind: ReleaseKind,
         page: PageReq,
     ) -> impl Future<Output = Result<Page<Album>, CatalogError>> + Send;
 }

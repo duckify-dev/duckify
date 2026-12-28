@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, CatalogSearch, Collection, PlaylistReader, PlaylistWriter,
-    SavedTracks, TopItems, TrackReader,
+    ReleaseKind, SavedTracks, TopItems, TrackReader,
 };
 use duckify_domain::{
     AlbumId, AlbumKind, ArtistId, CatalogError, PageReq, PlaylistId, SearchKinds, TrackId,
@@ -192,14 +192,20 @@ async fn artist_top_tracks_use_search_and_filter_by_artist() {
     assert_eq!(query_of(&search)["type"], "track");
 
     let albums = api
-        .artist_albums(&ArtistId::new(id), PageReq::first(50))
+        .artist_albums(&ArtistId::new(id), ReleaseKind::Albums, PageReq::first(50))
         .await
         .unwrap();
     assert_eq!(albums.items[1].kind, AlbumKind::Single);
     assert_eq!(albums.total, 30);
     let req = http.requests().pop().unwrap();
-    assert_eq!(query_of(&req)["include_groups"], "album,single,compilation");
+    assert_eq!(query_of(&req)["include_groups"], "album,compilation");
     assert_eq!(query_of(&req)["limit"], "10", "Spotify odbija više od 10");
+
+    api.artist_albums(&ArtistId::new(id), ReleaseKind::Singles, PageReq::first(10))
+        .await
+        .unwrap();
+    let req = http.requests().pop().unwrap();
+    assert_eq!(query_of(&req)["include_groups"], "single");
 }
 
 #[tokio::test]

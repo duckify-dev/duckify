@@ -1,15 +1,16 @@
 //! `PersonalPlaylists`: "Made for you" and "Your top mixes" from Spotify's home page, and
 //! the new releases behind its "What's New" bell.
 //!
-//! The public Web API does not have them. This is what Spotify's own web player asks;
-//! it is not documented and can stop working at any time. Then Home goes without them.
+//! The public Web API does not have them (see `pathfinder`). When Spotify stops giving
+//! them, Home goes without them.
 
+use crate::pathfinder::{self, images, plain_text, refused};
 use crate::recommendations::{metadata, session_error, songs_of_context, spotify_error};
 use crate::session::SessionManager;
 use duckify_domain::ports::{PersonalFuture, PersonalPlaylists, Shelf};
 use duckify_domain::{
-    Album, AlbumId, AlbumKind, ArtistId, ArtistRef, CatalogError, Image, Playlist, PlaylistId,
-    Track, UserId, UserRef,
+    Album, AlbumId, AlbumKind, ArtistId, ArtistRef, CatalogError, Playlist, PlaylistId, Track,
+    UserId, UserRef,
 };
 use librespot_core::Session;
 use serde_json::Value;
@@ -17,7 +18,6 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
 /// These name the queries on Spotify's side; the server keeps their text.
 const SECTION_HASH: &str = "eb3fba2d388cf4fc4d696b1757a58584e9538a3b515ea742e9cc9465807340be";
 const WHATS_NEW_HASH: &str = "d889c8c936ab192af8ced595427f5ba2acdf63478fdc0a181c8d477f8322630e";
@@ -80,8 +80,7 @@ impl LibrespotPersonalPlaylists {
             "sectionItemsLimit": PAGE,
             "sectionItemsOffset": offset,
         });
-        self.query(session, "homeSection", SECTION_HASH, variables)
-            .await
+        pathfinder::query(&self.http, session, "homeSection", SECTION_HASH, variables).await
     }
 
     /// Only reads: the releases stay marked as new in Spotify's own apps.
@@ -94,45 +93,17 @@ impl LibrespotPersonalPlaylists {
             "includedContentTypes": ["ALBUM"],
             "includeEpisodeContentRatingsV2": false,
         });
-        let answer = self
-            .query(&session, "queryWhatsNewFeed", WHATS_NEW_HASH, variables)
-            .await?;
+        let answer = pathfinder::query(
+            &self.http,
+            &session,
+            "queryWhatsNewFeed",
+            WHATS_NEW_HASH,
+            variables,
+        )
+        .await?;
         let albums = parse_releases(&answer)?;
         tracing::info!(found = albums.len(), "new releases");
         Ok(albums)
-    }
-
-    async fn query(
-        &self,
-        session: &Session,
-        name: &str,
-        hash: &str,
-        variables: Value,
-    ) -> Result<Value, CatalogError> {
-        let token = session.login5().auth_token().await.map_err(spotify_error)?;
-        let client_token = session
-            .spclient()
-            .client_token()
-            .await
-            .map_err(spotify_error)?;
-        let body = serde_json::json!({
-            "operationName": name,
-            "variables": variables,
-            "extensions": { "persistedQuery": { "version": 1, "sha256Hash": hash } },
-        });
-        let answer = self
-            .http
-            .post(ENDPOINT)
-            .bearer_auth(&token.access_token)
-            .header("client-token", client_token)
-            .header("content-type", "application/json")
-            .body(body.to_string())
-            .send()
-            .await
-            .map_err(network_error)?;
-        check(&answer)?;
-        let bytes = answer.bytes().await.map_err(network_error)?;
-        serde_json::from_slice(&bytes).map_err(|e| CatalogError::Decode(e.to_string()))
     }
 
     async fn read_songs(&self, id: &PlaylistId) -> Result<Vec<Track>, CatalogError> {
@@ -175,28 +146,6 @@ fn section(shelf: Shelf) -> &'static str {
     }
 }
 
-fn network_error(e: reqwest::Error) -> CatalogError {
-    CatalogError::Network(e.without_url().to_string())
-}
-
-fn check(answer: &reqwest::Response) -> Result<(), CatalogError> {
-    match answer.status().as_u16() {
-        200..=299 => Ok(()),
-        401 => Err(CatalogError::Unauthorized),
-        403 => Err(CatalogError::Forbidden),
-        404 => Err(CatalogError::NotFound),
-        429 => {
-            let wait = answer.headers().get("retry-after");
-            let wait = wait.and_then(|v| v.to_str().ok()?.parse().ok());
-            Err(CatalogError::RateLimited {
-                retry_after: wait.map(Duration::from_secs),
-            })
-        }
-        status @ 500..=599 => Err(CatalogError::Server { status }),
-        status => Err(CatalogError::Other(format!("HTTP {status}"))),
-    }
-}
-
 /// One answer. Cards that are not playlists count too, since the next page starts
 /// after them.
 struct ShelfPage {
@@ -216,11 +165,6 @@ fn parse(answer: &Value) -> Result<ShelfPage, CatalogError> {
         cards: items.len(),
         total: total.map_or(0, |n| n as usize),
     })
-}
-
-fn refused(answer: &Value, otherwise: &str) -> CatalogError {
-    let reason = answer.pointer("/errors/0/message").and_then(Value::as_str);
-    CatalogError::Decode(reason.unwrap_or(otherwise).to_owned())
 }
 
 /// Newest first, each once.
@@ -280,22 +224,6 @@ fn album(item: &Value) -> Option<Album> {
     })
 }
 
-fn images(sources: Option<&Value>) -> Vec<Image> {
-    let size = |s: &Value, key: &str| s.get(key)?.as_u64()?.try_into().ok();
-    sources
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|s| {
-            Some(Image {
-                url: s.get("url")?.as_str()?.to_owned(),
-                width: size(s, "width"),
-                height: size(s, "height"),
-            })
-        })
-        .collect()
-}
-
 fn playlist(card: &Value) -> Option<Playlist> {
     let data = card.pointer("/content/data")?;
     let text = |path: &str| data.pointer(path).and_then(Value::as_str);
@@ -320,26 +248,6 @@ fn playlist(card: &Value) -> Option<Playlist> {
         collaborative: false,
         snapshot_id: None,
     })
-}
-
-/// Descriptions come with links to artists, as HTML.
-fn plain_text(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' if in_tag => in_tag = false,
-            c if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out.replace("&quot;", "\"")
-        .replace("&#x27;", "'")
-        .replace("&#39;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
 }
 
 #[cfg(test)]

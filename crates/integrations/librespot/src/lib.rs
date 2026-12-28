@@ -11,6 +11,7 @@
 //! - `recommendations`: the songs Spotify itself continues with (autoplay, song radio).
 //!   The Web API no longer offers recommendations to apps like this one.
 //! - `personal`: the playlists Spotify makes for the user, from its home page.
+//! - `profile`: an artist's biography and similar artists, from their page in Spotify.
 //!
 //! NE radi: izlaz zvuka, mešanje, Spotify Connect, Web API katalog (to je `webapi`;
 //! on dobija token preko `AuthProvider::access_token`).
@@ -29,7 +30,9 @@ mod config;
 mod error;
 mod events;
 mod http;
+mod pathfinder;
 mod personal;
+mod profile;
 mod recommendations;
 mod refusal;
 mod session;
@@ -42,6 +45,7 @@ pub use auth::LibrespotAuth;
 pub use config::{Bitrate, LibrespotConfig, DEFAULT_WEB_API_CLIENT_ID};
 pub use error::LibrespotError;
 pub use personal::LibrespotPersonalPlaylists;
+pub use profile::LibrespotArtistProfiles;
 pub use recommendations::LibrespotRecommendations;
 pub use session::SessionManager;
 pub use source::LibrespotSource;
@@ -55,6 +59,7 @@ pub struct Adapters {
     pub source: LibrespotSource,
     pub recommendations: LibrespotRecommendations,
     pub personal: LibrespotPersonalPlaylists,
+    pub profiles: LibrespotArtistProfiles,
 }
 
 /// Pravi deljenu sesiju i adaptere nad njom. Mora se zvati unutar tokio runtime-a.
@@ -76,12 +81,14 @@ pub fn connect(
     let recommendations = LibrespotRecommendations::new(sessions.clone());
     let http =
         http::client(config.proxy.as_deref()).map_err(|e| LibrespotError::Http(e.to_string()))?;
-    let personal = LibrespotPersonalPlaylists::new(sessions.clone(), http);
+    let personal = LibrespotPersonalPlaylists::new(sessions.clone(), http.clone());
+    let profiles = LibrespotArtistProfiles::new(sessions.clone(), http);
     let source = LibrespotSource::new(sessions, config.bitrate, runtime);
     Ok(Adapters {
         auth,
         source,
         recommendations,
         personal,
+        profiles,
     })
 }

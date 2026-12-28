@@ -13,7 +13,8 @@ use crate::http::{HttpRequest, HttpResponse, HttpTransport, Method, ReqwestTrans
 use crate::mapping;
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, AuthProvider, CatalogSearch, Collection, ConnectCommand,
-    FollowedArtists, PlaylistReader, PlaylistWriter, SavedTracks, TopItems, TrackReader,
+    FollowedArtists, PlaylistReader, PlaylistWriter, ReleaseKind, SavedTracks, TopItems,
+    TrackReader,
 };
 use duckify_domain::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, AuthError, CatalogError,
@@ -258,14 +259,19 @@ impl<A: AuthProvider, H: HttpTransport> ArtistReader for WebApiCatalog<A, H> {
     async fn artist_albums(
         &self,
         id: &ArtistId,
+        kind: ReleaseKind,
         page: PageReq,
     ) -> Result<Page<Album>, CatalogError> {
+        let groups = match kind {
+            ReleaseKind::Albums => "album,compilation",
+            ReleaseKind::Singles => "single",
+        };
         let [limit, offset] = paging(page, ARTIST_ALBUMS_MAX_LIMIT);
         let body = self
             .get(
                 &format!("artists/{}/albums", seg(id.as_str())?),
                 &[
-                    ("include_groups", "album,single,compilation".to_owned()),
+                    ("include_groups", groups.to_owned()),
                     limit,
                     offset,
                     market(),

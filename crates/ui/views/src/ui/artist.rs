@@ -1,17 +1,22 @@
-//! Artist page: header with the picture, best known songs, albums.
+//! Artist page: header with the picture, best known songs, albums, singles, similar
+//! artists, biography.
 
-use super::collection::{album_tile, follow_button};
-use super::home::{section, section_title};
+use super::collection::{album_tile, artist_tile, follow_button};
+use super::home::{section, section_title, TILE};
 use super::{load_failed, loading_indicator, track_list};
 use crate::shell_vm::ShellVm;
-use crate::vm::{ArtistVm, PartStatus};
+use crate::vm::{ArtistVm, Biography, PartStatus, ReleasesVm};
 use duckify_app::{AppHandle, PlayContext};
-use duckify_components::{Cover, IconName, PillButton, PillStyle};
-use duckify_theme::Theme;
+use duckify_components::{Cover, HorizontalList, IconName, PillButton, PillStyle};
+use duckify_domain::ports::ReleaseKind;
+use duckify_theme::{ActiveTheme, Theme};
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, AnyElement, App, Div, Entity, FontWeight,
-    Hsla, Pixels,
+    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Div, Entity,
+    FontWeight, Hsla, Pixels, SharedString, Window,
 };
+
+/// Longer lines are hard to read.
+const BIOGRAPHY_WIDTH: Pixels = px(760.);
 
 fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -103,31 +108,132 @@ fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
         )
 }
 
-fn albums(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
-    let m = t.metrics.clone();
+/// The section with albums or the one with singles.
+fn releases(kind: ReleaseKind, vm: &ReleasesVm, shell: &Entity<ShellVm>, t: &Theme) -> Option<Div> {
+    if vm.is_empty() {
+        return None;
+    }
+    let (c, m) = (t.colors, t.metrics.clone());
+    // `list` tells the cards of the two sections apart.
+    let (title, list, loading_id, more_id) = match kind {
+        ReleaseKind::Albums => (
+            "artist.albums",
+            "album",
+            "artist-albums-loading",
+            "artist-more-albums",
+        ),
+        ReleaseKind::Singles => (
+            "artist.singles",
+            "single",
+            "artist-singles-loading",
+            "artist-more-singles",
+        ),
+    };
+    let title =
+        section_title(duckify_i18n::t(title), t).when(vm.status == PartStatus::Ready, |d| {
+            d.child(
+                div()
+                    .text_size(m.text_title)
+                    .text_color(c.text_muted)
+                    .child(format!("({})", vm.total)),
+            )
+        });
+    let body = part(vm.status, loading_id, t, || {
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(m.space_2)
+                    .px(m.space_4)
+                    .children(vm.cards.iter().map(|a| album_tile(list, a, shell, t))),
+            )
+            .children(show_more(
+                more_id,
+                vm.more,
+                vm.loading_more,
+                shell,
+                t,
+                move |app| app.more_artist_releases(kind),
+            ))
+            .into_any_element()
+    });
+    Some(section(title, body, t))
+}
+
+/// Like the top artists on Home: a row without a panel.
+fn similar(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
+    let m = &t.metrics;
+    let cards = vm.similar.iter();
     div()
         .flex()
         .flex_col()
+        .gap(m.space_3)
+        .child(section_title(duckify_i18n::t("artist.similar"), t).px(m.space_2))
         .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_start()
+            // Another artist's row starts from its beginning.
+            HorizontalList::new(SharedString::from(format!("artist-similar-{}", vm.id)))
                 .gap(m.space_2)
-                .px(m.space_4)
-                .children({
-                    let cards = vm.album_cards.iter();
-                    cards.map(|a| album_tile("album", a, shell, t))
-                }),
+                .arrow_center(m.space_3 + TILE / 2.)
+                .children(cards.map(|a| artist_tile("similar", a, shell, t))),
         )
-        .children(show_more(
-            "artist-more-albums",
-            vm.more_albums,
-            vm.loading_albums,
-            shell,
-            t,
-            AppHandle::more_artist_albums,
-        ))
+}
+
+/// The biography; a long one opens with a button.
+#[derive(IntoElement)]
+struct About {
+    id: SharedString,
+    biography: Biography,
+}
+
+impl RenderOnce for About {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let open = window.use_keyed_state(self.id, cx, |_, _| false);
+        let shown_whole = *open.read(cx);
+        let t = cx.theme();
+        let m = &t.metrics;
+        let Biography { text, short } = self.biography;
+        let can_open = short.is_some();
+        let shown = short.filter(|_| !shown_whole).unwrap_or(text);
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(m.space_4)
+            .px(m.space_6)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(m.space_2)
+                    .w_full()
+                    .max_w(BIOGRAPHY_WIDTH)
+                    .text_size(m.text_base)
+                    .line_height(gpui::relative(1.5))
+                    .text_color(t.colors.text_muted)
+                    .children(shown.lines().map(|l| div().child(l.to_owned()))),
+            )
+            .when(can_open, |d| {
+                let label = if shown_whole {
+                    "artist.less"
+                } else {
+                    "artist.more"
+                };
+                d.child(
+                    PillButton::new("artist-about-more", duckify_i18n::t(label))
+                        .compact()
+                        .on_click(move |_, cx| {
+                            open.update(cx, |open, cx| {
+                                *open = !*open;
+                                cx.notify();
+                            })
+                        }),
+                )
+            })
+    }
 }
 
 /// "Show more" below a list, or a spinner while more is loading.
@@ -137,7 +243,7 @@ fn show_more(
     loading: bool,
     shell: &Entity<ShellVm>,
     t: &Theme,
-    load: fn(&AppHandle),
+    load: impl Fn(&AppHandle) + 'static,
 ) -> Option<AnyElement> {
     if loading {
         return Some(loading_indicator(t, id).into_any_element());
@@ -171,10 +277,9 @@ fn part(
 }
 
 pub fn render(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> impl IntoElement {
-    let (c, m) = (t.colors, t.metrics.clone());
-    // An artist can have no songs or no albums of their own: no empty section then.
+    let m = t.metrics.clone();
+    // An artist can have no songs of their own: no empty section then.
     let songs = vm.songs != PartStatus::Ready || !vm.rows.is_empty();
-    let has_albums = vm.albums != PartStatus::Ready || !vm.album_cards.is_empty();
     div()
         .flex()
         .flex_col()
@@ -211,21 +316,15 @@ pub fn render(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> im
                 t,
             ))
         })
-        .when(has_albums, |d| {
-            let title = section_title(duckify_i18n::t("artist.albums"), t).when(
-                vm.albums == PartStatus::Ready,
-                |d| {
-                    d.child(
-                        div()
-                            .text_size(m.text_title)
-                            .text_color(c.text_muted)
-                            .child(format!("({})", vm.total_albums)),
-                    )
-                },
-            );
-            let body = part(vm.albums, "artist-albums-loading", t, || {
-                albums(vm, shell, t).into_any_element()
-            });
-            d.child(section(title, body, t))
-        })
+        .children(releases(ReleaseKind::Albums, &vm.albums, shell, t))
+        .children(releases(ReleaseKind::Singles, &vm.singles, shell, t))
+        .when(!vm.similar.is_empty(), |d| d.child(similar(vm, shell, t)))
+        .children(vm.biography.clone().map(|biography| {
+            let id = SharedString::from(format!("artist-about-{}", vm.id));
+            section(
+                section_title(duckify_i18n::t("artist.about"), t),
+                About { id, biography },
+                t,
+            )
+        }))
 }

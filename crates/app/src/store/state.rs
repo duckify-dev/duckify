@@ -1,9 +1,9 @@
 //! Jedinstveno stanje aplikacije. UI ga samo čita.
 
-use duckify_domain::ports::BrowserPrompt;
+use duckify_domain::ports::{BrowserPrompt, ReleaseKind};
 use duckify_domain::{
-    Album, AlbumId, Artist, ArtistId, AudioQuality, AuthError, PageReq, Playlist, PlaylistId,
-    SearchResults, Track, TrackId, UserId, UserProfile,
+    Album, AlbumId, Artist, ArtistId, ArtistProfile, AudioQuality, AuthError, PageReq, Playlist,
+    PlaylistId, SearchResults, Track, TrackId, UserId, UserProfile,
 };
 use duckify_player::{QueueSnapshot, RepeatMode, ShuffleMode};
 use std::collections::{HashMap, HashSet};
@@ -61,7 +61,8 @@ impl AppState {
         let l = &self.library;
         let saved = l.saved_albums.loaded().into_iter().flat_map(|a| a.iter());
         let open = l.open.iter().filter_map(|o| o.album.as_ref());
-        let of_artist = l.artist.iter().filter_map(|p| p.albums.loaded());
+        let of_artist = l.artist.iter().flat_map(|p| [&p.albums, &p.singles]);
+        let of_artist = of_artist.filter_map(|r| r.list.loaded());
         let found = self.search.results.iter().flat_map(|r| &r.albums.items);
         saved
             .chain(open)
@@ -76,9 +77,11 @@ impl AppState {
         let l = &self.library;
         let followed = l.followed.loaded().into_iter().flat_map(|a| a.iter());
         let open = l.artist.iter().filter_map(|p| p.artist.loaded());
+        let profiles = l.artist.iter().filter_map(|p| p.profile.as_ref());
         let found = self.search.results.iter().flat_map(|r| &r.artists.items);
         followed
             .chain(open)
+            .chain(profiles.flat_map(|p| &p.similar))
             .chain(l.top_artists.iter())
             .chain(found)
             .find(|a| a.id == *id)
@@ -310,13 +313,33 @@ pub struct ArtistPage {
     /// Where to look for more songs (`None` = all are here).
     pub more_songs: Option<PageReq>,
     pub loading_songs: bool,
-    /// Albums loaded so far.
-    pub albums: Loadable<Arc<Vec<Album>>>,
-    /// How many albums the artist has on the server.
-    pub total_albums: u32,
-    /// Where the next page of albums starts (`None` = all are here).
-    pub more_albums: Option<PageReq>,
-    pub loading_albums: bool,
+    pub albums: Releases,
+    pub singles: Releases,
+    /// `None` until known, and when it can't be had: it is only an extra.
+    pub profile: Option<Arc<ArtistProfile>>,
+}
+
+/// One list of an artist's releases, loaded page by page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Releases {
+    /// Those loaded so far.
+    pub list: Loadable<Arc<Vec<Album>>>,
+    /// How many there are on the server.
+    pub total: u32,
+    /// Where the next page starts (`None` = all are here).
+    pub more: Option<PageReq>,
+    pub loading_more: bool,
+}
+
+impl Releases {
+    pub fn loading() -> Self {
+        Self {
+            list: Loadable::Loading,
+            total: 0,
+            more: None,
+            loading_more: false,
+        }
+    }
 }
 
 impl ArtistPage {
@@ -328,10 +351,23 @@ impl ArtistPage {
             songs: Loadable::Loading,
             more_songs: None,
             loading_songs: false,
-            albums: Loadable::Loading,
-            total_albums: 0,
-            more_albums: None,
-            loading_albums: false,
+            albums: Releases::loading(),
+            singles: Releases::loading(),
+            profile: None,
+        }
+    }
+
+    pub fn releases(&self, kind: ReleaseKind) -> &Releases {
+        match kind {
+            ReleaseKind::Albums => &self.albums,
+            ReleaseKind::Singles => &self.singles,
+        }
+    }
+
+    pub(crate) fn releases_mut(&mut self, kind: ReleaseKind) -> &mut Releases {
+        match kind {
+            ReleaseKind::Albums => &mut self.albums,
+            ReleaseKind::Singles => &mut self.singles,
         }
     }
 }

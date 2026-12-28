@@ -24,8 +24,8 @@ pub use handle::AppHandle;
 pub use services::{PlaylistMove, Radio};
 pub use store::{
     reduce, Action, AppState, ArtistPage, FollowAccess, KeptPage, ListSource, Loadable, Notice,
-    PlaybackState, PlaybackStatus, RecentSearch, Refusal, SearchState, SessionStatus, Sleep,
-    SleepTimer, TrackList,
+    PlaybackState, PlaybackStatus, RecentSearch, Refusal, Releases, SearchState, SessionStatus,
+    Sleep, SleepTimer, TrackList,
 };
 
 pub use duckify_player::{

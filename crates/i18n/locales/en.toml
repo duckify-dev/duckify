@@ -61,8 +61,12 @@ follow = "Follow"
 following = "Following"
 kind = "Artist"
 songs = "Songs"
-albums = "Albums and singles"
+albums = "Albums"
+singles = "Singles and EPs"
+similar = "Fans also like"
+about = "About the artist"
 more = "Show more"
+less = "Show less"
 
 [library]
 playlists = "Playlists"
