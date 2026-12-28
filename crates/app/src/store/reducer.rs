@@ -533,6 +533,7 @@ mod tests {
                     total: 1,
                     scanned: 1,
                     fetched_at_ms: 0,
+                    dated: true,
                 }),
                 refresh: true,
             },

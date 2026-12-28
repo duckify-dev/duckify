@@ -2,7 +2,7 @@
 
 use duckify_domain::{AlbumId, ArtistId, PlaylistId};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Route {
     #[default]
     Home,

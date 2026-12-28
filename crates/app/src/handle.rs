@@ -293,6 +293,11 @@ impl AppHandle {
         self.lib(LibraryRequest::LoadMore(source));
     }
 
+    /// Loads the open list to its end, page after page, as long as it stays open.
+    pub fn load_whole(&self, source: crate::store::ListSource) {
+        self.lib(LibraryRequest::LoadWhole(source));
+    }
+
     /// Shows a message to the user.
     pub fn notice(&self, message: String) {
         self.bus.publish(crate::store::Action::Notice(message));

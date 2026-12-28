@@ -1,6 +1,6 @@
 //! Otvorena lista pesama (plejlista, album, omiljene).
 
-use super::Route;
+use super::{ListView, Route};
 use duckify_app::{AppState, ListSource, PlayContext, TrackList};
 use duckify_components::{format_duration, format_total, TrackRowData};
 use duckify_domain::{ArtistRef, Track, TrackId};
@@ -21,14 +21,22 @@ pub struct TrackListVm {
     pub saved: Option<bool>,
     pub cover_seed: String,
     pub cover_url: Option<String>,
+    /// The songs as shown: those the search found, in the chosen order.
     pub rows: Vec<TrackRowData>,
     pub tracks: Arc<Vec<Track>>,
+    pub view: ListView,
+    /// There are songs to search and sort.
+    pub findable: bool,
+    /// How many songs are loaded and how many there are, while a search or a sort waits
+    /// for the rest.
+    pub waits: Option<(u32, u32)>,
     pub context: PlayContext,
     pub loading: bool,
     /// An older copy is shown until the list arrives.
     pub refreshing: bool,
     pub error: Option<String>,
     /// More pages on the server: the next one loads when the user scrolls near the end.
+    /// A search or a sort needs them all, so then it is not up to the scroll.
     pub more: Option<ListSource>,
 }
 
@@ -73,7 +81,12 @@ fn matches(route: &Route, src: &ListSource) -> bool {
 
 impl TrackListVm {
     /// `None` ako ruta nije lista pesama.
-    pub fn from_state(s: &AppState, route: &Route, liked: &HashSet<TrackId>) -> Option<Self> {
+    pub fn from_state(
+        s: &AppState,
+        route: &Route,
+        liked: &HashSet<TrackId>,
+        view: &ListView,
+    ) -> Option<Self> {
         let (kind, context, fallback_title, seed) = match route {
             Route::Saved => (
                 t("list.kind_saved"),
@@ -119,6 +132,9 @@ impl TrackListVm {
                 cover_url: None,
                 rows: Vec::new(),
                 tracks: Arc::default(),
+                view: view.clone(),
+                findable: false,
+                waits: None,
                 context,
                 loading: true,
                 refreshing: false,
@@ -129,6 +145,8 @@ impl TrackListVm {
         let total: Duration = list.tracks.iter().map(|t| t.duration).sum();
         let count = list.total.max(list.tracks.len() as u32);
         let mut subtitle = format!("{} · {}", pesme(count), format_total(total));
+        let tracks = view.apply(&list.tracks);
+        let unfinished = !list.complete && !list.tracks.is_empty() && list.error.is_none();
         let album = list.album.as_ref();
         if let Some(year) = album.and_then(|a| a.year()) {
             subtitle = format!("{year} · {subtitle}");
@@ -159,19 +177,20 @@ impl TrackListVm {
                 _ => None,
             },
             cover_seed: seed,
-            rows: list
-                .tracks
+            rows: tracks
                 .iter()
                 .enumerate()
                 .map(|(i, t)| track_row(i + 1, t, current, liked))
                 .collect(),
-            tracks: list.tracks.clone(),
+            tracks,
+            findable: ListView::is_for(&context) && !list.tracks.is_empty(),
+            waits: (unfinished && !view.is_plain()).then(|| (list.tracks.len() as u32, count)),
+            view: view.clone(),
             context,
             loading: !list.complete && list.tracks.is_empty(),
             refreshing: list.refreshing,
             error: list.error.clone(),
-            more: (!list.complete && !list.tracks.is_empty() && list.error.is_none())
-                .then(|| list.source.clone()),
+            more: (unfinished && view.is_plain()).then(|| list.source.clone()),
         })
     }
 }
@@ -184,6 +203,7 @@ pub(crate) fn pesme(n: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::{Sort, SortBy};
     use duckify_app::TrackList;
     use duckify_domain::testing::fake_track;
     use duckify_domain::{Album, AlbumKind, PlaylistId};
@@ -211,14 +231,53 @@ mod tests {
     fn list_for_matching_route() {
         let s = state_with_list();
         let liked: HashSet<_> = [TrackId::new("t1")].into();
-        let vm =
-            TrackListVm::from_state(&s, &Route::Playlist(PlaylistId::new("p1")), &liked).unwrap();
+        let vm = TrackListVm::from_state(
+            &s,
+            &Route::Playlist(PlaylistId::new("p1")),
+            &liked,
+            &ListView::default(),
+        )
+        .unwrap();
         assert_eq!(vm.title, "Noćna vožnja");
         assert_eq!(vm.subtitle, format!("{} · 6 min", pesme(2)));
         assert_eq!(vm.rows.len(), 2);
         assert!(vm.rows[0].liked && !vm.rows[0].active);
         assert!(vm.rows[1].active);
         assert!(!vm.loading);
+    }
+
+    #[test]
+    fn search_and_sort_change_only_what_is_shown() {
+        let mut s = state_with_list();
+        let route = Route::Playlist(PlaylistId::new("p1"));
+        let mut show = |query: &str, sort, complete| {
+            let open = s.library.open.as_mut().unwrap();
+            (open.complete, open.total) = (complete, 9);
+            let query = query.into();
+            TrackListVm::from_state(&s, &route, &HashSet::new(), &ListView { query, sort }).unwrap()
+        };
+        let by_title = Some(Sort::picked(None, SortBy::Title));
+        let vm = show("", by_title, true);
+        let ids: Vec<_> = vm.tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["t2", "t1"]);
+        assert_eq!(vm.rows[0].title, "Druga");
+        assert_eq!((vm.rows[0].number, vm.waits), (1, None));
+
+        let vm = show("prva", None, false);
+        assert_eq!((vm.rows.len(), vm.tracks.len()), (1, 1));
+        assert_eq!(
+            vm.subtitle,
+            format!("{} · 6 min", pesme(9)),
+            "of the whole list"
+        );
+        assert_eq!((vm.waits, vm.more), (Some((2, 9)), None));
+
+        let vm = show("nothing like this", None, true);
+        assert!(
+            vm.findable && vm.rows.is_empty(),
+            "the search stays on screen"
+        );
+        assert!(show("", None, false).more.is_some());
     }
 
     #[test]
@@ -235,22 +294,38 @@ mod tests {
             release_date: Some("2021-03".into()),
             total_tracks: 2,
         });
-        let vm = TrackListVm::from_state(&s, &Route::Album("al1".into()), &HashSet::new()).unwrap();
+        let vm = TrackListVm::from_state(
+            &s,
+            &Route::Album("al1".into()),
+            &HashSet::new(),
+            &ListView::default(),
+        )
+        .unwrap();
         assert_eq!(vm.kind, t("list.kind_single"));
         assert_eq!(vm.subtitle, format!("2021 · {} · 6 min", pesme(2)));
         assert_eq!(vm.artists[0].name, "A");
         assert_eq!(vm.saved, Some(false));
         let album = s.library.open.as_ref().unwrap().album.clone().unwrap();
         s.library.saved_albums = duckify_app::Loadable::Loaded(Arc::new(vec![album]));
-        let vm = TrackListVm::from_state(&s, &Route::Album("al1".into()), &HashSet::new()).unwrap();
+        let vm = TrackListVm::from_state(
+            &s,
+            &Route::Album("al1".into()),
+            &HashSet::new(),
+            &ListView::default(),
+        )
+        .unwrap();
         assert_eq!(vm.saved, Some(true));
     }
 
     #[test]
     fn other_route_shows_loading() {
         let s = state_with_list();
-        let vm = TrackListVm::from_state(&s, &Route::Saved, &HashSet::new()).unwrap();
+        let vm = TrackListVm::from_state(&s, &Route::Saved, &HashSet::new(), &ListView::default())
+            .unwrap();
         assert!(vm.loading && vm.rows.is_empty());
-        assert!(TrackListVm::from_state(&s, &Route::Home, &HashSet::new()).is_none());
+        assert!(
+            TrackListVm::from_state(&s, &Route::Home, &HashSet::new(), &ListView::default())
+                .is_none()
+        );
     }
 }

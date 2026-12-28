@@ -278,6 +278,7 @@ pub fn fake_track(id: &str, name: &str, artist: &str, album: &str) -> Track {
         track_number: 1,
         explicit: false,
         playable: true,
+        added_at: None,
     }
 }
 

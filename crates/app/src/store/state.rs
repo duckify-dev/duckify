@@ -352,6 +352,9 @@ pub struct CachedList {
     /// or total + newest track for liked songs). Same version = no refetch.
     #[serde(default)]
     pub version: Option<String>,
+    /// Its songs say when they were added. Those saved by older versions do not.
+    #[serde(default)]
+    pub dated: bool,
 }
 
 /// The playlist list as saved on disk.

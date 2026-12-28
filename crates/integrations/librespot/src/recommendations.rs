@@ -371,6 +371,7 @@ fn to_domain(id: &TrackId, t: &librespot_metadata::Track) -> Track {
         track_number: u32::try_from(t.number).unwrap_or(1),
         explicit: t.is_explicit,
         playable: true,
+        added_at: None,
     }
 }
 

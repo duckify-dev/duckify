@@ -2,7 +2,7 @@
 //! One menu at a time; it closes on a pick or a click outside it.
 
 use crate::shell_vm::{Menu, MenuKind, ShellVm};
-use crate::vm::{Route, ShareLink};
+use crate::vm::{Route, ShareLink, Sort, SortBy};
 use duckify_app::QueueLocation;
 use duckify_components::{Icon, IconName, TextField};
 use duckify_theme::Theme;
@@ -129,6 +129,41 @@ fn share_entries(link: Option<ShareLink>, shell: &Entity<ShellVm>, cx: &App) -> 
     out
 }
 
+/// The orders of the open playlist. The one in use, picked again, turns around.
+fn sort_entries(vm: &ShellVm, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
+    let now = vm.list_view(cx).sort;
+    let entry = |label: String, sort: Option<Sort>, hint: Option<String>, used: bool| {
+        let shell = shell.clone();
+        let mut item = Item::new(label, move |_, cx| {
+            shell.update(cx, |s, cx| s.sort_list(sort, cx))
+        });
+        item.hint = hint;
+        item.icon = used.then_some(IconName::Check);
+        Entry::Item(item)
+    };
+    // Playlists that Spotify makes do not say when a song was added.
+    let open = vm.state().library.open.as_ref();
+    let dated = open.is_some_and(|l| l.tracks.iter().any(|t| t.added_at.is_some()));
+    let mut out = vec![entry(t("list.sort_own"), None, None, now.is_none())];
+    out.push(Entry::Separator);
+    out.extend(
+        SortBy::ALL
+            .into_iter()
+            .filter(|by| *by != SortBy::Added || dated)
+            .map(|by| {
+                let used = now.filter(|s| s.by == by);
+                let hint = used.map(Sort::direction);
+                entry(
+                    by.label(),
+                    Some(Sort::picked(now, by)),
+                    hint,
+                    used.is_some(),
+                )
+            }),
+    );
+    out
+}
+
 /// The menu's entries for what was right-clicked.
 fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
     let s = shell.clone();
@@ -238,6 +273,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             }
             out
         }
+        MenuKind::SortList => sort_entries(vm, shell, cx),
         MenuKind::Share(link) => share_entries(Some(link.clone()), shell, cx),
         MenuKind::RenamePlaylist(_, field) => {
             let s2 = s.clone();
