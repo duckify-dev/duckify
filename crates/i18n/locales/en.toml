@@ -69,6 +69,8 @@ more = "Show more"
 less = "Show less"
 
 [library]
+search = "Search in the library"
+not_found = "Nothing here matches the search."
 playlists = "Playlists"
 albums = "Albums"
 artists = "Artists"

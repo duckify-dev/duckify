@@ -50,6 +50,32 @@ fn column_label(
         .into_any_element()
 }
 
+/// Search field of the page. Enter leaves it and keeps the search. The first Escape
+/// clears it, the next one leaves.
+pub(super) fn page_search(
+    shell: &Entity<ShellVm>,
+    focus: &FocusHandle,
+    t: &Theme,
+    cx: &App,
+) -> Div {
+    let field = shell.read(cx).list_search().cloned();
+    let (typed, focus) = (field.clone(), focus.clone());
+    div()
+        .w(t.metrics.search_width)
+        .min_w(Pixels::ZERO)
+        .capture_key_down(move |e, window, cx| {
+            let empty = !typed
+                .as_ref()
+                .is_some_and(|f| !f.read(cx).text().is_empty());
+            let key = e.keystroke.key.as_str();
+            if key == "enter" || (key == "escape" && empty) {
+                cx.stop_propagation();
+                focus.focus(window, cx);
+            }
+        })
+        .children(field)
+}
+
 /// Search field and order of the playlist, above its songs.
 fn tools(
     vm: &TrackListVm,
@@ -59,8 +85,7 @@ fn tools(
     cx: &App,
 ) -> Div {
     let m = &t.metrics;
-    let field = shell.read(cx).list_search().cloned();
-    let (typed, focus, menu) = (field.clone(), focus.clone(), shell.clone());
+    let menu = shell.clone();
     let order = match vm.view.sort {
         Some(sort) => format!("{} {}", sort.by.label(), sort.arrow()),
         None => duckify_i18n::t("list.sort_own"),
@@ -73,24 +98,7 @@ fn tools(
         .items_center()
         .gap(m.space_4)
         .pb(m.space_3)
-        .child(
-            div()
-                .w(m.search_width)
-                .min_w(Pixels::ZERO)
-                // Enter leaves the field and keeps the search. The first Escape clears
-                // it, the next one leaves.
-                .capture_key_down(move |e, window, cx| {
-                    let empty = !typed
-                        .as_ref()
-                        .is_some_and(|f| !f.read(cx).text().is_empty());
-                    let key = e.keystroke.key.as_str();
-                    if key == "enter" || (key == "escape" && empty) {
-                        cx.stop_propagation();
-                        focus.focus(window, cx);
-                    }
-                })
-                .children(field),
-        )
+        .child(page_search(shell, focus, t, cx))
         .child(
             div()
                 .flex_1()
@@ -487,7 +495,11 @@ pub fn render(
                             .px(m.space_4)
                             // The search and the order are as far from the top of the
                             // card as from its sides.
-                            .pt(if tools.is_some() { m.space_4 } else { m.space_3 })
+                            .pt(if tools.is_some() {
+                                m.space_4
+                            } else {
+                                m.space_3
+                            })
                             .bg(t.colors.card)
                             .when(vm.rows.is_empty(), |d| d.pb(m.space_3).rounded(m.radius_xl))
                             .when(!vm.rows.is_empty(), |d| {

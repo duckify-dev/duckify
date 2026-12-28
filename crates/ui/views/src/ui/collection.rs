@@ -131,18 +131,24 @@ pub fn tab(
 ) -> (Option<usize>, AnyElement) {
     let vm = shell.read(cx);
     let (state, shown) = (vm.state(), vm.library_shown());
+    let words = vm.library_words(cx);
     if tab == LibraryTab::Albums {
-        let list = saved_albums(state, shown);
+        let list = saved_albums(state, &words, shown);
         return grid(list, "library.no_albums", shell, t, |a| {
             album_tile("lib-album", a, shell, t)
         });
     }
-    match followed_artists(state, shown) {
+    match followed_artists(state, &words, shown) {
         Some(list) => grid(list, "library.no_artists", shell, t, |a| {
             artist_tile("lib-artist", a, shell, t)
         }),
         None => (None, permission_note(shell, t)),
     }
+}
+
+/// Nothing in this tab matches the search.
+pub fn not_found(t: &Theme) -> AnyElement {
+    message(t, duckify_i18n::t("library.not_found")).into_any_element()
 }
 
 fn grid<T>(
@@ -162,6 +168,7 @@ fn grid<T>(
         }
         PartStatus::Failed => return (None, load_failed(t).px(m.space_6).into_any_element()),
         PartStatus::Ready if vm.total == 0 => message(t, duckify_i18n::t(empty)).into_any_element(),
+        PartStatus::Ready if vm.found == 0 => not_found(t),
         PartStatus::Ready => {
             let more = shell.clone();
             div()

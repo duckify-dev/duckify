@@ -41,6 +41,24 @@ impl ShellVm {
         cx.notify();
     }
 
+    /// What the library page is searched for.
+    pub fn library_words(&self, cx: &gpui::App) -> Words {
+        let field = self
+            .list_search()
+            .filter(|_| *self.route() == Route::Library);
+        field.map_or_else(Words::default, |f| Words::new(f.read(cx).text()))
+    }
+
+    /// Something new in the library has to show, whatever is searched for.
+    fn end_library_search(&self, cx: &mut Context<Self>) {
+        if let Some(field) = self
+            .list_search()
+            .filter(|_| *self.route() == Route::Library)
+        {
+            field.clone().update(cx, |f, cx| f.set_text("", cx));
+        }
+    }
+
     /// How many albums or artists the library page shows.
     pub fn library_shown(&self) -> usize {
         self.library_shown
@@ -85,6 +103,7 @@ impl ShellVm {
     /// New folder at the top of the library, with its name ready to edit.
     pub fn create_folder(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
+        self.end_library_search(cx);
         let mut id = 0;
         self.edit_layout(
             |l| {
@@ -178,6 +197,7 @@ impl ShellVm {
     /// New private playlist named "My Playlist #n", with `tracks` in it.
     pub fn create_playlist(&mut self, tracks: Vec<TrackId>, cx: &mut Context<Self>) {
         self.menu = None;
+        self.end_library_search(cx);
         let n = self.state.library.playlists.loaded().map_or(0, Vec::len) + 1;
         let name = duckify_i18n::tf("sidebar.new_playlist", &[("n", &n)]);
         self.app.create_playlist(name, tracks);

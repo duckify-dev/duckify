@@ -215,7 +215,7 @@ pub struct Shell {
     list_route: Option<Route>,
     /// Search and order of the list as last drawn.
     list_view: ListView,
-    /// Focus of the search field of the open playlist.
+    /// Focus of the search field of the open playlist or of the library.
     list_field: Option<FocusHandle>,
     /// Where the list goes back to once enough of it has loaded, unless the user scrolls.
     list_wanted: Rc<Cell<Option<ListOffset>>>,
@@ -448,12 +448,13 @@ impl Shell {
         }
     }
 
-    /// The shortcuts need the focus back when the search field of a playlist goes away:
-    /// with its page, or scrolled out of the window.
+    /// The shortcuts need the focus back when the search field of a page goes away: with
+    /// the page, or scrolled out of the window in a list of songs.
     fn sync_list_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let field = self.vm.read(cx).list_search();
-        let field = field.map(|f| f.read(cx).focus_handle(cx));
-        let gone = self.list_field != field || self.list_state.logical_scroll_top().item_ix > 0;
+        let vm = self.vm.read(cx);
+        let field = vm.list_search().map(|f| f.read(cx).focus_handle(cx));
+        let scrolled = is_song_list(vm.route()) && self.list_state.logical_scroll_top().item_ix > 0;
+        let gone = self.list_field != field || scrolled;
         let old = std::mem::replace(&mut self.list_field, field);
         if gone && old.is_some_and(|f| f.is_focused(window)) {
             self.focus.focus(window, cx);
@@ -860,7 +861,8 @@ impl Render for Shell {
                 self.home_page(state, now.playing, width, &t)
             }
             Route::Library => {
-                home::render_library(&sidebar_vm, rename, &self.vm, &t, cx).into_any_element()
+                home::render_library(&sidebar_vm, rename, &self.vm, &self.focus, &t, cx)
+                    .into_any_element()
             }
             Route::Artist(_) => match ArtistVm::from_state(state, &route, liked) {
                 Some(vm) => artist::render(&vm, &self.vm, &t, cx).into_any_element(),
