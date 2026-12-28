@@ -1,6 +1,6 @@
-//! Playlists that Spotify makes for the account.
+//! What Spotify makes or picks for the account.
 
-use crate::{CatalogError, Playlist, PlaylistId, Track};
+use crate::{Album, CatalogError, Playlist, PlaylistId, Track};
 use std::future::Future;
 use std::pin::Pin;
 
@@ -20,6 +20,9 @@ pub type PersonalFuture<'a, T> =
 pub trait PersonalPlaylists: Send + Sync {
     /// In Spotify's order. The number of songs is not known (0).
     fn shelf(&self, shelf: Shelf) -> PersonalFuture<'_, Playlist>;
+    /// New albums and singles of the artists the user follows, newest first. The number
+    /// of songs is not known (0).
+    fn new_releases(&self) -> PersonalFuture<'_, Album>;
     /// All songs of a playlist from a shelf. The Web API does not give these.
     fn songs(&self, id: PlaylistId) -> PersonalFuture<'_, Track>;
 }

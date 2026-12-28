@@ -66,6 +66,7 @@ impl AppState {
         saved
             .chain(open)
             .chain(of_artist.flat_map(|a| a.iter()))
+            .chain(l.new_releases.iter())
             .chain(found)
             .find(|a| a.id == *id)
     }
@@ -412,6 +413,8 @@ pub struct LibraryState {
     /// Most played first; empty until known.
     pub top_songs: Arc<Vec<Track>>,
     pub shelves: Arc<HomeShelves>,
+    /// Of the artists the user follows, newest first; empty until known.
+    pub new_releases: Arc<Vec<Album>>,
     /// Albums in the library, saved last first.
     pub saved_albums: Loadable<Arc<Vec<Album>>>,
     /// Artists the user follows, by name.

@@ -49,8 +49,8 @@ impl<T> CollectionVm<T> {
     }
 }
 
-/// In the library an album says whose it is.
-fn album_card(a: &Album) -> AlbumCard {
+/// A card that says whose the album is.
+pub fn album_card(a: &Album) -> AlbumCard {
     let names: Vec<_> = a.artists.iter().map(|a| a.name.as_str()).collect();
     AlbumCard {
         subtitle: names.join(", "),
