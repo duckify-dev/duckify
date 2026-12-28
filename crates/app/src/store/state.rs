@@ -133,6 +133,8 @@ pub struct Notice {
     pub text: String,
     /// Short confirmation (liked, added to playlist): a small toast that leaves quickly.
     pub brief: bool,
+    /// The message has an "Undo" button, for this change (`AppHandle::undo_removal`).
+    pub undo: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

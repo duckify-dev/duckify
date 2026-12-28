@@ -25,6 +25,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.library = LibraryState::default();
             state.search = SearchState::default();
             state.refusal = Refusal::No;
+            state.notices.retain(|n| n.undo.is_none());
         }
         Action::RefusalAnswered => {
             if state.refusal == Refusal::Unanswered {
@@ -116,6 +117,16 @@ pub fn reduce(state: &mut AppState, action: Action) {
         Action::TracksReordered { source, tracks } => {
             if let Some(list) = state.library.open.as_mut().filter(|l| l.source == source) {
                 list.tracks = tracks;
+            }
+        }
+        Action::TracksRestored {
+            source,
+            tracks,
+            added,
+        } => {
+            if let Some(list) = state.library.open.as_mut().filter(|l| l.source == source) {
+                list.tracks = tracks;
+                list.total += added;
             }
         }
         Action::PlaylistRenamed { id, name } => {
@@ -258,6 +269,13 @@ pub fn reduce(state: &mut AppState, action: Action) {
             push_notice(state, text);
             if let Some(n) = state.notices.last_mut() {
                 n.brief = true;
+            }
+        }
+        Action::Undoable { text, undo, failed } => {
+            push_notice(state, text);
+            if let Some(n) = state.notices.last_mut() {
+                n.brief = !failed;
+                n.undo = Some(undo);
             }
         }
         Action::DismissNotice(id) => state.notices.retain(|n| n.id != id),
@@ -434,6 +452,7 @@ fn push_notice(state: &mut AppState, text: String) {
         id,
         text,
         brief: false,
+        undo: None,
     });
     if state.notices.len() > MAX_NOTICES {
         state.notices.remove(0);

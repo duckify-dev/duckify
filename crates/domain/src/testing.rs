@@ -589,6 +589,29 @@ impl PlaylistWriter for FakeCatalog {
         Ok(())
     }
 
+    async fn insert(
+        &self,
+        id: &PlaylistId,
+        at: u32,
+        tracks: &[TrackId],
+    ) -> Result<(), CatalogError> {
+        if let Some(e) = self.edits_fail.lock().expect("lock").clone() {
+            return Err(e);
+        }
+        let mut g = self.playlists.lock().expect("lock");
+        let (p, t) = g
+            .iter_mut()
+            .find(|(p, _)| &p.id == id)
+            .ok_or(CatalogError::NotFound)?;
+        let at = at as usize;
+        if at > t.len() {
+            return Err(CatalogError::Server { status: 400 });
+        }
+        t.splice(at..at, tracks.iter().cloned());
+        p.total_tracks = t.len() as u32;
+        Ok(())
+    }
+
     async fn remove(&self, id: &PlaylistId, tracks: &[TrackId]) -> Result<(), CatalogError> {
         let mut g = self.playlists.lock().expect("lock");
         let (p, t) = g

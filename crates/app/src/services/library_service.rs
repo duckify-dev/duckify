@@ -1,6 +1,7 @@
 //! Biblioteka: plejliste, albumi, omiljene pesme. Liste se pune po stranicama.
 
-use super::playlist_order::{moved, save_moves, Move, MoveError, Moved};
+use super::playlist_order::{moved, save_edits, Edit, Edited, Move, MoveError, Moved};
+use super::playlist_undo::{Before, Removal};
 use crate::bus::EventBus;
 use crate::store::{Action, CachedList, CachedPlaylists, ListSource, SessionStatus};
 use duckify_domain::ports::{
@@ -235,6 +236,8 @@ pub enum LibraryRequest {
         playlist: PlaylistId,
         tracks: Vec<TrackId>,
     },
+    /// Puts back the songs of one removal; the number is from `Action::Undoable`.
+    UndoRemoval(u64),
     /// Takes the playlist out of the library (unfollow).
     DeletePlaylist(PlaylistId),
     RenamePlaylist {
@@ -371,9 +374,23 @@ pub struct LibraryService<C> {
     elsewhere: Option<TrackId>,
     /// Quiet refresh of the device list under way.
     devices_task: Option<JoinHandle<()>>,
-    /// Moves inside playlists, saved in the background.
-    moves: Option<mpsc::UnboundedSender<Move>>,
+    /// Changes inside playlists, saved in the background.
+    edits: Option<mpsc::UnboundedSender<Edit>>,
     moving: HashMap<PlaylistId, Moving>,
+    /// The last removals that can still be undone, by number.
+    removals: Vec<(u64, Removal)>,
+    removal_seq: u64,
+    restoring: HashMap<PlaylistId, Restoring>,
+}
+
+/// How many removals are kept for an undo.
+const REMOVALS_KEPT: usize = 5;
+
+/// A playlist with songs on their way back.
+struct Restoring {
+    waiting: usize,
+    /// The list on screen with the songs in it, if they could be shown at once.
+    shown: Option<Arc<Vec<Track>>>,
 }
 
 /// A playlist with moves that are not saved yet. They are already on screen.
@@ -418,8 +435,11 @@ where
             own_device: None,
             elsewhere: None,
             devices_task: None,
-            moves: None,
+            edits: None,
             moving: HashMap::new(),
+            removals: Vec::new(),
+            removal_seq: 0,
+            restoring: HashMap::new(),
         }
     }
 
@@ -444,10 +464,10 @@ where
             self.bus.clone(),
             self.own_device.clone(),
         ));
-        let (moves, waiting) = mpsc::unbounded_channel();
-        let (done, mut moves_done) = mpsc::unbounded_channel();
-        self.moves = Some(moves);
-        tokio::spawn(save_moves(waiting, self.catalog.clone(), done));
+        let (edits, waiting) = mpsc::unbounded_channel();
+        let (done, mut edits_done) = mpsc::unbounded_channel();
+        self.edits = Some(edits);
+        tokio::spawn(save_edits(waiting, self.catalog.clone(), done));
         loop {
             let again = self.playlists_again;
             tokio::select! {
@@ -457,7 +477,10 @@ where
                 },
                 () = tokio::time::sleep_until(again.unwrap_or_else(tokio::time::Instant::now)),
                     if again.is_some() => self.load_playlists(),
-                Some(moved) = moves_done.recv() => self.move_done(moved).await,
+                Some(edited) = edits_done.recv() => match edited {
+                    Edited::Moved(moved) => self.move_done(moved).await,
+                    Edited::Restored(removal, result) => self.restore_done(removal, result).await,
+                },
                 ev = self.events.recv() => match ev {
                     // Posle prijave odmah učitaj plejliste.
                     Ok(Action::Session(SessionStatus::LoggedIn(profile))) => {
@@ -546,6 +569,8 @@ where
         self.playlist_names.clear();
         self.mixes.clear();
         self.moving.clear();
+        self.removals.clear();
+        self.restoring.clear();
         self.playlists = None;
         self.playlists_at = None;
         self.playlists_again = None;
@@ -786,13 +811,17 @@ where
             }
             LibraryRequest::RemoveFromPlaylist { playlist, tracks } => {
                 let source = ListSource::Playlist(playlist.clone());
+                let tracks = unique(tracks);
+                let before = self.before_removal(&source, &tracks);
+                let mut gone = 0;
                 let mut r = Ok(());
                 // Part by part, so after an error the list shows what is really gone.
-                for part in unique(tracks).chunks(PLAYLIST_AT_ONCE) {
+                for part in tracks.chunks(PLAYLIST_AT_ONCE) {
                     r = self.catalog.remove(&playlist, part).await;
                     if r.is_err() {
                         break;
                     }
+                    gone += part.len();
                     self.list_changed(&source);
                     self.playlists_at = None;
                     self.edit_cursor(&source, |c| c.remove(part));
@@ -801,8 +830,12 @@ where
                         tracks: part.to_vec(),
                     });
                 }
+                if let Some(before) = before.filter(|_| gone > 0) {
+                    self.removed(playlist, &before, &tracks[..gone]);
+                }
                 self.report(r, "notice.action_remove_from_playlist")
             }
+            LibraryRequest::UndoRemoval(undo) => self.undo_removal(undo),
             LibraryRequest::DeletePlaylist(playlist) => {
                 let r = self.catalog.unfollow(&playlist).await;
                 if r.is_ok() {
@@ -889,15 +922,167 @@ where
             source,
             tracks: after.clone(),
         });
-        if let Some(moves) = &self.moves {
-            let _ = moves.send(Move {
+        if let Some(edits) = &self.edits {
+            let _ = edits.send(Edit::Move(Move {
                 playlist,
                 before,
                 after,
                 from,
                 to,
                 skipped,
+            }));
+        }
+    }
+
+    /// The list as it is now, if the songs are in it. While the open list loads
+    /// again, its saved copy is what the user sees.
+    fn before_removal(&self, source: &ListSource, songs: &[TrackId]) -> Option<Before> {
+        let has = |tracks: &[Track]| tracks.iter().any(|t| songs.contains(&t.id));
+        let mut open = None;
+        self.edit_cursor(source, |c| {
+            open = has(&c.tracks).then(|| Before {
+                tracks: c.tracks.clone(),
+                total: c.total,
+                scanned: c.scanned(),
             });
+        });
+        open.or_else(|| {
+            let c = self.cache.get(source).filter(|c| has(&c.tracks))?;
+            Some(Before {
+                scanned: if c.is_complete() { c.total } else { c.scanned },
+                total: c.total,
+                tracks: c.tracks,
+            })
+        })
+    }
+
+    /// Says what was removed, with an undo.
+    fn removed(&mut self, playlist: PlaylistId, before: &Before, gone: &[TrackId]) {
+        let songs = before.tracks.iter().filter(|t| gone.contains(&t.id));
+        let songs: Vec<_> = songs.collect();
+        let text = match songs[..] {
+            [] => return,
+            [song] => duckify_i18n::tf("notice.song_removed", &[("name", &song.name)]),
+            _ => duckify_i18n::tn("notice.songs_removed", songs.len() as u64),
+        };
+        let removal = Removal::new(playlist, before, gone);
+        if removal.runs.is_empty() {
+            self.bus.publish(Action::Toast(text));
+            return;
+        }
+        self.offer_undo(removal, text, false);
+    }
+
+    fn offer_undo(&mut self, removal: Removal, text: String, failed: bool) {
+        self.removal_seq += 1;
+        let undo = self.removal_seq;
+        if self.removals.len() == REMOVALS_KEPT {
+            self.removals.remove(0);
+        }
+        self.removals.push((undo, removal));
+        self.bus.publish(Action::Undoable { text, undo, failed });
+    }
+
+    /// The songs are back on screen at once, and on the server in the background.
+    /// A second click finds nothing to undo.
+    fn undo_removal(&mut self, undo: u64) {
+        let Some(i) = self.removals.iter().position(|(n, _)| *n == undo) else {
+            return;
+        };
+        let (_, mut removal) = self.removals.remove(i);
+        removal.date(&now_utc());
+        let source = ListSource::Playlist(removal.playlist.clone());
+        self.list_changed(&source);
+        let added = removal.len() as u32;
+        let mut shown = None;
+        self.edit_cursor(&source, |c| {
+            // A page under way may or may not have them already.
+            if c.loading {
+                return;
+            }
+            if let Some(tracks) = removal.put_into(&c.tracks) {
+                c.tracks = Arc::new(tracks);
+                c.total += added;
+                if let Some(next) = &mut c.next {
+                    next.offset += added;
+                }
+                shown = Some((c.tracks.clone(), c.to_cache(false)));
+            }
+        });
+        let shown = shown.map(|(tracks, cached)| {
+            self.cache.put(&source, cached);
+            self.bus.publish(Action::TracksRestored {
+                source,
+                tracks: tracks.clone(),
+                added,
+            });
+            tracks
+        });
+        let restoring = self.restoring.entry(removal.playlist.clone());
+        let restoring = restoring.or_insert(Restoring {
+            waiting: 0,
+            shown: None,
+        });
+        restoring.waiting += 1;
+        restoring.shown = shown;
+        if let Some(edits) = &self.edits {
+            let _ = edits.send(Edit::Restore(removal));
+        }
+    }
+
+    async fn restore_done(&mut self, removal: Removal, result: Result<(), CatalogError>) {
+        let id = removal.playlist.clone();
+        // Not there after a logout.
+        let Some(restoring) = self.restoring.get_mut(&id) else {
+            return;
+        };
+        restoring.waiting -= 1;
+        let last = restoring.waiting == 0;
+        if result.is_err() {
+            restoring.shown = None;
+        }
+        let shown = restoring.shown.clone();
+        self.playlists_at = None;
+        match result {
+            Ok(()) if removal.partly => self
+                .bus
+                .publish(Action::Notice(duckify_i18n::t("notice.not_all_back"))),
+            Ok(()) => {
+                let name = self.playlist_name(&id);
+                self.bus.publish(Action::Toast(duckify_i18n::tf(
+                    "notice.songs_back",
+                    &[("name", &name)],
+                )));
+            }
+            Err(e) => {
+                let text = duckify_i18n::tf(
+                    "notice.failed",
+                    &[
+                        ("action", &duckify_i18n::t("notice.action_undo_removal")),
+                        ("error", &e),
+                    ],
+                );
+                self.offer_undo(removal, text, true);
+            }
+        }
+        if !last {
+            return;
+        }
+        self.restoring.remove(&id);
+        // Whatever was read meanwhile may be from before or from the middle.
+        let source = ListSource::Playlist(id.clone());
+        self.list_changed(&source);
+        let mut reload = false;
+        self.edit_cursor(&source, |c| {
+            let right = shown.is_some_and(|s| Arc::ptr_eq(&s, &c.tracks)) && !c.loading;
+            reload = !right;
+        });
+        if !reload {
+            return;
+        }
+        match self.moving.get_mut(&id) {
+            Some(moving) => moving.reload = true,
+            None => self.handle(LibraryRequest::OpenPlaylist(id)).await,
         }
     }
 
@@ -1554,6 +1739,12 @@ pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// As Spotify writes it: "2026-12-28T03:54:57Z".
+fn now_utc() -> String {
+    let now = chrono::Utc::now();
+    now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
 fn is_fresh(c: &CachedList) -> bool {

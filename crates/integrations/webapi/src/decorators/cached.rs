@@ -359,6 +359,17 @@ impl<T: PlaylistWriter> PlaylistWriter for Cached<T> {
         r
     }
 
+    async fn insert(
+        &self,
+        id: &PlaylistId,
+        at: u32,
+        tracks: &[TrackId],
+    ) -> Result<(), CatalogError> {
+        let r = self.inner.insert(id, at, tracks).await;
+        self.invalidate_playlist(id);
+        r
+    }
+
     async fn remove(&self, id: &PlaylistId, tracks: &[TrackId]) -> Result<(), CatalogError> {
         let r = self.inner.remove(id, tracks).await;
         self.invalidate_playlist(id);

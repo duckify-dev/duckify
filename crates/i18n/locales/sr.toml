@@ -413,6 +413,17 @@ action_remove_album = "Uklanjanje albuma"
 action_follow = "Praćenje izvođača"
 action_unfollow = "Prekid praćenja izvođača"
 
+song_removed = "Uklonjena pesma „{name}“"
+undo = "Poništi"
+songs_back = "Vraćeno u {name}"
+not_all_back = "Nije sve moglo da se vrati. Fajlove sa računara, i kopije niže u plejlisti koja nije bila učitana do kraja, moraš ponovo da dodaš."
+action_undo_removal = "Vraćanje pesama"
+
+[notice.songs_removed]
+one = "Uklonjena {n} pesma"
+few = "Uklonjene {n} pesme"
+other = "Uklonjeno {n} pesama"
+
 [devices]
 title = "Uređaji"
 system_default = "Sistemski podrazumevani"

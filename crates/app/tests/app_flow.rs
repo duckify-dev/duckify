@@ -1982,3 +1982,114 @@ async fn many_songs_are_removed_and_unliked_together() {
     let s = until(&h, |s| s.library.liked.len() == 150).await;
     assert!(!s.library.liked.contains(&ids[99]) && s.library.liked.contains(&ids[100]));
 }
+
+/// The message with an undo, once it is there.
+async fn undo_offered(h: &AppHandle) -> (String, u64) {
+    let s = until(h, |s| s.notices.iter().any(|n| n.undo.is_some())).await;
+    let n = s.notices.iter().rev().find(|n| n.undo.is_some()).unwrap();
+    h.dismiss_notice(n.id);
+    until(h, |s| s.notices.iter().all(|m| m.id != n.id)).await;
+    (n.text.clone(), n.undo.unwrap())
+}
+
+#[tokio::test]
+async fn removed_songs_return_to_their_places() {
+    let (c, app) = open_editable(&["a", "x", "b", "y", "z", "x", "c"]).await;
+    let h = &app.handle();
+    h.remove_from_playlist("p".into(), vec!["x".into(), "y".into(), "x".into()]);
+    until(h, |s| shown(s) == ["a", "b", "z", "c"]).await;
+    let (text, undo) = undo_offered(h).await;
+    assert_eq!(text, duckify_i18n::tn("notice.songs_removed", 3));
+    h.undo_removal(undo);
+    // A double click does not bring them twice.
+    h.undo_removal(undo);
+    let order = ["a", "x", "b", "y", "z", "x", "c"];
+    let s = until(h, |s| shown(s) == order).await;
+    let open = s.library.open.unwrap();
+    assert_eq!(open.total, 7);
+    // Spotify dates them anew.
+    let dated: Vec<_> = open.tracks.iter().map(|t| t.added_at.is_some()).collect();
+    assert_eq!(dated, [false, true, false, true, false, true, false]);
+    on_server(&c, &order).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    on_server(&c, &order).await;
+    // They can be moved again.
+    move_song(h, 1, 3);
+    on_server(&c, &["a", "b", "y", "x", "z", "x", "c"]).await;
+}
+
+#[tokio::test]
+async fn songs_return_among_episodes_and_songs_added_elsewhere() {
+    use duckify_domain::ports::PlaylistWriter;
+    let (c, app) = open_editable(&["e1", "a", "e2", "b", "x", "d"]).await;
+    let h = &app.handle();
+    h.remove_from_playlist("p".into(), vec!["x".into()]);
+    let (text, undo) = undo_offered(h).await;
+    let named = duckify_i18n::tf("notice.song_removed", &[("name", &"x")]);
+    assert_eq!(text, named);
+    c.insert(&"p".into(), 0, &["d".into()]).await.unwrap();
+    h.undo_removal(undo);
+    on_server(&c, &["d", "e1", "a", "e2", "b", "x", "d"]).await;
+
+    // Nothing left out, but someone took the song before it away.
+    let (c, app) = open_editable(&["a", "b", "x", "d"]).await;
+    let h = &app.handle();
+    h.remove_from_playlist("p".into(), vec!["x".into()]);
+    let (_, undo) = undo_offered(h).await;
+    c.remove(&"p".into(), &["b".into()]).await.unwrap();
+    h.undo_removal(undo);
+    on_server(&c, &["a", "x", "d"]).await;
+}
+
+#[tokio::test]
+async fn a_failed_undo_can_be_tried_again() {
+    let (c, app) = open_editable(&["a", "x", "b"]).await;
+    let h = &app.handle();
+    h.remove_from_playlist("p".into(), vec!["x".into()]);
+    let (_, undo) = undo_offered(h).await;
+    *c.edits_fail.lock().unwrap() = Some(CatalogError::Forbidden);
+    h.undo_removal(undo);
+    let (_, again) = undo_offered(h).await;
+    // The list shows what is on the server.
+    until(h, |s| shown(s) == ["a", "b"]).await;
+    until(h, |s| !s.library.open.as_ref().unwrap().refreshing).await;
+    *c.edits_fail.lock().unwrap() = None;
+    h.undo_removal(again);
+    on_server(&c, &["a", "x", "b"]).await;
+    until(h, |s| shown(s) == ["a", "x", "b"]).await;
+}
+
+#[tokio::test]
+async fn many_songs_of_a_partly_loaded_playlist_return() {
+    let mut ids: Vec<String> = (0..230).map(|i| format!("t{i}")).collect();
+    // A copy further down than the list is loaded.
+    ids[220] = "t3".into();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let (c, app) = open_editable(&ids).await;
+    let h = &app.handle();
+    for page in 2..=4 {
+        h.load_more(ListSource::Playlist("p".into()));
+        until(h, |s| shown(s).len() == page * 50).await;
+    }
+    let gone = ids[10..160].iter().map(|id| TrackId::new(*id)).collect();
+    h.remove_from_playlist("p".into(), gone);
+    let (_, undo) = undo_offered(h).await;
+    h.undo_removal(undo);
+    on_server(&c, &ids).await;
+    until(h, |s| shown(s) == ids[..200]).await;
+    until(h, |s| s.notices.iter().any(|n| n.brief)).await;
+    // The rest goes on where it ended.
+    h.load_more(ListSource::Playlist("p".into()));
+    until(h, |s| shown(s) == ids).await;
+
+    let (c, app) = open_editable(&ids).await;
+    let h = &app.handle();
+    h.remove_from_playlist("p".into(), vec!["t3".into()]);
+    let (_, undo) = undo_offered(h).await;
+    h.undo_removal(undo);
+    let not_all = duckify_i18n::t("notice.not_all_back");
+    until(h, |s| s.notices.iter().any(|n| n.text == not_all)).await;
+    let mut order = ids.clone();
+    order.remove(220);
+    on_server(&c, &order).await;
+}

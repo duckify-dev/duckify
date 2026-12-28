@@ -8,6 +8,7 @@ pub mod home_service;
 pub mod library_service;
 pub mod player_service;
 mod playlist_order;
+mod playlist_undo;
 pub mod radio_service;
 pub mod recent_searches_service;
 pub mod search_service;
