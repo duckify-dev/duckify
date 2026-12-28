@@ -485,7 +485,9 @@ pub fn render(
                         div()
                             .w_full()
                             .px(m.space_4)
-                            .pt(m.space_3)
+                            // The search and the order are as far from the top of the
+                            // card as from its sides.
+                            .pt(if tools.is_some() { m.space_4 } else { m.space_3 })
                             .bg(t.colors.card)
                             .when(vm.rows.is_empty(), |d| d.pb(m.space_3).rounded(m.radius_xl))
                             .when(!vm.rows.is_empty(), |d| {
