@@ -53,8 +53,10 @@ async fn until(h: &AppHandle, pred: impl Fn(&AppState) -> bool) -> AppState {
     let mut rx = h.subscribe();
     let wait = async {
         loop {
-            if pred(&rx.borrow_and_update()) {
-                return rx.borrow().clone();
+            // The state that was checked, not one that came after it.
+            let state = rx.borrow_and_update().clone();
+            if pred(&state) {
+                return state;
             }
             rx.changed().await.unwrap();
         }
@@ -678,7 +680,15 @@ async fn smart_shuffle_mixes_in_suggested_songs_and_survives_restart() {
         );
         assert_eq!(asked.seeds.len(), 10);
 
-        h.skip_to("s1".into());
+        let place = s
+            .queue
+            .next_in_context
+            .iter()
+            .position(|id| *id == "s1".into());
+        h.skip_to(duckify_app::QueueLocation::Context {
+            index: place.unwrap(),
+            track_id: "s1".into(),
+        });
         until(&h, |s| {
             s.playback.status == PlaybackStatus::Playing && s.playback.track == Some("s1".into())
         })
@@ -1152,6 +1162,8 @@ async fn saved_queue_goes_to_another_device_and_back() {
         *catalog.moved.lock().unwrap(),
         [vec![t1.clone(), t3.clone()]]
     );
+    // The pause that goes with it has its own way to the player.
+    tokio::time::sleep(Duration::from_millis(100)).await;
 
     // It comes back before anything was played here in this run.
     tx.send(RemoteEvent::Track {
@@ -1276,11 +1288,11 @@ mod artists {
         assert_eq!(songs.len(), 2, "samo pesme tog izvođača");
         assert_eq!((albums(&page), page.albums.total), (10, 23));
 
-        // A second click while the page loads asks for nothing.
-        h.more_artist_releases(ReleaseKind::Albums);
         h.more_artist_releases(ReleaseKind::Albums);
         let s = until(&h, |s| albums(s.library.artist.as_ref().unwrap()) == 20).await;
         assert!(s.library.artist.unwrap().albums.more.is_some());
+        // A double click does not bring them twice.
+        h.more_artist_releases(ReleaseKind::Albums);
         h.more_artist_releases(ReleaseKind::Albums);
         let s = until(&h, |s| albums(s.library.artist.as_ref().unwrap()) == 23).await;
         assert!(s.library.artist.unwrap().albums.more.is_none());
@@ -1402,10 +1414,11 @@ mod artists {
             assert_eq!(songs(&s), expected[..11], "dopunjeno sa druge strane");
 
             h.more_artist_songs();
-            h.more_artist_songs();
             let s = until(&h, |s| songs(s).len() > 11).await;
             assert_eq!(songs(&s), expected[..21]);
             assert!(s.library.artist.unwrap().more_songs.is_some());
+            // A double click does not bring them twice.
+            h.more_artist_songs();
             h.more_artist_songs();
             let s = until(&h, |s| songs(s).len() > 21).await;
             assert_eq!(songs(&s), expected);
@@ -2013,8 +2026,10 @@ async fn radio_goes_on_from_the_song_that_plays() {
     h.play_radio(duckify_app::Radio::Artist("ar1".into()));
     let s = until(&h, |s| s.queue.next_in_context.len() == 3).await;
     assert_eq!(s.queue.current, Some("t3".into()));
-    let asked = source.requests.lock().unwrap().last().cloned().unwrap();
-    assert_eq!(asked.source, RecommendationSource::Artist("ar1".into()));
+    // Autoplay asks too, for what comes after the radio.
+    let artist = RecommendationSource::Artist("ar1".into());
+    let asked = source.requests.lock().unwrap();
+    assert!(asked.iter().any(|r| r.source == artist));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2069,6 +2084,40 @@ async fn many_songs_are_removed_and_unliked_together() {
     h.unsave_tracks(ids[..100].to_vec());
     let s = until(&h, |s| s.library.liked.len() == 150).await;
     assert!(!s.library.liked.contains(&ids[99]) && s.library.liked.contains(&ids[100]));
+}
+
+#[tokio::test]
+async fn many_songs_are_added_a_request_at_a_time() {
+    let (c, app) = open_editable(&["a"]).await;
+    let h = &app.handle();
+    let added = |name: &str| duckify_i18n::tf("notice.added_to_playlist", &[("name", &name)]);
+    let ids: Vec<TrackId> = (0..230).map(|i| format!("t{i}").as_str().into()).collect();
+    h.create_playlist("Nova".into(), ids);
+    until(h, |s| s.notices.iter().any(|n| n.brief)).await;
+    assert_eq!(*c.added.lock().unwrap(), [100, 100, 30]);
+    let new = c.playlists.lock().unwrap()[0].0.id.clone();
+    h.add_to_playlist(new, vec!["a".into()]);
+    let text = added("Nova");
+    until(h, |s| s.notices.iter().any(|n| n.text == text)).await;
+}
+
+#[tokio::test]
+async fn lists_open_while_a_change_waits_for_the_server() {
+    let (c, app) = open_editable(&["a"]).await;
+    let h = &app.handle();
+    c.add_playlist(fake_playlist("q", "Q"), vec!["b".into()]);
+    c.adding_hangs
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    h.add_to_playlist("p".into(), vec!["b".into()]);
+    h.open_playlist("q".into());
+    let q = ListSource::Playlist("q".into());
+    until(h, |s| {
+        s.library
+            .open
+            .as_ref()
+            .is_some_and(|l| l.source == q && l.complete)
+    })
+    .await;
 }
 
 /// The message with an undo, once it is there.

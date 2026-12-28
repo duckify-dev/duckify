@@ -1,6 +1,7 @@
 //! Biblioteka: plejliste, albumi, omiljene pesme. Liste se pune po stranicama.
 
-use super::playlist_order::{moved, save_edits, Edit, Edited, Move, MoveError, Moved};
+use super::library_edits::{Edit, Edited, Editor};
+use super::playlist_order::{moved, Move, MoveError, Moved};
 use super::playlist_undo::{Before, Removal};
 use crate::bus::EventBus;
 use crate::store::{Action, CachedList, CachedPlaylists, ListSource, SessionStatus};
@@ -252,9 +253,6 @@ pub enum LibraryRequest {
 
 /// Spotify's list shows a change of the active device a moment later.
 const DEVICES_SETTLE: Duration = Duration::from_secs(1);
-/// The most songs one request takes out of a playlist, and changes in Liked Songs.
-const PLAYLIST_AT_ONCE: usize = 100;
-const LIKED_AT_ONCE: usize = 40;
 /// Pause after a volume change: dragging the slider gives dozens of them.
 const VOLUME_EVERY: Duration = Duration::from_millis(300);
 
@@ -374,8 +372,10 @@ pub struct LibraryService<C> {
     elsewhere: Option<TrackId>,
     /// Quiet refresh of the device list under way.
     devices_task: Option<JoinHandle<()>>,
-    /// Changes inside playlists, saved in the background.
-    edits: Option<mpsc::UnboundedSender<Edit>>,
+    /// Changes of playlists and liked songs, saved in the background.
+    editor: Editor,
+    /// Names on the server of playlists that are being renamed.
+    renaming: HashMap<PlaylistId, String>,
     moving: HashMap<PlaylistId, Moving>,
     /// The last removals that can still be undone, by number.
     removals: Vec<(u64, Removal)>,
@@ -406,6 +406,7 @@ impl<C> LibraryService<C>
 where
     C: PlaylistReader + PlaylistWriter + SavedTracks + AlbumReader + ConnectDevices + 'static,
 {
+    /// Has to be called inside the runtime.
     pub fn new(
         inbox: mpsc::UnboundedReceiver<LibraryRequest>,
         catalog: Arc<C>,
@@ -413,6 +414,7 @@ where
         cache: ListCache,
     ) -> Self {
         let events = bus.subscribe();
+        let editor = Editor::start(catalog.clone());
         Self {
             inbox,
             catalog,
@@ -435,7 +437,8 @@ where
             own_device: None,
             elsewhere: None,
             devices_task: None,
-            edits: None,
+            editor,
+            renaming: HashMap::new(),
             moving: HashMap::new(),
             removals: Vec::new(),
             removal_seq: 0,
@@ -464,28 +467,21 @@ where
             self.bus.clone(),
             self.own_device.clone(),
         ));
-        let (edits, waiting) = mpsc::unbounded_channel();
-        let (done, mut edits_done) = mpsc::unbounded_channel();
-        self.edits = Some(edits);
-        tokio::spawn(save_edits(waiting, self.catalog.clone(), done));
         loop {
             let again = self.playlists_again;
             tokio::select! {
                 req = self.inbox.recv() => match req {
-                    Some(r) => self.handle(r).await,
+                    Some(r) => self.handle(r),
                     None => break,
                 },
                 () = tokio::time::sleep_until(again.unwrap_or_else(tokio::time::Instant::now)),
                     if again.is_some() => self.load_playlists(),
-                Some(edited) = edits_done.recv() => match edited {
-                    Edited::Moved(moved) => self.move_done(moved).await,
-                    Edited::Restored(removal, result) => self.restore_done(removal, result).await,
-                },
+                Some(edited) = self.editor.done() => self.edited(edited),
                 ev = self.events.recv() => match ev {
                     // Posle prijave odmah učitaj plejliste.
                     Ok(Action::Session(SessionStatus::LoggedIn(profile))) => {
                         self.logged_in(profile.id);
-                        self.handle(LibraryRequest::LoadPlaylists).await;
+                        self.load_playlists();
                         self.sync_liked();
                     }
                     // The next account must not see this one's lists, and its
@@ -568,6 +564,9 @@ where
         self.snapshots.clear();
         self.playlist_names.clear();
         self.mixes.clear();
+        // What still waits was for the other account.
+        self.editor = Editor::start(self.catalog.clone());
+        self.renaming.clear();
         self.moving.clear();
         self.removals.clear();
         self.restoring.clear();
@@ -647,7 +646,7 @@ where
         }
     }
 
-    async fn handle(&mut self, req: LibraryRequest) {
+    fn handle(&mut self, req: LibraryRequest) {
         match req {
             LibraryRequest::LoadPlaylists => self.load_playlists(),
             LibraryRequest::OpenPlaylist(id)
@@ -774,99 +773,147 @@ where
                     refresh_devices(&*c, &bus, own).await;
                 });
             }
-            LibraryRequest::Save(ids) => self.set_liked(ids, true).await,
-            LibraryRequest::Unsave(ids) => self.set_liked(ids, false).await,
+            LibraryRequest::Save(ids) => self.set_liked(ids, true),
+            LibraryRequest::Unsave(ids) => self.set_liked(ids, false),
             LibraryRequest::AddToPlaylist { playlist, tracks } => {
-                let r = self.catalog.add(&playlist, &tracks).await;
-                // Of many songs some may be there even after an error.
-                self.list_changed(&ListSource::Playlist(playlist.clone()));
-                self.playlists_at = None;
-                if r.is_ok() {
-                    let name = self.playlist_name(&playlist);
-                    self.bus.publish(Action::Toast(duckify_i18n::tf(
-                        "notice.added_to_playlist",
-                        &[("name", &name)],
-                    )));
-                }
-                self.report(r, "notice.action_add_to_playlist")
+                self.editor.send(Edit::Add { playlist, tracks });
             }
             LibraryRequest::CreatePlaylist { name, tracks } => {
-                match self.catalog.create(&name).await {
-                    Ok(p) => {
-                        let id = p.id.clone();
-                        self.edit_playlists(|l| l.insert(0, p.clone()));
-                        self.bus.publish(Action::PlaylistCreated(p));
-                        if !tracks.is_empty() {
-                            let r = self.catalog.add(&id, &tracks).await;
-                            self.report(r, "notice.action_add_to_playlist");
-                        }
-                        self.bus.publish(Action::Toast(duckify_i18n::tf(
-                            "notice.playlist_created",
-                            &[("name", &name)],
-                        )));
-                        self.playlists_at = None;
-                    }
-                    Err(e) => self.report(Err(e), "notice.action_create_playlist"),
-                }
+                self.editor.send(Edit::Create { name, tracks });
             }
             LibraryRequest::RemoveFromPlaylist { playlist, tracks } => {
-                let source = ListSource::Playlist(playlist.clone());
                 let tracks = unique(tracks);
-                let before = self.before_removal(&source, &tracks);
-                let mut gone = 0;
-                let mut r = Ok(());
-                // Part by part, so after an error the list shows what is really gone.
-                for part in tracks.chunks(PLAYLIST_AT_ONCE) {
-                    r = self.catalog.remove(&playlist, part).await;
-                    if r.is_err() {
-                        break;
-                    }
-                    gone += part.len();
-                    self.list_changed(&source);
-                    self.playlists_at = None;
-                    self.edit_cursor(&source, |c| c.remove(part));
-                    self.bus.publish(Action::TracksRemoved {
-                        source: source.clone(),
-                        tracks: part.to_vec(),
-                    });
-                }
-                if let Some(before) = before.filter(|_| gone > 0) {
-                    self.removed(playlist, &before, &tracks[..gone]);
-                }
-                self.report(r, "notice.action_remove_from_playlist")
+                let before = self.before_removal(&ListSource::Playlist(playlist.clone()), &tracks);
+                self.editor.send(Edit::Remove {
+                    playlist,
+                    tracks,
+                    before,
+                });
             }
             LibraryRequest::UndoRemoval(undo) => self.undo_removal(undo),
-            LibraryRequest::DeletePlaylist(playlist) => {
-                let r = self.catalog.unfollow(&playlist).await;
-                if r.is_ok() {
-                    self.cache
-                        .mark_stale(&ListSource::Playlist(playlist.clone()));
-                    self.playlists_at = None;
-                    self.snapshots.remove(&playlist);
-                    let name = self.playlist_name(&playlist);
-                    self.playlist_names.remove(&playlist);
-                    self.edit_playlists(|l| l.retain(|p| p.id != playlist));
-                    self.bus.publish(Action::PlaylistDeleted(playlist));
-                    self.bus.publish(Action::Toast(duckify_i18n::tf(
-                        "notice.playlist_deleted",
-                        &[("name", &name)],
-                    )));
-                }
-                self.report(r, "notice.action_delete_playlist")
-            }
+            LibraryRequest::DeletePlaylist(playlist) => self.editor.send(Edit::Delete(playlist)),
             LibraryRequest::RenamePlaylist { playlist, name } => {
-                let old = self.playlist_names.get(&playlist).cloned();
-                self.renamed(&playlist, &name);
-                let r = self.catalog.rename(&playlist, &name).await;
-                if let (Err(_), Some(old)) = (&r, old) {
-                    self.renamed(&playlist, &old);
+                if let Some(old) = self.playlist_names.get(&playlist).cloned() {
+                    self.renaming.entry(playlist.clone()).or_insert(old);
                 }
-                self.report(r, "notice.action_rename_playlist")
+                self.renamed(&playlist, &name);
+                self.editor.send(Edit::Rename { playlist, name });
             }
             LibraryRequest::MoveInPlaylist { playlist, song } => {
                 self.move_in_playlist(playlist, song)
             }
         }
+    }
+
+    /// A change is on the server, or it was refused.
+    fn edited(&mut self, edited: Edited) {
+        match edited {
+            Edited::Moved(moved) => self.move_done(moved),
+            Edited::Restored(removal, result) => self.restore_done(removal, result),
+            Edited::Added(playlist, result) => {
+                // Of many songs some may be there even after an error.
+                self.playlist_changed(&playlist);
+                if result.is_ok() {
+                    let name = self.playlist_name(&playlist);
+                    self.toast("notice.added_to_playlist", &name);
+                }
+                self.report(result, "notice.action_add_to_playlist");
+            }
+            Edited::Created(playlist) => {
+                let (id, name) = (playlist.id.clone(), playlist.name.clone());
+                self.playlist_names.insert(id, name);
+                self.edit_playlists(|l| l.insert(0, playlist.clone()));
+                self.playlists_at = None;
+                self.bus.publish(Action::PlaylistCreated(playlist));
+            }
+            Edited::CreateDone { name, result } => match result {
+                Ok(filled) => {
+                    self.report(filled, "notice.action_add_to_playlist");
+                    self.toast("notice.playlist_created", &name);
+                    self.playlists_at = None;
+                }
+                Err(e) => self.report(Err(e), "notice.action_create_playlist"),
+            },
+            Edited::RemovedPart(playlist, tracks) => {
+                self.playlist_changed(&playlist);
+                let source = ListSource::Playlist(playlist);
+                self.edit_cursor(&source, |c| c.remove(&tracks));
+                self.bus.publish(Action::TracksRemoved { source, tracks });
+            }
+            Edited::RemoveDone {
+                playlist,
+                gone,
+                before,
+                result,
+            } => {
+                if let Some(before) = before.filter(|_| !gone.is_empty()) {
+                    self.removed(playlist, &before, &gone);
+                }
+                self.report(result, "notice.action_remove_from_playlist");
+            }
+            Edited::Deleted(playlist, result) => {
+                if result.is_ok() {
+                    self.deleted(playlist);
+                }
+                self.report(result, "notice.action_delete_playlist");
+            }
+            Edited::Renamed {
+                playlist,
+                name,
+                result,
+            } => self.rename_done(playlist, name, result),
+            Edited::LikedPart(tracks, liked) => {
+                // It may have been opened, or read, before this was saved.
+                self.list_changed(&ListSource::Saved);
+                self.edit_cursor(&ListSource::Saved, |c| {
+                    if liked {
+                        c.add_on_top(&tracks);
+                    } else {
+                        c.remove(&tracks);
+                    }
+                });
+            }
+            Edited::LikeDone {
+                left,
+                liked,
+                result,
+            } => self.like_done(&left, liked, result),
+        }
+    }
+
+    fn deleted(&mut self, playlist: PlaylistId) {
+        self.cache
+            .mark_stale(&ListSource::Playlist(playlist.clone()));
+        self.playlists_at = None;
+        self.snapshots.remove(&playlist);
+        let name = self.playlist_name(&playlist);
+        self.playlist_names.remove(&playlist);
+        self.edit_playlists(|l| l.retain(|p| p.id != playlist));
+        self.bus.publish(Action::PlaylistDeleted(playlist));
+        self.toast("notice.playlist_deleted", &name);
+    }
+
+    /// The new name is on screen already; if it was refused, the one on the server comes
+    /// back, unless the user asked for another one meanwhile.
+    fn rename_done(
+        &mut self,
+        playlist: PlaylistId,
+        name: String,
+        result: Result<(), CatalogError>,
+    ) {
+        let last = self.playlist_names.get(&playlist) == Some(&name);
+        let on_server = if last {
+            self.renaming.remove(&playlist)
+        } else {
+            if result.is_ok() {
+                self.renaming.insert(playlist.clone(), name);
+            }
+            None
+        };
+        if let (Err(_), Some(old)) = (&result, on_server) {
+            self.renamed(&playlist, &old);
+        }
+        self.report(result, "notice.action_rename_playlist");
     }
 
     fn renamed(&mut self, playlist: &PlaylistId, name: &str) {
@@ -922,16 +969,14 @@ where
             source,
             tracks: after.clone(),
         });
-        if let Some(edits) = &self.edits {
-            let _ = edits.send(Edit::Move(Move {
-                playlist,
-                before,
-                after,
-                from,
-                to,
-                skipped,
-            }));
-        }
+        self.editor.send(Edit::Move(Move {
+            playlist,
+            before,
+            after,
+            from,
+            to,
+            skipped,
+        }));
     }
 
     /// The list as it is now, if the songs are in it. While the open list loads
@@ -1025,12 +1070,10 @@ where
         });
         restoring.waiting += 1;
         restoring.shown = shown;
-        if let Some(edits) = &self.edits {
-            let _ = edits.send(Edit::Restore(removal));
-        }
+        self.editor.send(Edit::Restore(removal));
     }
 
-    async fn restore_done(&mut self, removal: Removal, result: Result<(), CatalogError>) {
+    fn restore_done(&mut self, removal: Removal, result: Result<(), CatalogError>) {
         let id = removal.playlist.clone();
         // Not there after a logout.
         let Some(restoring) = self.restoring.get_mut(&id) else {
@@ -1082,11 +1125,11 @@ where
         }
         match self.moving.get_mut(&id) {
             Some(moving) => moving.reload = true,
-            None => self.handle(LibraryRequest::OpenPlaylist(id)).await,
+            None => self.handle(LibraryRequest::OpenPlaylist(id)),
         }
     }
 
-    async fn move_done(&mut self, done: Moved) {
+    fn move_done(&mut self, done: Moved) {
         let id = done.playlist;
         // Not there after a logout.
         let Some(moving) = self.moving.get_mut(&id) else {
@@ -1145,7 +1188,7 @@ where
         let mut open = false;
         self.edit_cursor(&source, |_| open = true);
         if open {
-            self.handle(LibraryRequest::OpenPlaylist(id)).await;
+            self.handle(LibraryRequest::OpenPlaylist(id));
         }
     }
 
@@ -1175,55 +1218,41 @@ where
         );
     }
 
-    /// Omiljene: prikaz se menja odmah, a ako server odbije, vraća se nazad.
-    async fn set_liked(&self, ids: Vec<TrackId>, liked: bool) {
-        let ids = unique(ids);
-        let state = |ids: &[TrackId], v: bool| ids.iter().map(|id| (id.clone(), v)).collect();
-        self.bus.publish(Action::LikedState(state(&ids, liked)));
+    /// Shown at once; if the server refuses it, the old state comes back.
+    fn set_liked(&self, tracks: Vec<TrackId>, liked: bool) {
+        let tracks = unique(tracks);
+        self.show_liked(&tracks, liked);
         // Before the request too: a page that arrives meanwhile is already old.
         self.list_changed(&ListSource::Saved);
-        let mut r = Ok(());
-        let mut done = 0;
-        for part in ids.chunks(LIKED_AT_ONCE) {
-            r = if liked {
-                self.catalog.save(part).await
-            } else {
-                self.catalog.unsave(part).await
-            };
-            if r.is_err() {
-                break;
-            }
-            done += part.len();
-            self.edit_cursor(&ListSource::Saved, |c| {
-                if liked {
-                    c.add_on_top(part);
-                } else {
-                    c.remove(part);
-                }
-            });
-        }
-        if r.is_ok() {
-            let key = if liked {
-                "notice.liked"
-            } else {
-                "notice.unliked"
-            };
-            self.bus.publish(Action::Toast(duckify_i18n::t(key)));
-        }
-        if let Err(e) = r {
+        self.editor.send(Edit::Like { tracks, liked });
+    }
+
+    fn like_done(&self, left: &[TrackId], liked: bool, result: Result<(), CatalogError>) {
+        let (done, action) = if liked {
+            ("notice.liked", "notice.action_save")
+        } else {
+            ("notice.unliked", "notice.action_remove")
+        };
+        if result.is_ok() {
+            self.bus.publish(Action::Toast(duckify_i18n::t(done)));
+        } else {
             // What was saved before the error stays.
-            self.bus
-                .publish(Action::LikedState(state(&ids[done..], !liked)));
-            let what = if liked {
-                "notice.action_save"
-            } else {
-                "notice.action_remove"
-            };
-            self.bus.publish(Action::Notice(duckify_i18n::tf(
-                "notice.failed",
-                &[("action", &duckify_i18n::t(what)), ("error", &e)],
-            )));
+            self.show_liked(left, !liked);
         }
+        self.report(result, action);
+    }
+
+    fn show_liked(&self, tracks: &[TrackId], liked: bool) {
+        self.bus.publish(Action::LikedState(
+            tracks.iter().map(|id| (id.clone(), liked)).collect(),
+        ));
+    }
+
+    /// Its songs are not the ones we have any more, nor is their number in the list of
+    /// playlists.
+    fn playlist_changed(&mut self, playlist: &PlaylistId) {
+        self.list_changed(&ListSource::Playlist(playlist.clone()));
+        self.playlists_at = None;
     }
 
     /// The list changed on the server: neither its saved copy nor the pages still to
@@ -1300,6 +1329,11 @@ where
             .get(id)
             .cloned()
             .unwrap_or_else(|| id.to_string())
+    }
+
+    fn toast(&self, text: &str, name: &str) {
+        self.bus
+            .publish(Action::Toast(duckify_i18n::tf(text, &[("name", &name)])));
     }
 
     fn report(&self, r: Result<(), CatalogError>, what: &str) {

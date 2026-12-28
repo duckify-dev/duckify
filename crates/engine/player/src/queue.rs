@@ -235,20 +235,56 @@ impl Queue {
     /// Skips ahead to `target`; the tracks in between go to history. `None` (and no
     /// change) if it is not among the upcoming ones.
     pub fn advance_to(&mut self, target: &TrackId) -> Option<&QueueItem> {
-        let snapshot = self.snapshot();
-        let steps = snapshot
-            .up_next
-            .iter()
-            .chain(snapshot.next_in_context.iter())
-            .chain(snapshot.suggested.iter())
-            .position(|id| id == target)?;
-        for _ in 0..=steps {
-            if self.step(true)?.id == *target {
-                break;
+        let steps = self.upcoming().position(|i| i.id == *target)?;
+        self.skip(steps)
+    }
+
+    /// Like [`Self::advance_to`], for the song that stands at `location`: the same song
+    /// can be in the queue more than once. If the queue changed since it was drawn, the
+    /// closest copy counts.
+    pub fn skip_to(&mut self, location: &QueueLocation) -> Option<&QueueItem> {
+        let slot = location.slot();
+        let place = slot.index.saturating_add(match slot.section {
+            QueueSection::Manual => 0,
+            QueueSection::Context => self.up_next.len(),
+            QueueSection::Suggested => {
+                self.up_next.len() + self.order.len().saturating_sub(self.upcoming_start())
             }
+        });
+        let copies = self.upcoming().enumerate();
+        let steps = copies
+            .filter(|(_, i)| i.id == *location.track_id())
+            .map(|(n, _)| n)
+            .min_by_key(|n| n.abs_diff(place))?;
+        self.skip(steps)
+    }
+
+    /// Goes on past `between` songs.
+    fn skip(&mut self, between: usize) -> Option<&QueueItem> {
+        for _ in 0..=between {
+            self.step(true);
         }
         self.note_heard();
         self.current()
+    }
+
+    /// Every song that is still to come, in the order they play.
+    fn upcoming(&self) -> impl Iterator<Item = &QueueItem> {
+        let context = self.order.iter().skip(self.upcoming_start());
+        // Repeating the context never gets to them.
+        let suggested = if self.repeats_context() {
+            0
+        } else {
+            self.suggested.len()
+        };
+        self.up_next
+            .iter()
+            .chain(context.map(|&i| &self.items[i]))
+            .chain(self.suggested.iter().take(suggested))
+    }
+
+    fn repeats_context(&self) -> bool {
+        self.repeat == RepeatMode::All && !self.order.is_empty()
     }
 
     /// Another device that has our queue went on to `target` by itself. Unlike with
@@ -539,9 +575,11 @@ impl Queue {
             .iter()
             .skip(self.upcoming_start())
             .take(SNAPSHOT_LIMIT);
-        // Repeating the context never gets to them.
-        let repeats = self.repeat == RepeatMode::All && !self.order.is_empty();
-        let suggested = if repeats { 0 } else { SNAPSHOT_LIMIT };
+        let suggested = if self.repeats_context() {
+            0
+        } else {
+            SNAPSHOT_LIMIT
+        };
         let older = self.history.len().saturating_sub(SNAPSHOT_LIMIT);
         QueueSnapshot {
             context_id: self.context_id,
@@ -700,6 +738,26 @@ mod tests {
 
     fn id(q: Option<&QueueItem>) -> Option<String> {
         q.map(|i| i.id.to_string())
+    }
+
+    #[test]
+    fn skips_to_the_chosen_copy_of_a_song() {
+        let at = |index, id: &str| QueueLocation::Context {
+            index,
+            track_id: id.into(),
+        };
+        let list = || ["a", "x", "b", "x", "c"].map(|t| QueueItem::new(t.into()));
+        let mut q = q();
+        q.set_context(list().into(), 0, PlayContext::None);
+        q.enqueue(vec![QueueItem::new("x".into())]);
+        assert_eq!(id(q.skip_to(&at(2, "x"))), Some("x".into()));
+        assert_eq!(q.snapshot().next_in_context, vec![TrackId::new("c")]);
+        // The list moved on since it was drawn: the copy closest to that place.
+        q.set_context(list().into(), 1, PlayContext::None);
+        assert_eq!(id(q.skip_to(&at(3, "x"))), Some("x".into()));
+        assert_eq!(q.snapshot().next_in_context, vec![TrackId::new("c")]);
+        assert_eq!(q.skip_to(&at(0, "a")), None);
+        assert_eq!(id(q.current()), Some("x".into()));
     }
 
     #[test]

@@ -1,30 +1,15 @@
-//! Moves of songs inside a playlist, saved on the server one after another. Removed
-//! songs are put back in the same row, so that no move is made between them.
+//! Moves of songs inside a playlist, saved on the server one after another.
 //!
 //! The server only knows places, not songs: "move what stands at 7 in front of 3".
 //! The list on screen may be older than the playlist (another device or a friend
 //! changed it), so before a move it is checked that the same songs stand there.
 
-use super::playlist_undo::{restore, Removal};
 use duckify_domain::ports::{PlaylistReader, PlaylistWriter};
 use duckify_domain::{CatalogError, PlaylistId, Track, TrackId};
 use std::sync::Arc;
-use tokio::sync::mpsc;
 
 /// The most places read by one request.
 const READ_AT_ONCE: usize = 100;
-
-/// A change of a playlist that waits its turn.
-pub(super) enum Edit {
-    Move(Move),
-    Restore(Removal),
-}
-
-pub(super) enum Edited {
-    Moved(Moved),
-    /// The removal, after an error only with what is still missing.
-    Restored(Removal, Result<(), CatalogError>),
-}
 
 /// One song goes to another place.
 pub(super) struct Move {
@@ -78,44 +63,39 @@ struct Known {
     skipped: u32,
 }
 
-/// Makes the changes in the order they were asked for.
-pub(super) async fn save_edits<C: PlaylistReader + PlaylistWriter>(
-    mut edits: mpsc::UnboundedReceiver<Edit>,
-    catalog: Arc<C>,
-    done: mpsc::UnboundedSender<Edited>,
-) {
-    let mut known: Option<Known> = None;
-    while let Some(edit) = edits.recv().await {
-        let m = match edit {
-            Edit::Move(m) => m,
-            Edit::Restore(mut removal) => {
-                known = None;
-                let result = restore(&*catalog, &mut removal).await;
-                if done.send(Edited::Restored(removal, result)).is_err() {
-                    return;
-                }
-                continue;
-            }
-        };
-        let last = known.take().filter(|k| {
+/// Saves moves, and remembers what the last one left behind.
+#[derive(Default)]
+pub(super) struct Mover {
+    known: Option<Known>,
+}
+
+impl Mover {
+    /// Something else changed a playlist.
+    pub fn forget(&mut self) {
+        self.known = None;
+    }
+
+    pub async fn save<C: PlaylistReader + PlaylistWriter>(
+        &mut self,
+        catalog: &C,
+        m: Move,
+    ) -> Moved {
+        let last = self.known.take().filter(|k| {
             k.playlist == m.playlist && Arc::ptr_eq(&k.order, &m.before) && k.skipped == 0
         });
-        let result = save(&*catalog, &m, last.map(|k| k.snapshot)).await;
+        let result = save(catalog, &m, last.map(|k| k.snapshot)).await;
         if let Ok(Some(snapshot)) = &result {
-            known = Some(Known {
+            self.known = Some(Known {
                 playlist: m.playlist.clone(),
                 order: m.after.clone(),
                 snapshot: snapshot.clone(),
                 skipped: m.skipped,
             });
         }
-        let moved = Moved {
+        Moved {
             playlist: m.playlist,
             after: m.after,
             result,
-        };
-        if done.send(Edited::Moved(moved)).is_err() {
-            return;
         }
     }
 }

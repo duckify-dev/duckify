@@ -5,6 +5,7 @@ pub mod artist_service;
 pub mod autoplay_service;
 pub mod collection_service;
 pub mod home_service;
+mod library_edits;
 pub mod library_service;
 pub mod player_service;
 mod playlist_order;

@@ -49,6 +49,17 @@ impl From<&QueueItem> for SavedItem {
     }
 }
 
+impl From<&SavedItem> for QueueItem {
+    fn from(i: &SavedItem) -> Self {
+        Self {
+            id: i.id.clone(),
+            album: i.album.clone(),
+            artist: i.artist.clone(),
+            mixed_in: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 enum SavedContext {
     None,
@@ -62,6 +73,10 @@ enum SavedContext {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct SavedSession {
     track: Option<TrackId>,
+    /// The last song of `queue` that played: one that was queued by hand or suggested is
+    /// not in there, and the list goes on behind this one.
+    #[serde(default)]
+    after: Option<TrackId>,
     /// Title, artists and cover of `track`, so the bar shows them at startup
     /// without a request (and never a bare track ID).
     #[serde(default)]
@@ -92,6 +107,7 @@ impl Default for SavedSession {
     fn default() -> Self {
         Self {
             track: None,
+            after: None,
             meta: None,
             metas: Vec::new(),
             position_ms: 0,
@@ -146,6 +162,18 @@ impl SavedSession {
         self.queue.iter().any(|i| &i.id == track)
     }
 
+    /// Another song is the current one now. `suggested`: smart shuffle found it.
+    fn set_track(&mut self, track: &TrackId, meta: Option<Track>, suggested: bool) {
+        let in_queue = self.in_queue(track);
+        self.track = Some(track.clone());
+        self.meta = meta;
+        self.position_ms = 0;
+        self.mixed_in = suggested && !in_queue;
+        if in_queue {
+            self.after = self.track.clone();
+        }
+    }
+
     fn repeat_mode(&self) -> RepeatMode {
         match self.repeat {
             1 => RepeatMode::All,
@@ -162,26 +190,31 @@ impl SavedSession {
         };
     }
 
-    /// Komanda koja nastavlja sačuvanu pesmu, ako je ima u redu.
-    fn resume_command(&self) -> Option<PlayerCommand> {
+    /// The saved list with the saved song in it, and the place of that song.
+    fn resume_queue(&self) -> Option<(Vec<QueueItem>, usize)> {
         let track = self.track.as_ref()?;
-        let start = self.queue.iter().position(|i| &i.id == track);
-        let mut tracks: Vec<QueueItem> = Vec::new();
-        if start.is_some() || self.mixed_in {
-            tracks.extend(self.queue.iter().map(|i| QueueItem {
-                id: i.id.clone(),
-                album: i.album.clone(),
-                artist: i.artist.clone(),
-                mixed_in: false,
-            }));
+        let place = |id: &TrackId| self.queue.iter().position(|i| i.id == *id);
+        let mut tracks: Vec<QueueItem> = self.queue.iter().map(QueueItem::from).collect();
+        if let Some(start) = place(track) {
+            return Some((tracks, start));
         }
-        let start = start.unwrap_or_else(|| {
-            tracks.push(QueueItem {
-                mixed_in: self.mixed_in,
-                ..QueueItem::new(track.clone())
-            });
-            tracks.len() - 1
-        });
+        let song = QueueItem {
+            mixed_in: self.mixed_in,
+            ..QueueItem::new(track.clone())
+        };
+        let start = match self.after.as_ref().and_then(place) {
+            Some(before) => before + 1,
+            None if self.mixed_in => tracks.len(),
+            // Nothing tells where in the list it was.
+            None => return Some((vec![song], 0)),
+        };
+        tracks.insert(start, song);
+        Some((tracks, start))
+    }
+
+    /// The command that goes on with the saved song.
+    fn resume_command(&self) -> Option<PlayerCommand> {
+        let (tracks, start) = self.resume_queue()?;
         Some(PlayerCommand::PlayTracks {
             tracks,
             start,
@@ -391,9 +424,12 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                     track: track.clone(),
                     position: Duration::from_millis(s.position_ms),
                 }));
-                let next = s.queue.iter().skip_while(|i| i.id != track).skip(1);
+                let next = s.resume_queue().map(|(mut tracks, start)| {
+                    let next = tracks.drain(start + 1..);
+                    next.map(|i| i.id).collect()
+                });
                 self.bus.publish(Action::Restored {
-                    next: next.map(|i| i.id.clone()).collect(),
+                    next: next.unwrap_or_default(),
                     track: track.clone(),
                     position: Duration::from_millis(s.position_ms),
                 });
@@ -489,6 +525,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         | PlayerCommand::GoOnWith { tracks, context } = &cmd
         {
             self.session.session.queue = tracks.iter().map(SavedItem::from).collect();
+            self.session.session.after = None;
             self.session.session.set_context(context);
             self.stopped = false;
             self.suggestions.list_changed();
@@ -569,10 +606,8 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         let s = &mut self.session.session;
         match e {
             PlayerEvent::TrackChanged { track, .. } => {
-                s.track = Some(track.clone());
-                s.meta = self.metas.get(track).cloned();
-                s.position_ms = 0;
-                s.mixed_in = self.suggestions.offered(track) && !s.in_queue(track);
+                let suggested = self.suggestions.offered(track);
+                s.set_track(track, self.metas.get(track).cloned(), suggested);
                 s.recent.retain(|t| t != track);
                 s.recent.insert(0, track.clone());
                 s.recent.truncate(RECENT_LIMIT);
@@ -584,10 +619,8 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             ) => {
                 let changed = s.track.as_ref() != Some(track);
                 if changed {
-                    s.track = Some(track.clone());
-                    s.meta = self.metas.get(track).cloned();
-                    s.position_ms = 0;
-                    s.mixed_in = self.suggestions.offered(track) && !s.in_queue(track);
+                    let suggested = self.suggestions.offered(track);
+                    s.set_track(track, self.metas.get(track).cloned(), suggested);
                 }
                 match e {
                     PlayerEvent::StateChanged(PlayerState::Loading { .. }) => {}
@@ -643,6 +676,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
     fn forget_track(&mut self) {
         let s = &mut self.session.session;
         s.track = None;
+        s.after = None;
         s.meta = None;
         s.position_ms = 0;
         s.queue.clear();
@@ -704,9 +738,8 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         // Moved here from another app before anything was played: the saved queue goes
         // on from that track, if it is in there.
         if let Some(saved) = &mut self.restore {
-            let in_queue = |t: &TrackId| saved.queue.iter().any(|i| i.id == *t);
             match &e {
-                PlayerEvent::TrackChanged { track, .. } if in_queue(track) => {
+                PlayerEvent::TrackChanged { track, .. } if saved.in_queue(track) => {
                     saved.track = Some(track.clone());
                     self.restore_plays = true;
                 }
@@ -929,6 +962,28 @@ mod tests {
             });
             assert_eq!(service.session.session.position_ms, position);
         }
+    }
+
+    #[test]
+    fn a_song_queued_by_hand_does_not_lose_the_list() {
+        let mut s = SavedSession {
+            queue: ["a", "b", "c"]
+                .map(|id| SavedItem::from(&QueueItem::new(id.into())))
+                .into(),
+            ..SavedSession::default()
+        };
+        let resumed = |s: &SavedSession| {
+            let (tracks, start) = s.resume_queue().unwrap();
+            let ids: Vec<_> = tracks.iter().map(|i| i.id.to_string()).collect();
+            (ids.join(" "), start)
+        };
+        s.set_track(&"b".into(), None, false);
+        assert_eq!(resumed(&s), ("a b c".into(), 1));
+        s.set_track(&"x".into(), None, false);
+        assert_eq!(resumed(&s), ("a b x c".into(), 2));
+        // Saved by an older version, which did not remember the place.
+        s.after = None;
+        assert_eq!(resumed(&s), ("x".into(), 0));
     }
 
     #[test]

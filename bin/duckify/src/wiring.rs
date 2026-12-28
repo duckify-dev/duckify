@@ -753,7 +753,11 @@ pub fn build(
     // Keš na disku: liste za trenutni prikaz i sesija plejera (bez tajni).
     if let Some(p) = &paths {
         match RedbStore::open(p.cache_file()) {
-            Ok(store) => builder = builder.store(Arc::new(store)),
+            Ok(store) => {
+                let store = Arc::new(store);
+                forget_expired(store.clone());
+                builder = builder.store(store);
+            }
             Err(e) => tracing::warn!(error = %e, "disk cache unavailable"),
         }
     }
@@ -763,6 +767,19 @@ pub fn build(
     }
     let app = builder.build()?;
     Ok((app, outputs, engine))
+}
+
+/// Takes out what no page will ask for again, so the cache does not only grow. In the
+/// background: it reads the whole file.
+fn forget_expired(store: Arc<RedbStore>) {
+    let run = move || match store.purge_expired() {
+        Ok(count) => tracing::debug!(count, "expired cache entries removed"),
+        Err(e) => tracing::warn!(error = %e, "expired cache entries not removed"),
+    };
+    let thread = std::thread::Builder::new().name("duckify-cache-purge".into());
+    if let Err(e) = thread.spawn(run) {
+        tracing::warn!(error = %e, "expired cache entries not removed");
+    }
 }
 
 /// Opens the system's share window for a link.

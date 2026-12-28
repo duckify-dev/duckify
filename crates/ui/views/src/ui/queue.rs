@@ -125,9 +125,9 @@ fn entry_row(
         .relative()
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .on_click(move |_, _, _| match place {
-            Place::Upcoming(_) => app.skip_to(id.clone()),
-            Place::Played(back) => app.back_to(back, id.clone()),
+        .on_click(move |_, _, _| match &place {
+            Place::Upcoming(location) => app.skip_to(location.clone()),
+            Place::Played(back) => app.back_to(*back, id.clone()),
         })
         .on_mouse_down(MouseButton::Right, move |event, _, cx| {
             let position = event.position;

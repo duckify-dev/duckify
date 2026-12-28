@@ -366,14 +366,14 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 }
             }
             PlayerCommand::Seek(position) => self.seek(position),
-            PlayerCommand::SkipTo(target) => {
-                self.failures = 0;
-                match self.queue.advance_to(&target).cloned() {
-                    Some(item) => self.play(item.id),
-                    None => tracing::warn!(%target, "track not in queue"),
+            PlayerCommand::SkipTo(target) => match self.queue.skip_to(&target).cloned() {
+                Some(item) => {
+                    self.failures = 0;
+                    self.play(item.id);
+                    self.emit_queue();
                 }
-                self.emit_queue();
-            }
+                None => tracing::warn!(?target, "track not in queue"),
+            },
             PlayerCommand::BackTo { back, track_id } => {
                 match self.queue.back_to(back, &track_id).cloned() {
                     Some(item) => {
@@ -534,7 +534,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         let track = match cmd {
             PlayerCommand::Next if self.queue.peek_skip().is_some() => self.queue.advance(true),
             PlayerCommand::Previous if ours && !restart => self.queue.previous(),
-            PlayerCommand::SkipTo(target) => self.queue.advance_to(target),
+            PlayerCommand::SkipTo(target) => self.queue.skip_to(target),
             PlayerCommand::BackTo { back, track_id } => self.queue.back_to(*back, track_id),
             PlayerCommand::PlayTracks {
                 tracks,

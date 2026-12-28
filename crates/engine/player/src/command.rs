@@ -163,8 +163,8 @@ pub enum PlayerCommand {
         from: QueueLocation,
         to: QueueSlot,
     },
-    /// Skok na pesmu iz reda (ručnog ili konteksta); preskočene idu u istoriju.
-    SkipTo(TrackId),
+    /// Jumps to an upcoming song; the skipped ones go to the history.
+    SkipTo(QueueLocation),
     /// The other device that was playing is gone: control this player again.
     ForgetElsewhere,
     /// Another device was given these tracks of our queue, the current one first.
