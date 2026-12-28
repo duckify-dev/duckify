@@ -76,38 +76,38 @@ impl Palette {
                 (0x5e5ce6, 0xa5a3ff, 0x5e5ce6, 0x1f1e3a, 0xffffff)
             }
             (AccentPalette::Indigo | AccentPalette::Cover, Appearance::Light) => {
-                (0x5856d6, 0x4240b8, 0x5856d6, 0xeeeeff, 0xffffff)
+                (0x5856d6, 0x4240b8, 0x5856d6, 0xd9d8f8, 0xffffff)
             }
             (AccentPalette::Green, Appearance::Dark) => {
                 (0x4ade80, 0x86efac, 0x4ade80, 0x183326, 0x102116)
             }
             (AccentPalette::Green, Appearance::Light) => {
-                (0x087443, 0x087443, 0x087443, 0xe5f5eb, 0xffffff)
+                (0x087443, 0x065a34, 0x087443, 0xcbe8d7, 0xffffff)
             }
             (AccentPalette::Red, Appearance::Dark) => {
                 (0xff6961, 0xff9b95, 0xff6961, 0x3a2022, 0x271010)
             }
             (AccentPalette::Red, Appearance::Light) => {
-                (0xb42318, 0xb42318, 0xb42318, 0xffeeee, 0xffffff)
+                (0xb42318, 0x94190f, 0xb42318, 0xf8d6d4, 0xffffff)
             }
             (AccentPalette::Teal, Appearance::Dark) => {
                 (0x2dd4bf, 0x5eead4, 0x2dd4bf, 0x173331, 0x10211f)
             }
             (AccentPalette::Teal, Appearance::Light) => {
-                (0x0f766e, 0x0f766e, 0x0f766e, 0xe5f5f3, 0xffffff)
+                (0x0f766e, 0x0a5a54, 0x0f766e, 0xc9e8e5, 0xffffff)
             }
             (AccentPalette::Orange, Appearance::Dark) => {
                 (0xfb923c, 0xfdba74, 0xfb923c, 0x38291f, 0x27180c)
             }
             (AccentPalette::Orange, Appearance::Light) => {
-                (0xc2410c, 0xc2410c, 0xc2410c, 0xffeee5, 0xffffff)
+                (0xc2410c, 0x8f2f08, 0xc2410c, 0xf8dac9, 0xffffff)
             }
             // The green of the title on the "Avengers: Doomsday" poster.
             (AccentPalette::Doomsday, Appearance::Dark) => {
                 (0x37822f, 0x6cbf62, 0x37822f, 0x16291a, 0xffffff)
             }
             (AccentPalette::Doomsday, Appearance::Light) => {
-                (0x2d5e27, 0x2d5e27, 0x2d5e27, 0xe8f1e6, 0xffffff)
+                (0x2d5e27, 0x2d5e27, 0x2d5e27, 0xd3e4cf, 0xffffff)
             }
         };
         self.accent = c((accent << 8) | 0xff);
@@ -122,9 +122,20 @@ impl Palette {
         if !matches!(palette, AccentPalette::Indigo | AccentPalette::Cover) {
             let surface_accent = accent;
             self.window_bg = tint(self.window_bg, surface_accent, 0.025);
-            self.sidebar = tint(self.sidebar, surface_accent, 0.025);
-            self.card = tint(self.card, surface_accent, 0.03);
-            self.card_hover = tint(self.card_hover, surface_accent, 0.035);
+            match appearance {
+                Appearance::Dark => {
+                    self.sidebar = tint(self.sidebar, surface_accent, 0.025);
+                    self.card = tint(self.card, surface_accent, 0.03);
+                    self.card_hover = tint(self.card_hover, surface_accent, 0.035);
+                }
+                // From a neutral gray: the lavender one would show through the tint.
+                Appearance::Light => {
+                    let gray = c(0xf2f2f2ff);
+                    self.sidebar = tint(gray, surface_accent, 0.08);
+                    self.card = tint(gray, surface_accent, 0.08);
+                    self.card_hover = tint(gray, surface_accent, 0.15);
+                }
+            }
             self.bar = tint(self.bar, surface_accent, 0.025);
         }
         self.on_accent = c((on_accent << 8) | 0xff);
@@ -162,27 +173,27 @@ impl Palette {
     fn light() -> Self {
         Self {
             window_bg: c(0xffffffff),
-            sidebar: c(0xf2f2f7ff),
+            sidebar: c(0xe6e6eeff),
             bar: c(0xf4f4f8e8),
             bar_border: c(0x0000001a),
             bar_shadow: c(0x00000024),
             separator: c(0x0000001a),
             text: c(0x1d1d1fff),
-            text_muted: c(0x3c3c43cc),
+            text_muted: c(0x3c3c43dd),
             fill: c(0x78788024),
             hover: c(0x0000000a),
             selected: c(0x5856d624),
             accent: c(0x5856d6ff),
             accent_text: c(0x4240b8ff),
             on_accent: c(0xffffffff),
-            header_tint: c(0xeeeefcff),
+            header_tint: c(0xd9d8f8ff),
             slider_fill: c(0x3c3c43b3),
             slider_thumb: c(0x1d1d1fff),
             focus_ring: c(0x5856d699),
             caption_close_hover: c(0xc42b1cff),
-            danger: c(0xd70015ff),
-            card: c(0xf2f2f7ff),
-            card_hover: c(0xe8e8efff),
+            danger: c(0xb00010ff),
+            card: c(0xe6e6eeff),
+            card_hover: c(0xdadae5ff),
         }
     }
 }
@@ -206,7 +217,7 @@ pub fn cover_gradient(seed: &str) -> (Hsla, Hsla) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cover::contrast;
+    use crate::cover::{contrast, over};
 
     #[test]
     fn text_contrast_is_readable() {
@@ -251,6 +262,29 @@ mod tests {
                     contrast(p.on_accent, p.accent) >= 4.5,
                     "{palette:?} {appearance:?} on accent"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn light_sections_stand_out_and_stay_readable() {
+        for palette in [
+            AccentPalette::Indigo,
+            AccentPalette::Green,
+            AccentPalette::Red,
+            AccentPalette::Teal,
+            AccentPalette::Orange,
+            AccentPalette::Doomsday,
+        ] {
+            let p = Palette::new(Appearance::Light).with_accent(palette, Appearance::Light);
+            assert!(contrast(p.card, p.window_bg) >= 1.2, "{palette:?} card");
+            assert!(contrast(p.card_hover, p.card) >= 1.08, "{palette:?} hover");
+            let chosen = over(p.selected, p.card);
+            for surface in [p.card, p.card_hover, p.header_tint, chosen] {
+                assert!(contrast(p.text, surface) >= 7.0, "{palette:?} text");
+                for color in [p.text_muted, p.accent_text, p.danger] {
+                    assert!(contrast(color, surface) >= 4.5, "{palette:?} {color:?}");
+                }
             }
         }
     }

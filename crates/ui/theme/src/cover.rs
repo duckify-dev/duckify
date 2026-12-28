@@ -206,7 +206,7 @@ impl Palette {
 }
 
 /// `top` drawn over an opaque `bottom`.
-fn over(top: Hsla, bottom: Hsla) -> Hsla {
+pub(crate) fn over(top: Hsla, bottom: Hsla) -> Hsla {
     let (t, b) = (top.to_rgb(), bottom.to_rgb());
     let f = |t_: f32, b_: f32| t_ * t.a + b_ * (1. - t.a);
     Rgba {
@@ -398,6 +398,9 @@ mod tests {
             assert!(contrast(p.text, surface) >= 7., "{}", at("text"));
             assert!(contrast(p.text_muted, surface) >= 4.5, "{}", at("muted"));
             assert!(contrast(p.accent_text, surface) >= 4.5, "{}", at("accent"));
+        }
+        if appearance == Appearance::Light {
+            assert!(contrast(p.card, p.window_bg) >= 1.2, "{}", at("section"));
         }
         let selected = over(p.selected, p.window_bg);
         assert!(contrast(p.accent_text, selected) >= 4.5, "{}", at("chosen"));
