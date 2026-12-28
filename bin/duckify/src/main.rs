@@ -70,6 +70,7 @@ fn main() -> anyhow::Result<()> {
     if !args.demo && !args.cli {
         wiring::note_new_user(&mut cfg, paths.as_ref());
     }
+    let appearance = wiring::appearance_from_config(cfg.ui.theme);
     let accent_palette = wiring::accent_palette_from_config(cfg.ui.palette);
     if let Some(lang) = cfg
         .ui
@@ -113,6 +114,7 @@ fn main() -> anyhow::Result<()> {
         outputs,
         eq,
         fade,
+        appearance,
         accent_palette,
         engine,
         proxy,

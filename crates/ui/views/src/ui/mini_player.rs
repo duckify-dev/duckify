@@ -88,6 +88,7 @@ pub fn open(shell: &Entity<ShellVm>, main: &mut Window, cx: &mut App) {
     }
     let vm = shell.clone();
     let opening = cx.open_window(options(main, cx), move |window, cx| {
+        crate::appearance::follow_system(window, cx);
         cx.new(|cx| MiniPlayer::new(vm, window, cx))
     });
     let main = main.window_handle();

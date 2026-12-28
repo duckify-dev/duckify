@@ -868,6 +868,7 @@ impl Render for Shell {
             }
             Route::Settings | Route::SettingsEqualizer | Route::SettingsCrossfade => {
                 let lang_open = self.vm.read(cx).lang_menu_open();
+                let theme_open = self.vm.read(cx).theme_menu_open();
                 let palette_open = self.vm.read(cx).palette_menu_open();
                 let normalization_open = self.vm.read(cx).normalization_menu_open();
                 let sleep_open = self.vm.read(cx).sleep_menu_open();
@@ -903,10 +904,11 @@ impl Render for Shell {
                     window.request_animation_frame();
                 }
                 settings::render(
-                    &SettingsVm::from_state(state, t.appearance, t.accent_palette),
+                    &SettingsVm::from_state(state, crate::appearance::mode(cx), t.accent_palette),
                     &self.vm,
                     &t,
                     lang_open,
+                    theme_open,
                     palette_open,
                     normalization_open,
                     sleep_open,

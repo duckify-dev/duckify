@@ -21,7 +21,7 @@
 //! curve = "equal_power"               # none | linear | equal_power
 //!
 //! [ui]
-//! theme = "system"                    # system | dark | light
+//! appearance = "dark"                 # system | dark | light
 //!
 //! [proxy]
 //! enabled = false
@@ -71,8 +71,9 @@ pub enum CrossfadeCurve {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
-    #[default]
+    /// Follows the light/dark setting of the system.
     System,
+    #[default]
     Dark,
     Light,
 }
@@ -156,6 +157,23 @@ fn update_bass_boost(doc: &mut toml::Table) {
     }
 }
 
+/// Up to 0.9.0 `ui.theme` was written as "system" into every file, but never used: Duckify
+/// was always dark at the start. That value was nobody's choice, so it does not count;
+/// "dark" and "light" were set by hand and do.
+fn update_theme(doc: &mut toml::Table) {
+    let Some(toml::Value::Table(ui)) = doc.get_mut("ui") else {
+        return;
+    };
+    let old = match ui.get("theme").and_then(toml::Value::as_str) {
+        Some(old @ ("system" | "dark" | "light")) => old.to_owned(),
+        _ => return,
+    };
+    ui.remove("theme");
+    if old != "system" && !ui.contains_key("appearance") {
+        ui.insert("appearance".into(), toml::Value::String(old));
+    }
+}
+
 impl AudioConfig {
     pub const MIN_BUFFER_MS: u32 = 20;
     pub const MAX_BUFFER_MS: u32 = 2_000;
@@ -222,6 +240,8 @@ pub struct SpotifyConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
+    /// `theme` in files up to 0.9.0 (see [`update_theme`]).
+    #[serde(rename = "appearance")]
     pub theme: Theme,
     pub palette: AccentPalette,
     /// UI language code (`en`, `sr`); missing means English.
@@ -590,6 +610,7 @@ fn parse(text: &str) -> Result<(toml::Table, u32), StorageError> {
         v += 1;
     }
     update_bass_boost(&mut doc);
+    update_theme(&mut doc);
     Ok((doc, version))
 }
 
@@ -830,6 +851,33 @@ mod tests {
         let c = config("version = 1\n[audio]\nbuffer_ms = 350\neq_profiles = 5\n");
         assert_eq!(c.audio.eq_profiles, []);
         assert_eq!(c.audio.buffer_ms, 350);
+    }
+
+    #[test]
+    fn theme_that_was_never_chosen_stays_dark() {
+        let theme = |ui: &str| config(&format!("version = 1\n[ui]\n{ui}\n")).ui.theme;
+        assert_eq!(theme("theme = \"system\""), Theme::Dark);
+        assert_eq!(theme("theme = \"light\""), Theme::Light);
+        assert_eq!(theme(""), Theme::Dark);
+        assert_eq!(theme("appearance = \"system\""), Theme::System);
+        // An older Duckify may write its own value next to the choice.
+        assert_eq!(
+            theme("theme = \"system\"\nappearance = \"light\""),
+            Theme::Light
+        );
+    }
+
+    #[test]
+    fn chosen_theme_is_remembered() {
+        let (_d, s) = store();
+        std::fs::create_dir_all(s.path().parent().unwrap()).unwrap();
+        std::fs::write(s.path(), "version = 1\n[ui]\ntheme = \"system\"\n").unwrap();
+        for theme in [Theme::System, Theme::Light, Theme::Dark] {
+            s.update(|c| c.ui.theme = theme).unwrap();
+            s.update(|c| c.audio.eq_enabled = !c.audio.eq_enabled)
+                .unwrap();
+            assert_eq!(s.load().unwrap().ui.theme, theme);
+        }
     }
 
     #[test]
