@@ -1,5 +1,5 @@
-//! Home: a greeting, a large hero card (what plays now, or Liked Songs), the most
-//! played songs, the playlists Spotify makes for the user, and their top artists.
+//! Home: a greeting, the most played songs, a large hero card (what plays now, or
+//! Liked Songs), the playlists Spotify makes for the user, and their top artists.
 //!
 //! The library page: Liked Songs, folders and playlists as cards. Playlists drag to
 //! another place or onto folders; right click opens menus.
@@ -28,8 +28,10 @@ const HERO: Pixels = px(280.);
 /// Cover of a card.
 pub(super) const TILE: Pixels = px(148.);
 
-/// Cover of a most played song, and how many rows of them there are.
-const SONG_COVER: Pixels = px(56.);
+/// Cover of a most played song, the space around it in its card, and how many rows
+/// of them there are.
+const SONG_COVER: Pixels = px(44.);
+const SONG_INSET: Pixels = px(6.);
 const SONG_ROWS: usize = 2;
 
 /// Size of a dragged card: smaller, so that the gap shows around it.
@@ -578,6 +580,7 @@ fn artist_tile(a: &ArtistCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement
         false,
         t,
     )
+    .text_center()
     .on_click(move |_, _, cx| open.update(cx, |s, cx| s.navigate(Route::Artist(id.clone()), cx)))
     .into_any_element()
 }
@@ -639,6 +642,7 @@ fn song_card(picks: &Picks, index: usize, shell: &Entity<ShellVm>, t: &Theme) ->
         .flex()
         .items_center()
         .gap(m.space_3)
+        .p(SONG_INSET)
         .pr(m.space_3)
         .rounded(m.radius_lg)
         .overflow_hidden()
@@ -648,7 +652,7 @@ fn song_card(picks: &Picks, index: usize, shell: &Entity<ShellVm>, t: &Theme) ->
         .child(
             Cover::new(seed.unwrap_or_else(|| song.id.to_string()), SONG_COVER)
                 .url(track_cover(song, COVER_SMALL))
-                .radius(m.radius_lg),
+                .radius(m.radius_lg - SONG_INSET),
         )
         .child(
             div()
@@ -852,7 +856,6 @@ pub fn render(
     let tile_arrows = m.space_3 + TILE / 2.;
     let top_artists = HorizontalList::new("home-artists")
         .gap(m.space_2)
-        .padding(m.space_4)
         .arrow_center(tile_arrows)
         .children(picks.artists.iter().map(|a| artist_tile(a, shell, t)));
 
@@ -881,18 +884,22 @@ pub fn render(
                 .text_color(c.text)
                 .child(greeting.to_string()),
         )
-        .child(hero(hero_vm, shell, t, available_width))
         .when(!picks.songs.is_empty(), |d| {
             d.child(top_songs(picks, shell, t, available_width))
         })
+        .child(hero(hero_vm, shell, t, available_width))
         .children(made_for_you)
         .children(top_mixes)
         .when(!picks.artists.is_empty(), |d| {
-            d.child(section(
-                section_title(duckify_i18n::t("home.artists"), t),
-                top_artists,
-                t,
-            ))
+            // Without a panel, unlike the playlists.
+            d.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(m.space_3)
+                    .child(section_title(duckify_i18n::t("home.artists"), t).px(m.space_2))
+                    .child(top_artists),
+            )
         })
 }
 
