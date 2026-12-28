@@ -1,5 +1,6 @@
 //! Ekran liste pesama: zaglavlje sa omotom i dugmićima, zatim redovi.
 
+use super::selection::{ListId, Pick};
 use super::track_drag::{song_in_row, DraggedTrack};
 use super::{collection, links, loading_indicator, message};
 use crate::shell_vm::{MenuKind, ShellVm};
@@ -78,8 +79,15 @@ fn track_row(
     tracks: &Arc<Vec<Track>>,
     context: &PlayContext,
     shell: &Entity<ShellVm>,
+    cx: &App,
 ) -> TrackRow {
-    let (s1, s2, s3) = (shell.clone(), shell.clone(), shell.clone());
+    let (s1, s2, s3, s4) = (shell.clone(), shell.clone(), shell.clone(), shell.clone());
+    let list = ListId {
+        part: id_prefix,
+        context: context.clone(),
+    };
+    let selected = shell.read(cx).selection().contains(&list, i);
+    let menu_list = list.clone();
     let (tr, ctx) = (tracks.clone(), context.clone());
     let id = tracks.get(i).map(|t| t.id.clone());
     let track = tracks.get(i).cloned();
@@ -89,6 +97,11 @@ fn track_row(
     };
     TrackRow::new((id_prefix, i), row.clone())
         .show_album(show_album(context))
+        .selected(selected)
+        .on_pick(move |keys, _, cx| {
+            let pick = Pick::from_modifiers(keys, cx);
+            s4.update(cx, |s, cx| s.pick_song(&list, i, pick, cx));
+        })
         .on_play(move |_, cx| s1.read(cx).play(&tr, i, ctx.clone()))
         .on_menu(move |pos, _, cx| {
             if let Some(track) = track.clone() {
@@ -98,7 +111,7 @@ fn track_row(
                     queue_location: None,
                     picking: false,
                 };
-                s3.update(cx, |s, cx| s.open_menu(kind, pos, cx));
+                s3.update(cx, |s, cx| s.open_song_menu(&menu_list, i, kind, pos, cx));
             }
         })
         .on_like(move |_, cx| {
@@ -116,7 +129,13 @@ pub fn rows(
     context: PlayContext,
     shell: &Entity<ShellVm>,
     t: &Theme,
+    cx: &App,
 ) -> AnyElement {
+    let list = ListId {
+        part: id_prefix,
+        context: context.clone(),
+    };
+    shell.read(cx).selection().follow(&list, tracks, false);
     div()
         .flex()
         .flex_col()
@@ -124,7 +143,7 @@ pub fn rows(
         .children(
             rows.iter()
                 .enumerate()
-                .map(|(i, row)| track_row(id_prefix, i, row, tracks, &context, shell)),
+                .map(|(i, row)| track_row(id_prefix, i, row, tracks, &context, shell, cx)),
         )
         .into_any_element()
 }
@@ -282,6 +301,9 @@ fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
     div().px(m.space_6).pt(m.space_3).child(card)
 }
 
+/// The songs of an open playlist or album, or Liked Songs.
+const PAGE_LIST: &str = "track";
+
 /// How many rows before the end the next page is requested.
 const LOAD_AHEAD: usize = 20;
 
@@ -308,6 +330,21 @@ pub fn render(
     let (shell, t) = (shell.clone(), t.clone());
     let drag = shell.read(cx).track_drag().clone();
     let held = drag.update(&vm, state, m.bar_clearance(), window, cx);
+    let id = ListId {
+        part: PAGE_LIST,
+        context: vm.context.clone(),
+    };
+    let selection = shell.read(cx).selection();
+    if selection.follow(&id, &vm.tracks, vm.more.is_some()) {
+        // Everything is selected: the rest of the list too, page by page.
+        if let Some(src) = &vm.more {
+            shell.read(cx).app().load_more(src.clone());
+        }
+    }
+    if shell.read(cx).menu_outgrown() {
+        let shell = shell.clone();
+        window.on_next_frame(move |_, cx| shell.update(cx, |s, cx| s.grow_menu(cx)));
+    }
     // Places in an older copy of the list say nothing about the playlist.
     let movable = !vm.refreshing
         && matches!(&vm.context, PlayContext::Playlist(id) if shell.read(cx).can_edit(id));
@@ -371,7 +408,7 @@ pub fn render(
                 // Songs count from where they stand now.
                 let mut data = data.clone();
                 data.number = row + 1;
-                let line = track_row("track", i, &data, &vm.tracks, &vm.context, &shell);
+                let line = track_row(PAGE_LIST, i, &data, &vm.tracks, &vm.context, &shell, cx);
                 if movable {
                     grabbed(i, line, &data, &vm, &shell, &t).into_any_element()
                 } else {

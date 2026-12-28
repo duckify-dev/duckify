@@ -24,6 +24,7 @@ pub mod queue;
 pub mod queue_drag;
 pub mod queue_scroll;
 pub mod search;
+pub mod selection;
 pub mod settings;
 mod share;
 pub mod shell;

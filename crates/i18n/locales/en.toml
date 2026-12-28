@@ -134,6 +134,16 @@ remove = "Remove"
 cancel = "Cancel"
 save = "Save"
 playlist_name = "Playlist name"
+selected = "Selected: {songs}"
+remove_copies_hint = "Spotify also removes the other copies of these songs."
+
+[menu.remove_songs]
+one = "Remove {n} song from this playlist?"
+other = "Remove {n} songs from this playlist?"
+
+[menu.unlike_songs]
+one = "Remove {n} song from Liked Songs?"
+other = "Remove {n} songs from Liked Songs?"
 
 [queue]
 title = "Queue"
@@ -307,6 +317,8 @@ play_pause = "Play / pause"
 seek = "Seek 5 s"
 search = "Search"
 saved = "Liked Songs"
+select_all = "Select all songs in the list"
+select_songs = "Select several songs (with a click)"
 next_prev = "Next / previous"
 back_forward = "Back / forward"
 mini_player = "Mini player"

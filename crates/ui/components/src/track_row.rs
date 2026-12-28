@@ -2,7 +2,9 @@
 
 use crate::{Cover, IconButton, IconName};
 use duckify_theme::ActiveTheme;
-use gpui::{div, prelude::*, px, App, ElementId, FontWeight, Pixels, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, App, ElementId, FontWeight, Modifiers, Pixels, SharedString, Window,
+};
 use std::rc::Rc;
 
 /// Podaci za prikaz jednog reda (view model ih pravi iz domena).
@@ -31,13 +33,21 @@ pub struct TrackRow {
     id: ElementId,
     data: TrackRowData,
     show_album: bool,
+    selected: bool,
     on_play: Option<RowHandler>,
     on_like: Option<RowHandler>,
     on_menu: Option<MenuHandler>,
+    on_pick: Option<PickHandler>,
 }
 
 /// Right-click on a row, with the click position in the window.
 type MenuHandler = Rc<dyn Fn(gpui::Point<Pixels>, &mut Window, &mut App)>;
+
+/// Click on a row, with the keys held during it.
+type PickHandler = Rc<dyn Fn(Modifiers, &mut Window, &mut App)>;
+
+/// Part of the accent color that fills a selected row, and one under the pointer.
+const SELECTED_FILL: (f32, f32) = (0.3, 0.38);
 
 impl TrackRow {
     pub fn new(id: impl Into<ElementId>, data: TrackRowData) -> Self {
@@ -45,14 +55,22 @@ impl TrackRow {
             id: id.into(),
             data,
             show_album: true,
+            selected: false,
             on_play: None,
             on_like: None,
             on_menu: None,
+            on_pick: None,
         }
     }
 
     pub fn show_album(mut self, show: bool) -> Self {
         self.show_album = show;
+        self
+    }
+
+    /// One of the songs the user selected.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
         self
     }
 
@@ -68,6 +86,12 @@ impl TrackRow {
         f: impl Fn(gpui::Point<Pixels>, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_menu = Some(Rc::new(f));
+        self
+    }
+
+    /// A click that does not play: plain, or with Cmd, Ctrl or Shift held.
+    pub fn on_pick(mut self, f: impl Fn(Modifiers, &mut Window, &mut App) + 'static) -> Self {
+        self.on_pick = Some(Rc::new(f));
         self
     }
 
@@ -102,7 +126,12 @@ impl RenderOnce for TrackRow {
         } else {
             c.text_muted.opacity(0.5)
         };
-        let hover = c.hover;
+        let selected = c.accent.opacity(SELECTED_FILL.0);
+        let hover = if self.selected {
+            c.accent.opacity(SELECTED_FILL.1)
+        } else {
+            c.hover
+        };
         let number: SharedString = if d.active {
             "♪".into()
         } else {
@@ -142,6 +171,7 @@ impl RenderOnce for TrackRow {
             .text_color(muted)
             .hover(move |s| s.bg(hover))
             .when(d.active, |r| r.bg(c.selected))
+            .when(self.selected, |r| r.bg(selected))
             .child(
                 div()
                     .relative()
@@ -221,10 +251,16 @@ impl RenderOnce for TrackRow {
                 f(e.position, w, cx)
             });
         }
-        if let Some(f) = self.on_play {
+        let (play, pick) = (self.on_play, self.on_pick);
+        if play.is_some() || pick.is_some() {
             row = row.on_click(move |e, w, cx| {
-                if e.click_count() >= 2 {
-                    f(w, cx)
+                let keys = e.modifiers();
+                // With a key held, two quick clicks are still about the selection.
+                let twice = e.click_count() >= 2 && !keys.shift && !keys.secondary(cx);
+                match (&play, &pick) {
+                    (Some(play), _) if twice => play(w, cx),
+                    (_, Some(pick)) => pick(keys, w, cx),
+                    _ => {}
                 }
             });
         }

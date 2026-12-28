@@ -239,6 +239,9 @@ pub enum LibraryRequest {
 
 /// Spotify's list shows a change of the active device a moment later.
 const DEVICES_SETTLE: Duration = Duration::from_secs(1);
+/// The most songs one request takes out of a playlist, and changes in Liked Songs.
+const PLAYLIST_AT_ONCE: usize = 100;
+const LIKED_AT_ONCE: usize = 40;
 /// Pause after a volume change: dragging the slider gives dozens of them.
 const VOLUME_EVERY: Duration = Duration::from_millis(300);
 
@@ -739,9 +742,10 @@ where
             LibraryRequest::Unsave(ids) => self.set_liked(ids, false).await,
             LibraryRequest::AddToPlaylist { playlist, tracks } => {
                 let r = self.catalog.add(&playlist, &tracks).await;
+                // Of many songs some may be there even after an error.
+                self.list_changed(&ListSource::Playlist(playlist.clone()));
+                self.playlists_at = None;
                 if r.is_ok() {
-                    self.list_changed(&ListSource::Playlist(playlist.clone()));
-                    self.playlists_at = None;
                     let name = self.playlist_name(&playlist);
                     self.bus.publish(Action::Toast(duckify_i18n::tf(
                         "notice.added_to_playlist",
@@ -770,13 +774,21 @@ where
                 }
             }
             LibraryRequest::RemoveFromPlaylist { playlist, tracks } => {
-                let r = self.catalog.remove(&playlist, &tracks).await;
-                if r.is_ok() {
-                    let source = ListSource::Playlist(playlist);
+                let source = ListSource::Playlist(playlist.clone());
+                let mut r = Ok(());
+                // Part by part, so after an error the list shows what is really gone.
+                for part in unique(tracks).chunks(PLAYLIST_AT_ONCE) {
+                    r = self.catalog.remove(&playlist, part).await;
+                    if r.is_err() {
+                        break;
+                    }
                     self.list_changed(&source);
                     self.playlists_at = None;
-                    self.edit_cursor(&source, |c| c.remove(&tracks));
-                    self.bus.publish(Action::TracksRemoved { source, tracks });
+                    self.edit_cursor(&source, |c| c.remove(part));
+                    self.bus.publish(Action::TracksRemoved {
+                        source: source.clone(),
+                        tracks: part.to_vec(),
+                    });
                 }
                 self.report(r, "notice.action_remove_from_playlist")
             }
@@ -969,23 +981,32 @@ where
 
     /// Omiljene: prikaz se menja odmah, a ako server odbije, vraća se nazad.
     async fn set_liked(&self, ids: Vec<TrackId>, liked: bool) {
-        let state = |v: bool| ids.iter().map(|id| (id.clone(), v)).collect::<Vec<_>>();
-        self.bus.publish(Action::LikedState(state(liked)));
+        let ids = unique(ids);
+        let state = |ids: &[TrackId], v: bool| ids.iter().map(|id| (id.clone(), v)).collect();
+        self.bus.publish(Action::LikedState(state(&ids, liked)));
         // Before the request too: a page that arrives meanwhile is already old.
         self.list_changed(&ListSource::Saved);
-        let r = if liked {
-            self.catalog.save(&ids).await
-        } else {
-            self.catalog.unsave(&ids).await
-        };
-        if r.is_ok() {
+        let mut r = Ok(());
+        let mut done = 0;
+        for part in ids.chunks(LIKED_AT_ONCE) {
+            r = if liked {
+                self.catalog.save(part).await
+            } else {
+                self.catalog.unsave(part).await
+            };
+            if r.is_err() {
+                break;
+            }
+            done += part.len();
             self.edit_cursor(&ListSource::Saved, |c| {
                 if liked {
-                    c.add_on_top(&ids);
+                    c.add_on_top(part);
                 } else {
-                    c.remove(&ids);
+                    c.remove(part);
                 }
             });
+        }
+        if r.is_ok() {
             let key = if liked {
                 "notice.liked"
             } else {
@@ -994,7 +1015,9 @@ where
             self.bus.publish(Action::Toast(duckify_i18n::t(key)));
         }
         if let Err(e) = r {
-            self.bus.publish(Action::LikedState(state(!liked)));
+            // What was saved before the error stays.
+            self.bus
+                .publish(Action::LikedState(state(&ids[done..], !liked)));
             let what = if liked {
                 "notice.action_save"
             } else {
@@ -1352,6 +1375,13 @@ impl Cursor {
             next.offset += added;
         }
     }
+}
+
+/// Every song once, in the same order.
+fn unique(ids: Vec<TrackId>) -> Vec<TrackId> {
+    let mut seen = std::collections::HashSet::new();
+    let once = ids.into_iter().filter(|id| seen.insert(id.clone()));
+    once.collect()
 }
 
 fn names<'a>(list: impl Iterator<Item = &'a Playlist>) -> HashMap<PlaylistId, String> {

@@ -1,16 +1,18 @@
 //! Popup menus: "+" in the library, right-click on a playlist, folder or track.
 //! One menu at a time; it closes on a pick or a click outside it.
 
-use crate::shell_vm::{Menu, MenuKind, ShellVm};
+use crate::shell_vm::{Menu, MenuKind, ShellVm, TracksStep};
 use crate::vm::{Route, ShareLink};
 use duckify_app::QueueLocation;
 use duckify_components::{Icon, IconName, TextField};
+use duckify_domain::{PlaylistId, Track, TrackId};
 use duckify_theme::Theme;
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, Anchor, Animation, AnimationExt, AnyElement,
     App, BoxShadow, Entity, SharedString, Window,
 };
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// How many artists of one song the menu offers to open.
 const MAX_ARTISTS: usize = 4;
@@ -127,6 +129,182 @@ fn share_entries(link: Option<ShareLink>, shell: &Entity<ShellVm>, cx: &App) -> 
         .icon(IconName::Link),
     ));
     out
+}
+
+/// Playlists the user can change.
+fn editable(vm: &ShellVm) -> Vec<(PlaylistId, String)> {
+    let me = match &vm.state().session {
+        duckify_app::SessionStatus::LoggedIn(u) => Some(&u.id),
+        _ => None,
+    };
+    let playlists = vm.state().library.playlists.loaded();
+    let playlists = playlists.into_iter().flatten();
+    playlists
+        .filter(|p| p.collaborative || Some(&p.owner.id) == me)
+        .map(|p| (p.id.clone(), p.name.clone()))
+        .collect()
+}
+
+/// "Add to playlist": which one, or a new one. `back` leads to the menu before it.
+fn playlist_picker(
+    own: Vec<(PlaylistId, String)>,
+    songs: Vec<TrackId>,
+    back: impl Fn(&mut App) + 'static,
+    shell: &Entity<ShellVm>,
+) -> Vec<Entry> {
+    let songs = Rc::new(songs);
+    let (s, new) = (shell.clone(), songs.clone());
+    let mut out = vec![
+        Entry::Item(
+            Item::new(t("menu.back"), move |_, cx| back(cx))
+                .icon(IconName::Back)
+                .keep(),
+        ),
+        Entry::Item(
+            Item::new(t("menu.new_playlist"), move |_, cx| {
+                s.update(cx, |s, cx| s.create_playlist(new.to_vec(), cx))
+            })
+            .icon(IconName::Plus),
+        ),
+        Entry::Separator,
+    ];
+    if own.is_empty() {
+        out.push(Entry::Note(t("menu.no_playlists")));
+    }
+    for (pid, name) in own {
+        let (s, songs) = (shell.clone(), songs.clone());
+        out.push(Entry::Item(Item::new(name, move |_, cx| {
+            s.update(cx, |s, cx| {
+                s.add_to_playlist(pid.clone(), songs.to_vec(), cx)
+            })
+        })));
+    }
+    out
+}
+
+/// The menu of several selected songs.
+fn tracks_entries(
+    tracks: &Arc<Vec<Track>>,
+    from_playlist: Option<&PlaylistId>,
+    step: TracksStep,
+    shell: &Entity<ShellVm>,
+    cx: &App,
+) -> Vec<Entry> {
+    let vm = shell.read(cx);
+    let count = tracks.len() as u64;
+    // Files on this computer cannot be liked or added.
+    let known: Vec<_> = tracks
+        .iter()
+        .filter(|t| ShareLink::on_spotify(t))
+        .map(|t| t.id.clone())
+        .collect();
+    let step_item = |label: &str, to: TracksStep| {
+        let s = shell.clone();
+        Item::new(t(label), move |_, cx| {
+            s.update(cx, |s, cx| s.show_tracks_step(to, cx))
+        })
+        .keep()
+    };
+    match step {
+        TracksStep::PickPlaylist => {
+            let s = shell.clone();
+            let back = move |cx: &mut App| {
+                s.update(cx, |s, cx| s.show_tracks_step(TracksStep::Actions, cx))
+            };
+            playlist_picker(editable(vm), known, back, shell)
+        }
+        TracksStep::Remove => {
+            let Some(playlist) = from_playlist.cloned() else {
+                return Vec::new();
+            };
+            let ids: Vec<_> = tracks.iter().map(|t| t.id.clone()).collect();
+            let s = shell.clone();
+            let mut remove = Item::new(t("menu.remove"), move |_, cx| {
+                s.update(cx, |s, cx| {
+                    s.remove_from_playlist(playlist.clone(), ids.clone(), cx)
+                })
+            })
+            .icon(IconName::Trash)
+            .danger();
+            if vm.selection().leaves_copies() {
+                // Spotify takes a song out by its ID, not by its place.
+                remove = remove.hint(t("menu.remove_copies_hint"));
+            }
+            vec![
+                Entry::Note(duckify_i18n::tn("menu.remove_songs", count)),
+                Entry::Item(remove),
+                cancel_item(shell),
+            ]
+        }
+        TracksStep::Unlike => {
+            let s = shell.clone();
+            let liked: Vec<_> = known
+                .into_iter()
+                .filter(|id| vm.liked().contains(id))
+                .collect();
+            let question = duckify_i18n::tn("menu.unlike_songs", liked.len() as u64);
+            let unlike = Item::new(t("menu.remove"), move |_, cx| {
+                s.update(cx, |s, cx| s.like_songs(liked.clone(), false, cx))
+            });
+            vec![
+                Entry::Note(question),
+                Entry::Item(unlike.icon(IconName::Trash).danger()),
+                cancel_item(shell),
+            ]
+        }
+        TracksStep::Actions => {
+            let songs = duckify_i18n::tn("list.tracks", count);
+            let title = duckify_i18n::tf("menu.selected", &[("songs", &songs)]);
+            let mut out = vec![Entry::Note(title)];
+            if tracks.iter().any(|t| t.playable) {
+                let queue = |label: &str, icon, f: fn(&ShellVm, &[Track])| {
+                    let (s, tracks) = (shell.clone(), tracks.clone());
+                    let item = Item::new(t(label), move |_, cx| {
+                        let playable = tracks.iter().filter(|t| t.playable);
+                        let playable: Vec<_> = playable.cloned().collect();
+                        f(s.read(cx), &playable);
+                    });
+                    Entry::Item(item.icon(icon))
+                };
+                out.push(queue("menu.play", IconName::Play, |s, songs| {
+                    s.play(songs, 0, duckify_app::PlayContext::None)
+                }));
+                out.push(queue("menu.play_next", IconName::Next, |s, songs| {
+                    s.app().play_next(songs)
+                }));
+                out.push(queue("menu.add_to_queue", IconName::Queue, |s, songs| {
+                    s.app().enqueue(songs)
+                }));
+            }
+            if !known.is_empty() || from_playlist.is_some() {
+                out.push(Entry::Separator);
+            }
+            if !known.is_empty() {
+                let add = step_item("menu.add_to_playlist", TracksStep::PickPlaylist);
+                out.push(Entry::Item(add.icon(IconName::Plus)));
+                // Those that are liked keep their place in Liked Songs.
+                let new: Vec<_> = known
+                    .iter()
+                    .filter(|id| !vm.liked().contains(id))
+                    .cloned()
+                    .collect();
+                out.push(Entry::Item(if new.is_empty() {
+                    step_item("menu.unlike", TracksStep::Unlike).icon(IconName::HeartFilled)
+                } else {
+                    let s = shell.clone();
+                    Item::new(t("menu.like"), move |_, cx| {
+                        s.update(cx, |s, cx| s.like_songs(new.clone(), true, cx))
+                    })
+                    .icon(IconName::Heart)
+                }));
+            }
+            if from_playlist.is_some() {
+                let remove = step_item("menu.remove_from_this", TracksStep::Remove);
+                out.push(Entry::Item(remove.icon(IconName::Trash).danger()));
+            }
+            out
+        }
+    }
 }
 
 /// The menu's entries for what was right-clicked.
@@ -385,6 +563,11 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                 cancel_item(&s2),
             ]
         }
+        MenuKind::Tracks {
+            tracks,
+            from_playlist,
+            step,
+        } => tracks_entries(tracks, from_playlist.as_ref(), *step, shell, cx),
         MenuKind::QueueTrack { location } => vec![remove_queue_item(&s, location.clone())],
         MenuKind::Track {
             track,
@@ -392,53 +575,14 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             queue_location,
             picking,
         } => {
-            let me = match &vm.state().session {
-                duckify_app::SessionStatus::LoggedIn(u) => Some(u.id.clone()),
-                _ => None,
-            };
-            // Only playlists the user can change.
-            let own: Vec<_> = vm
-                .state()
-                .library
-                .playlists
-                .loaded()
-                .map(|ps| {
-                    ps.iter()
-                        .filter(|p| p.collaborative || Some(&p.owner.id) == me.as_ref())
-                        .map(|p| (p.id.clone(), p.name.clone()))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let own = editable(vm);
             let id = track.id.clone();
             if *picking {
-                let mut out = vec![Entry::Item(
-                    Item::new(t("menu.back"), {
-                        let s = s.clone();
-                        move |_, cx| s.update(cx, |s, cx| s.pick_playlist(cx))
-                    })
-                    .icon(IconName::Back)
-                    .keep(),
-                )];
-                {
-                    let (s, id) = (s.clone(), id.clone());
-                    out.push(Entry::Item(
-                        Item::new(t("menu.new_playlist"), move |_, cx| {
-                            s.update(cx, |s, cx| s.create_playlist(vec![id.clone()], cx))
-                        })
-                        .icon(IconName::Plus),
-                    ));
-                }
-                out.push(Entry::Separator);
-                if own.is_empty() {
-                    out.push(Entry::Note(t("menu.no_playlists")));
-                }
-                for (pid, name) in own {
-                    let (s, id) = (s.clone(), id.clone());
-                    out.push(Entry::Item(Item::new(name, move |_, cx| {
-                        s.update(cx, |s, cx| s.add_to_playlist(pid.clone(), id.clone(), cx))
-                    })));
-                }
-                return out;
+                let back = {
+                    let s = s.clone();
+                    move |cx: &mut App| s.update(cx, |s, cx| s.pick_playlist(cx))
+                };
+                return playlist_picker(own, vec![id], back, shell);
             }
             let liked = vm.liked().contains(&id);
             let tr = (**track).clone();
@@ -519,7 +663,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                 out.push(Entry::Item(
                     Item::new(t("menu.remove_from_this"), move |_, cx| {
                         s.update(cx, |s, cx| {
-                            s.remove_from_playlist(pid.clone(), id.clone(), cx)
+                            s.remove_from_playlist(pid.clone(), vec![id.clone()], cx)
                         })
                     })
                     .icon(IconName::Trash)

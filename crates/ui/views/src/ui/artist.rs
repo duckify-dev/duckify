@@ -193,6 +193,7 @@ pub fn render(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> im
                         PlayContext::Artist(vm.id.clone()),
                         shell,
                         t,
+                        cx,
                     ))
                     .children(show_more(
                         "artist-more-songs",
