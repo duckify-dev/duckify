@@ -75,10 +75,11 @@ macro_rules! delegate_ports {
             async fn artist_albums(
                 &self,
                 id: &duckify_domain::ArtistId,
+                kind: duckify_domain::ports::ReleaseKind,
                 page: duckify_domain::PageReq,
             ) -> Result<duckify_domain::Page<duckify_domain::Album>, duckify_domain::CatalogError>
             {
-                self.run(true, || self.inner.artist_albums(id, page)).await
+                self.run(true, || self.inner.artist_albums(id, kind, page)).await
             }
         }
 

@@ -3,15 +3,16 @@
 //! Ceo plejer se testira bez interneta i bez zvučne kartice.
 
 use crate::ports::{
-    AccessToken, AlbumReader, ArtistReader, AudioSink, AuthProvider, AuthState, CatalogSearch,
-    Collection, FollowedArtists, PcmStream, PersonalFuture, PersonalPlaylists, PlaylistReader,
-    PlaylistWriter, RadioSeed, RecommendationRequest, RecommendationSource, Recommendations,
-    RecommendationsFuture, SavedTracks, Shelf, SinkEvent, TrackReader, TrackSource,
+    AccessToken, AlbumReader, ArtistProfiles, ArtistReader, AudioSink, AuthProvider, AuthState,
+    CatalogSearch, Collection, FollowedArtists, PcmStream, PersonalFuture, PersonalPlaylists,
+    PlaylistReader, PlaylistWriter, ProfileFuture, RadioSeed, RecommendationRequest,
+    RecommendationSource, Recommendations, RecommendationsFuture, ReleaseKind, SavedTracks, Shelf,
+    SinkEvent, TrackReader, TrackSource,
 };
 use crate::{
-    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, ArtistSongs, AudioFormat,
-    AuthError, CatalogError, Page, PageReq, Playlist, PlaylistId, SearchKinds, SearchResults,
-    SourceError, Track, TrackId, UserId, UserProfile, UserRef,
+    Album, AlbumDetails, AlbumId, AlbumKind, AlbumRef, Artist, ArtistId, ArtistProfile, ArtistRef,
+    ArtistSongs, AudioFormat, AuthError, CatalogError, Page, PageReq, Playlist, PlaylistId,
+    SearchKinds, SearchResults, SourceError, Track, TrackId, UserId, UserProfile, UserRef,
 };
 use std::collections::HashMap;
 use std::time::Duration;
@@ -455,11 +456,13 @@ impl ArtistReader for FakeCatalog {
     async fn artist_albums(
         &self,
         id: &ArtistId,
+        kind: ReleaseKind,
         page: PageReq,
     ) -> Result<Page<Album>, CatalogError> {
         let hits: Vec<_> = self
             .albums
             .iter()
+            .filter(|a| (a.kind == AlbumKind::Single) == (kind == ReleaseKind::Singles))
             .filter(|a| a.artists.iter().any(|r| &r.id == id))
             .cloned()
             .collect();
@@ -783,6 +786,19 @@ impl Recommendations for FakeRecommendations {
             exclude: Default::default(),
             limit,
         })
+    }
+}
+
+/// The same profile for every artist, or none.
+#[derive(Debug, Default)]
+pub struct FakeProfiles {
+    pub profile: std::sync::Mutex<Option<ArtistProfile>>,
+}
+
+impl ArtistProfiles for FakeProfiles {
+    fn profile(&self, _id: ArtistId) -> ProfileFuture<'_> {
+        let profile = self.profile.lock().expect("lock").clone();
+        Box::pin(std::future::ready(profile.ok_or(CatalogError::NotFound)))
     }
 }
 

@@ -62,8 +62,12 @@ follow = "Prati"
 following = "Pratiš"
 kind = "Izvođač"
 songs = "Pesme"
-albums = "Albumi i singlovi"
+albums = "Albumi"
+singles = "Singlovi i EP izdanja"
+similar = "Slični izvođači"
+about = "O izvođaču"
 more = "Prikaži još"
+less = "Prikaži manje"
 
 [library]
 playlists = "Plejliste"

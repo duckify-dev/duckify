@@ -9,7 +9,7 @@
 
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, CatalogSearch, Collection, FollowedArtists, PlaylistReader,
-    PlaylistWriter, SavedTracks, TopItems, TrackReader,
+    PlaylistWriter, ReleaseKind, SavedTracks, TopItems, TrackReader,
 };
 use duckify_domain::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, CatalogError, Page,
@@ -49,7 +49,7 @@ enum Key {
     AlbumTracks(AlbumId, PageReq),
     Artist(ArtistId),
     TopTracks(ArtistId, PageReq),
-    ArtistAlbums(ArtistId, PageReq),
+    ArtistAlbums(ArtistId, ReleaseKind, PageReq),
     MyPlaylists(PageReq),
     Playlist(PlaylistId),
     PlaylistTracks(PlaylistId, PageReq),
@@ -268,14 +268,15 @@ impl<T: ArtistReader> ArtistReader for Cached<T> {
     async fn artist_albums(
         &self,
         id: &ArtistId,
+        kind: ReleaseKind,
         page: PageReq,
     ) -> Result<Page<Album>, CatalogError> {
         self.cached(
-            Key::ArtistAlbums(id.clone(), page),
+            Key::ArtistAlbums(id.clone(), kind, page),
             self.config.catalog_ttl,
             Value::AlbumPage,
             unwrap_as!(AlbumPage),
-            self.inner.artist_albums(id, page),
+            self.inner.artist_albums(id, kind, page),
         )
         .await
     }

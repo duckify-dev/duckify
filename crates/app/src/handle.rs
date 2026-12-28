@@ -8,6 +8,7 @@ use crate::services::{
     RecentRequest, SessionRequest,
 };
 use crate::store::{Action, AppState, KeptPage, RecentSearch, SleepTimer};
+use duckify_domain::ports::ReleaseKind;
 use duckify_domain::{Album, AlbumId, Artist, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
     PlayContext, PlayerCommand, QueueItem, QueueLocation, QueueSlot, RepeatMode, ShuffleMode,
@@ -286,9 +287,9 @@ impl AppHandle {
         let _ = self.artist.send(ArtistRequest::MoreSongs);
     }
 
-    /// Next page of the open artist's albums; ignored while one is loading.
-    pub fn more_artist_albums(&self) {
-        let _ = self.artist.send(ArtistRequest::MoreAlbums);
+    /// Next page of the open artist's albums or singles; ignored while one is loading.
+    pub fn more_artist_releases(&self, kind: ReleaseKind) {
+        let _ = self.artist.send(ArtistRequest::MoreReleases(kind));
     }
 
     pub fn open_saved_tracks(&self) {

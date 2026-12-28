@@ -7,10 +7,12 @@ use duckify_app::App;
 use duckify_audio_out::{AudioOutput, OutputConfig};
 use duckify_domain::ports::{AudioSink, OutputSelector, SecretStore};
 use duckify_domain::testing::{
-    fake_playlist, fake_track, FakeAuth, FakeCatalog, FakePersonalPlaylists, FakeRecommendations,
-    FakeTrackSource,
+    fake_playlist, fake_track, FakeAuth, FakeCatalog, FakePersonalPlaylists, FakeProfiles,
+    FakeRecommendations, FakeTrackSource,
 };
-use duckify_domain::{Album, AlbumKind, Artist, AudioFormat, Normalization, StorageError, TrackId};
+use duckify_domain::{
+    Album, AlbumKind, Artist, ArtistProfile, AudioFormat, Normalization, StorageError, TrackId,
+};
 use duckify_librespot::LibrespotConfig;
 use duckify_mixer::{EqControl, EqualPower, FadeControl, FadePolicy, Linear};
 use duckify_player::PlayerConfig;
@@ -123,6 +125,11 @@ fn demo_catalog() -> FakeCatalog {
             total_tracks: 3,
         })
         .into();
+    let mut single = c.albums[0].clone();
+    single.id = "Demo single".into();
+    single.name = "Demo single".into();
+    single.kind = AlbumKind::Single;
+    c.albums.push(single);
     let mut all = fake_playlist("demo-sve", "All demo tracks");
     all.total_tracks = 6;
     c.add_playlist(
@@ -130,6 +137,23 @@ fn demo_catalog() -> FakeCatalog {
         (1..=6).map(|i| TrackId::new(format!("demo{i}"))).collect(),
     );
     c
+}
+
+fn demo_profiles() -> FakeProfiles {
+    let similar = ["Goose", "Swan", "Heron", "Mallard", "Pelican"].map(|name| Artist {
+        id: name.into(),
+        name: name.into(),
+        images: vec![],
+        genres: vec![],
+    });
+    let biography = "Duck plays sine waves and nothing else. ".repeat(20);
+    let profile = ArtistProfile {
+        biography: Some(format!("{biography}\nEvery tone lasts twenty seconds.")),
+        similar: similar.into(),
+    };
+    FakeProfiles {
+        profile: Mutex::new(Some(profile)),
+    }
 }
 
 fn demo_mixes() -> FakePersonalPlaylists {
@@ -696,6 +720,7 @@ pub fn build(
         .player_config(player)
         .recommendations(Arc::new(demo_recommendations()))
         .personal_playlists(Arc::new(demo_mixes()))
+        .artist_profiles(Arc::new(demo_profiles()))
         .build()?;
         return Ok((app, outputs, engine));
     }
@@ -723,6 +748,7 @@ pub fn build(
         .player_config(player)
         .recommendations(Arc::new(spotify.recommendations))
         .personal_playlists(Arc::new(spotify.personal))
+        .artist_profiles(Arc::new(spotify.profiles))
         .clear_api_cache(Arc::new(move || account_cache.clear()));
     // Keš na disku: liste za trenutni prikaz i sesija plejera (bez tajni).
     if let Some(p) = &paths {

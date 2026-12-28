@@ -1212,7 +1212,9 @@ async fn saved_queue_plays_on_the_phone_after_a_restart() {
 mod artists {
     use super::*;
     use duckify_app::ArtistPage;
-    use duckify_domain::{Album, AlbumKind, Artist};
+    use duckify_domain::ports::ReleaseKind;
+    use duckify_domain::testing::FakeProfiles;
+    use duckify_domain::{Album, AlbumKind, Artist, ArtistProfile};
 
     /// `ar1` has two songs and `albums` albums.
     fn catalog(albums: usize) -> Arc<FakeCatalog> {
@@ -1255,7 +1257,7 @@ mod artists {
     }
 
     fn albums(p: &ArtistPage) -> usize {
-        p.albums.loaded().map_or(0, |a| a.len())
+        p.albums.list.loaded().map_or(0, |a| a.len())
     }
 
     fn whole(s: &AppState) -> bool {
@@ -1272,16 +1274,102 @@ mod artists {
         assert_eq!(page.artist.loaded().unwrap().name, "Prvi");
         let songs = page.songs.loaded().unwrap();
         assert_eq!(songs.len(), 2, "samo pesme tog izvođača");
-        assert_eq!((albums(&page), page.total_albums), (10, 23));
+        assert_eq!((albums(&page), page.albums.total), (10, 23));
 
         // A second click while the page loads asks for nothing.
-        h.more_artist_albums();
-        h.more_artist_albums();
+        h.more_artist_releases(ReleaseKind::Albums);
+        h.more_artist_releases(ReleaseKind::Albums);
         let s = until(&h, |s| albums(s.library.artist.as_ref().unwrap()) == 20).await;
-        assert!(s.library.artist.unwrap().more_albums.is_some());
-        h.more_artist_albums();
+        assert!(s.library.artist.unwrap().albums.more.is_some());
+        h.more_artist_releases(ReleaseKind::Albums);
         let s = until(&h, |s| albums(s.library.artist.as_ref().unwrap()) == 23).await;
-        assert!(s.library.artist.unwrap().more_albums.is_none());
+        assert!(s.library.artist.unwrap().albums.more.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn singles_are_a_list_of_their_own() {
+        // Behind more albums than fit in the first page.
+        let mut c = FakeCatalog {
+            artists: catalog(0).artists.clone(),
+            albums: catalog(12).albums.clone(),
+            ..FakeCatalog::default()
+        };
+        for i in 0..11 {
+            let mut single = c.albums[0].clone();
+            single.id = format!("s{i}").into();
+            single.kind = AlbumKind::Single;
+            c.albums.push(single);
+        }
+        c.albums[1].kind = AlbumKind::Compilation;
+        let app = app(Arc::new(c), Arc::default());
+        let h = app.handle();
+        h.open_artist("ar1".into());
+        let singles = |s: &AppState| {
+            let p = s.library.artist.as_ref();
+            p.and_then(|p| Some(p.singles.list.loaded()?.len()))
+        };
+        let s = until(&h, |s| whole(s) && singles(s).is_some()).await;
+        let page = s.library.artist.as_ref().unwrap();
+        assert_eq!((albums(page), page.albums.total), (10, 12));
+        assert_eq!((singles(&s), page.singles.total), (Some(10), 11));
+        assert!(s.album(&"s3".into()).is_some(), "za meni");
+
+        h.more_artist_releases(ReleaseKind::Singles);
+        let s = until(&h, |s| singles(s) == Some(11)).await;
+        let page = s.library.artist.unwrap();
+        assert!(page.singles.more.is_none());
+        assert_eq!(albums(&page), 10, "albumi čekaju svoje dugme");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn profile_that_did_not_load_is_asked_for_again() {
+        let (store, profiles) = (
+            Arc::new(MemKv::default()),
+            Arc::new(FakeProfiles::default()),
+        );
+        let app = |catalog| {
+            App::builder(
+                FakeTrackSource::new(),
+                FakeSink::new(AudioFormat::CD),
+                catalog,
+                Arc::new(FakeAuth::default()),
+            )
+            .store(store.clone())
+            .artist_profiles(profiles.clone())
+            .build()
+            .unwrap()
+        };
+        let profile = |s: &AppState| s.library.artist.as_ref().and_then(|p| p.profile.clone());
+        {
+            let app = app(catalog(1));
+            let h = app.handle();
+            h.open_artist("ar1".into());
+            let s = until(&h, whole).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(profile(&h.state()).is_none());
+            assert!(s.notices.is_empty(), "stranica radi i bez toga");
+
+            let mut similar = catalog(1).artists[0].clone();
+            similar.id = "ar9".into();
+            *profiles.profile.lock().unwrap() = Some(ArtistProfile {
+                biography: Some("O izvođaču".into()),
+                similar: vec![similar],
+            });
+            h.open_artist("ar1".into());
+            let s = until(&h, |s| profile(s).is_some()).await;
+            assert!(s.artist(&"ar9".into()).is_some(), "za praćenje iz menija");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        *profiles.profile.lock().unwrap() = None;
+        let app = app(Arc::new(FakeCatalog::default()));
+        let h = app.handle();
+        h.open_artist("ar1".into());
+        let s = until(&h, |s| profile(s).is_some()).await;
+        assert_eq!(
+            profile(&s).unwrap().biography.as_deref(),
+            Some("O izvođaču"),
+            "sa diska"
+        );
     }
 
     fn songs(s: &AppState) -> Vec<String> {
@@ -1360,7 +1448,7 @@ mod artists {
             let h = app.handle();
             h.open_artist("ar1".into());
             until(&h, whole).await;
-            h.more_artist_albums();
+            h.more_artist_releases(ReleaseKind::Albums);
             until(&h, |s| albums(s.library.artist.as_ref().unwrap()) == 12).await;
             // The page is written to disk right after its last part is shown.
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1390,7 +1478,7 @@ mod artists {
             }
         };
         let page = s.library.artist.unwrap();
-        assert!(matches!(page.albums, duckify_app::Loadable::Failed(_)));
+        assert!(matches!(page.albums.list, duckify_app::Loadable::Failed(_)));
     }
 
     #[tokio::test(flavor = "multi_thread")]

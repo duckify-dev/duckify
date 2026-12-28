@@ -119,6 +119,7 @@ domain/src/
 │  ├─ playback.rs   # TrackSource, PcmStream
 │  ├─ output.rs     # AudioSink, DeviceWatcher
 │  ├─ catalog.rs    # CatalogSearch, AlbumReader, ArtistReader
+│  ├─ profile.rs    # ArtistProfiles (biography, similar artists)
 │  ├─ library.rs    # PlaylistReader, PlaylistWriter, SavedTracks, Collection
 │  ├─ auth.rs       # AuthProvider
 │  ├─ system.rs     # MediaControls, Notifier
@@ -293,6 +294,8 @@ Implements `TrackSource` and `AuthProvider`.
 librespot/src/
 ├─ session.rs      # Session lifecycle, reconnect
 ├─ auth.rs         # OAuth (librespot-oauth), credential cache
+├─ pathfinder.rs   # requests of Spotify's web player, undocumented: only for extras
+├─ profile.rs      # LibrespotArtistProfiles: biography, similar artists
 ├─ browser.rs      # browser login: cancellation, expiry, port in use
 ├─ source.rs       # LibrespotSource: TrackSource
 ├─ stream.rs       # LibrespotPcm: PcmStream (decoding → f32)

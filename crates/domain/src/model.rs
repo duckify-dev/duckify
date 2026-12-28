@@ -153,6 +153,15 @@ pub struct Artist {
     pub genres: Vec<String>,
 }
 
+/// About an artist. Either part can be missing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtistProfile {
+    /// Plain text, in paragraphs.
+    pub biography: Option<String>,
+    /// Artists with the same listeners, the closest first.
+    pub similar: Vec<Artist>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserRef {
     pub id: UserId,

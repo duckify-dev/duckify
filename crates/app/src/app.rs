@@ -10,9 +10,9 @@ use crate::services::{
 };
 use crate::store::spawn_store;
 use duckify_domain::ports::{
-    AlbumReader, ArtistReader, AudioCapture, AudioSink, AuthProvider, CatalogSearch, Collection,
-    ConnectDevices, KeyValueStore, PersonalPlaylists, PlaylistReader, PlaylistWriter,
-    Recommendations, RemotePlayer, SavedTracks, TopItems, TrackReader, TrackSource,
+    AlbumReader, ArtistProfiles, ArtistReader, AudioCapture, AudioSink, AuthProvider,
+    CatalogSearch, Collection, ConnectDevices, KeyValueStore, PersonalPlaylists, PlaylistReader,
+    PlaylistWriter, Recommendations, RemotePlayer, SavedTracks, TopItems, TrackReader, TrackSource,
 };
 use duckify_player::{Player, PlayerConfig};
 use std::sync::Arc;
@@ -62,6 +62,7 @@ pub struct AppBuilder<S, O, C, A> {
     remote: Option<Remote>,
     recommendations: Option<Arc<dyn Recommendations>>,
     personal: Option<Arc<dyn PersonalPlaylists>>,
+    profiles: Option<Arc<dyn ArtistProfiles>>,
     clear_api_cache: Option<ClearHook>,
 }
 
@@ -121,6 +122,12 @@ where
     /// Where the playlists Spotify makes for the user come from; without it Home has none.
     pub fn personal_playlists(mut self, source: Arc<dyn PersonalPlaylists>) -> Self {
         self.personal = Some(source);
+        self
+    }
+
+    /// Where biographies and similar artists come from; without it artists have none.
+    pub fn artist_profiles(mut self, source: Arc<dyn ArtistProfiles>) -> Self {
+        self.profiles = Some(source);
         self
     }
 
@@ -214,6 +221,7 @@ where
                     bus.clone(),
                     self.store.clone(),
                 )
+                .profiles(self.profiles)
                 .run(),
             ),
             tokio::spawn(
@@ -294,6 +302,7 @@ impl App {
             remote: None,
             recommendations: None,
             personal: None,
+            profiles: None,
             clear_api_cache: None,
         }
     }
