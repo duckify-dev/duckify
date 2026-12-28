@@ -1459,6 +1459,7 @@ dependencies = [
 name = "duckify-app"
 version = "0.10.0"
 dependencies = [
+ "chrono",
  "duckify-domain",
  "duckify-i18n",
  "duckify-player",

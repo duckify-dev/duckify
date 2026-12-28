@@ -111,9 +111,14 @@ pub(crate) fn track_uri(id: &TrackId) -> String {
 }
 
 /// Telo za `POST /playlists/{id}/items`.
-pub(crate) fn add_items_body(ids: &[TrackId]) -> String {
+/// Without a place (`at`) they go to the end.
+pub(crate) fn add_items_body(ids: &[TrackId], at: Option<u32>) -> String {
     let uris: Vec<String> = ids.iter().map(track_uri).collect();
-    serde_json::json!({ "uris": uris }).to_string()
+    let mut body = serde_json::json!({ "uris": uris });
+    if let Some(at) = at {
+        body["position"] = at.into();
+    }
+    body.to_string()
 }
 
 /// Telo za `DELETE /playlists/{id}/items`.
@@ -705,7 +710,7 @@ mod tests {
     fn bodies_have_expected_shape() {
         let ids = [TrackId::new("a"), TrackId::new("spotify:local:x:y:z:1")];
         assert_eq!(
-            add_items_body(&ids),
+            add_items_body(&ids, None),
             r#"{"uris":["spotify:track:a","spotify:local:x:y:z:1"]}"#
         );
         assert_eq!(

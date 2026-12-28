@@ -425,7 +425,12 @@ impl ShellVm {
         let newest = self.state.notice_seq;
         for n in state.notices.iter().filter(|n| n.id > newest) {
             let (app, id) = (self.app.clone(), n.id);
-            let ttl = if n.brief { TOAST_TTL } else { NOTICE_TTL };
+            // With a button there has to be time to reach it.
+            let ttl = if n.brief && n.undo.is_none() {
+                TOAST_TTL
+            } else {
+                NOTICE_TTL
+            };
             cx.spawn(async move |_, cx| {
                 cx.background_executor().timer(ttl).await;
                 app.dismiss_notice(id);

@@ -152,6 +152,16 @@ macro_rules! delegate_ports {
                 self.run(false, || self.inner.add(id, tracks)).await
             }
 
+            /// Not idempotent, like `add`.
+            async fn insert(
+                &self,
+                id: &duckify_domain::PlaylistId,
+                at: u32,
+                tracks: &[duckify_domain::TrackId],
+            ) -> Result<(), duckify_domain::CatalogError> {
+                self.run(false, || self.inner.insert(id, at, tracks)).await
+            }
+
             async fn remove(
                 &self,
                 id: &duckify_domain::PlaylistId,

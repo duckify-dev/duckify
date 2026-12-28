@@ -280,6 +280,16 @@ async fn playlist_writes_are_chunked_with_correct_bodies() {
         del,
         serde_json::json!({"items": [{"uri": "spotify:track:t0"}, {"uri": "spotify:track:t1"}]})
     );
+
+    api.insert(&PlaylistId::new(id), 7, &ids).await.unwrap();
+    let reqs = http.requests();
+    let body = |i: usize| -> serde_json::Value {
+        serde_json::from_str(reqs[i].body.as_ref().unwrap()).unwrap()
+    };
+    assert_eq!(body(3)["position"], 7);
+    assert_eq!(body(3)["uris"][0], "spotify:track:t0");
+    assert_eq!(body(4)["position"], 107);
+    assert_eq!(body(4)["uris"][0], "spotify:track:t100");
 }
 
 #[tokio::test]

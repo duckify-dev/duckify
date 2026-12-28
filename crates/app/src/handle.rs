@@ -460,6 +460,11 @@ impl AppHandle {
         self.bus.publish(Action::RefusalAnswered);
     }
 
+    /// Puts back the songs of a removal, by [`Notice::undo`](crate::Notice::undo).
+    pub fn undo_removal(&self, undo: u64) {
+        self.lib(LibraryRequest::UndoRemoval(undo));
+    }
+
     pub fn dismiss_notice(&self, id: u64) {
         self.bus.publish(Action::DismissNotice(id));
     }

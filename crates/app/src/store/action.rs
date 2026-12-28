@@ -49,6 +49,12 @@ pub enum Action {
         source: ListSource,
         tracks: std::sync::Arc<Vec<Track>>,
     },
+    /// Removed songs are in the list again (the open list takes it over).
+    TracksRestored {
+        source: ListSource,
+        tracks: std::sync::Arc<Vec<Track>>,
+        added: u32,
+    },
     PlaylistRenamed {
         id: duckify_domain::PlaylistId,
         name: String,
@@ -109,6 +115,13 @@ pub enum Action {
     Notice(String),
     /// Short confirmation shown as a small toast.
     Toast(String),
+    /// Songs are gone from a playlist, or could not be put back (`failed`). They can
+    /// be put back with this number (`LibraryRequest::UndoRemoval`).
+    Undoable {
+        text: String,
+        undo: u64,
+        failed: bool,
+    },
     DismissNotice(u64),
     /// No window is open: what the closed screens showed is let go, except this page.
     ScreensClosed(Option<KeptPage>),

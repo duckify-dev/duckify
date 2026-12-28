@@ -410,6 +410,16 @@ action_remove_album = "Removing the album"
 action_follow = "Following the artist"
 action_unfollow = "Unfollowing the artist"
 
+song_removed = "Removed “{name}”"
+undo = "Undo"
+songs_back = "Put back in {name}"
+not_all_back = "Not everything could be put back. Files from your computer, and copies further down a playlist that wasn't fully loaded, have to be added again by hand."
+action_undo_removal = "Putting the songs back"
+
+[notice.songs_removed]
+one = "Removed {n} song"
+other = "Removed {n} songs"
+
 [devices]
 title = "Devices"
 system_default = "System default"

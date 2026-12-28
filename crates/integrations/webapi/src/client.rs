@@ -359,9 +359,24 @@ impl<A: AuthProvider, H: HttpTransport> PlaylistWriter for WebApiCatalog<A, H> {
                 Method::Post,
                 &path,
                 &[],
-                Some(mapping::add_items_body(chunk)),
+                Some(mapping::add_items_body(chunk, None)),
             )
             .await?;
+        }
+        Ok(())
+    }
+
+    async fn insert(
+        &self,
+        id: &PlaylistId,
+        at: u32,
+        tracks: &[TrackId],
+    ) -> Result<(), CatalogError> {
+        let path = format!("playlists/{}/items", seg(id.as_str())?);
+        for (i, chunk) in tracks.chunks(PLAYLIST_WRITE_MAX).enumerate() {
+            let at = at + (i * PLAYLIST_WRITE_MAX) as u32;
+            let body = mapping::add_items_body(chunk, Some(at));
+            self.call(Method::Post, &path, &[], Some(body)).await?;
         }
         Ok(())
     }

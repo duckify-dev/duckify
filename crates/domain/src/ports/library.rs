@@ -44,6 +44,14 @@ pub trait PlaylistWriter: Send + Sync {
         id: &PlaylistId,
         tracks: &[TrackId],
     ) -> impl Future<Output = Result<(), CatalogError>> + Send;
+    /// Puts the tracks in at `at`, counted from 0 over all items, also those that are
+    /// not songs; what stands there and below moves down.
+    fn insert(
+        &self,
+        id: &PlaylistId,
+        at: u32,
+        tracks: &[TrackId],
+    ) -> impl Future<Output = Result<(), CatalogError>> + Send;
     fn remove(
         &self,
         id: &PlaylistId,
