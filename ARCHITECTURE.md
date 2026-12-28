@@ -456,14 +456,16 @@ ui/
 │           volume_slider.rs, icon_button.rs, list.rs
 └─ views/
    └─ src/
-      ├─ shell.rs          # main layout: sidebar + content + bar
-      ├─ sidebar/          # library, playlists
-      ├─ library/          # liked songs, albums
-      ├─ playlist/         # a playlist's track list
-      ├─ search/           # search
-      ├─ now_playing/      # bottom bar
-      ├─ queue/            # play queue
-      └─ settings/         # settings (crossfade, buffer, output)
+      ├─ lib.rs            # Hooks: what the app gives the views at the start
+      ├─ shell_vm/         # state of the interface and what the user does with it:
+      │                    #   library, menus, panels, lyrics, volume, equalizer,
+      │                    #   settings, dialogs
+      ├─ vm/               # AppState → data ready for drawing, one file per screen
+      └─ ui/               # drawing, one file per screen or part of one
+         ├─ shell.rs       # main layout: sidebar + content + side panel + bar
+         ├─ menu/          # popup menus; entries.rs: what each one offers
+         ├─ settings.rs    # Settings; Choice: a setting with a dropdown
+         └─ fading.rs      # menus and dialogs that fade out when closed
 ```
 
 ### 7.2 MVVM per screen
@@ -510,6 +512,8 @@ bin/tonal/src/
 ├─ main.rs         # starts GPUI + tokio
 ├─ config.rs       # reads the configuration
 ├─ wiring.rs       # Builder + Factory
+├─ settings.rs     # hooks for Settings; each writes its choice to config.toml
+├─ demo.rs         # tones and a catalog in memory, for --demo
 └─ logging.rs      # tracing subscriber
 ```
 
