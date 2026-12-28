@@ -1,12 +1,12 @@
 //! Ekran pretrage: pesme, albumi i plejliste, izvođači.
 
 use super::{loading_indicator, message, section_label, track_list};
-use crate::shell_vm::ShellVm;
+use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{Route, SearchItem, SearchVm};
 use duckify_app::PlayContext;
 use duckify_components::Cover;
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, px, Entity, FontWeight, Pixels, SharedString};
+use gpui::{div, prelude::*, px, Entity, FontWeight, MouseButton, Pixels, SharedString};
 
 /// Height of an artist chip.
 const ARTIST_CHIP: Pixels = px(34.);
@@ -71,7 +71,8 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                                 cover_url.clone(),
                             ),
                         };
-                        let shell = shell.clone();
+                        let (shell, menu) = (shell.clone(), shell.clone());
+                        let page = route.clone();
                         div()
                             .id(SharedString::from(format!("res-{key}")))
                             .flex()
@@ -84,6 +85,18 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                             .hover(move |s| s.bg(hover))
                             .on_click(move |_, _, cx| {
                                 shell.update(cx, |s, cx| s.navigate(route.clone(), cx))
+                            })
+                            .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                                let kind = match &page {
+                                    Route::Album(id) => Some(MenuKind::Album(id.clone())),
+                                    Route::Playlist(id) => {
+                                        super::share::playlist_menu(menu.read(cx).state(), id)
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(kind) = kind {
+                                    menu.update(cx, |s, cx| s.open_menu(kind, e.position, cx));
+                                }
                             })
                             .child(Cover::new(key, m.row_cover + m.space_4).url(url))
                             .child(
@@ -119,12 +132,17 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                     .gap(m.space_3)
                     .children(vm.artists.iter().map(|a| {
                         let (shell, id, hover) = (shell.clone(), a.id.clone(), c.card_hover);
+                        let (menu, id2) = (shell.clone(), a.id.clone());
                         div()
                             .id(SharedString::from(format!("res-artist-{}", a.id)))
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
                             .on_click(move |_, _, cx| {
                                 shell.update(cx, |s, cx| s.navigate(Route::Artist(id.clone()), cx))
+                            })
+                            .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                                let kind = MenuKind::Artist(id2.clone());
+                                menu.update(cx, |s, cx| s.open_menu(kind, e.position, cx));
                             })
                             .px(m.space_4)
                             .h(ARTIST_CHIP)

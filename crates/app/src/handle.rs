@@ -280,6 +280,11 @@ impl AppHandle {
         self.bus.publish(crate::store::Action::Notice(message));
     }
 
+    /// Shows a short confirmation that leaves quickly.
+    pub fn toast(&self, message: String) {
+        self.bus.publish(crate::store::Action::Toast(message));
+    }
+
     /// Reads the account's Spotify Connect devices.
     pub fn load_devices(&self) {
         self.lib(LibraryRequest::LoadDevices);

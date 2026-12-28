@@ -9,7 +9,9 @@ use duckify_components::{
 };
 use duckify_domain::Track;
 use duckify_theme::Theme;
-use gpui::{div, list, prelude::*, px, AnyElement, Div, Entity, FontWeight, ListState, Pixels};
+use gpui::{
+    div, list, prelude::*, px, AnyElement, App, Div, Entity, FontWeight, ListState, Pixels,
+};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -125,7 +127,7 @@ pub fn rows(
 }
 
 /// Gornji deo ekrana: veliki omot, naslov, Pusti / Nasumično.
-fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
+fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
 
     let (s_play, s_shuffle) = (shell.clone(), shell.clone());
@@ -254,6 +256,7 @@ fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
                                     s.play_from_start(&tr2, ctx2.clone());
                                 }),
                         )
+                        .children(super::share::button(&vm.context, shell, t, cx))
                         .when_some(playlist, |d, id| {
                             d.child(
                                 IconButton::new("list-more", IconName::More)
@@ -314,7 +317,7 @@ pub fn render(
             // Blok (ne flex) kao i omotač reda: deca se rastežu do pune širine.
             return div()
                 .w_full()
-                .child(hero(&vm, &shell, &t).w_full())
+                .child(hero(&vm, &shell, &t, cx).w_full())
                 .child(
                     // Top of the rounded card that holds the rows.
                     div().w_full().px(m.space_6).pt(m.space_4).child(

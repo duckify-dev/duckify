@@ -2,7 +2,7 @@
 //! One menu at a time; it closes on a pick or a click outside it.
 
 use crate::shell_vm::{Menu, MenuKind, ShellVm};
-use crate::vm::Route;
+use crate::vm::{Route, ShareLink};
 use duckify_app::QueueLocation;
 use duckify_components::{Icon, IconName};
 use duckify_theme::Theme;
@@ -81,6 +81,41 @@ fn remove_queue_item(shell: &Entity<ShellVm>, location: QueueLocation) -> Entry 
     )
 }
 
+/// "Share" and "Copy link"; nothing for what has no link.
+fn share_entries(link: Option<ShareLink>, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
+    let Some(link) = link else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if ShellVm::can_share(cx) {
+        let (s, link) = (shell.clone(), link.clone());
+        out.push(Entry::Item(
+            Item::new(t("menu.share"), move |window, cx| {
+                s.update(cx, |s, cx| s.share(link.clone(), window, cx))
+            })
+            .icon(IconName::Share),
+        ));
+    }
+    let s = shell.clone();
+    out.push(Entry::Item(
+        Item::new(t("menu.copy_link"), move |_, cx| {
+            s.update(cx, |s, cx| s.copy_link(link.clone(), cx))
+        })
+        .icon(IconName::Link),
+    ));
+    out
+}
+
+fn open_page(route: Route, shell: &Entity<ShellVm>) -> Entry {
+    let s = shell.clone();
+    Entry::Item(
+        Item::new(t("sidebar.open"), move |_, cx| {
+            s.update(cx, |s, cx| s.follow(route.clone(), cx))
+        })
+        .icon(IconName::Play),
+    )
+}
+
 /// The menu's entries for what was right-clicked.
 fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
     let s = shell.clone();
@@ -122,6 +157,11 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .icon(IconName::Play),
                 ));
             }
+            out.extend(share_entries(
+                ShareLink::playlist(vm.state(), id),
+                shell,
+                cx,
+            ));
             let folders: Vec<_> = layout
                 .folders
                 .iter()
@@ -172,6 +212,17 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             }
             out
         }
+        MenuKind::Album(id) => {
+            let mut out = vec![open_page(Route::Album(id.clone()), shell)];
+            out.extend(share_entries(ShareLink::album(vm.state(), id), shell, cx));
+            out
+        }
+        MenuKind::Artist(id) => {
+            let mut out = vec![open_page(Route::Artist(id.clone()), shell)];
+            out.extend(share_entries(ShareLink::artist(vm.state(), id), shell, cx));
+            out
+        }
+        MenuKind::Share(link) => share_entries(Some(link.clone()), shell, cx),
         MenuKind::DeletePlaylist(id) => {
             let name = vm
                 .state()
@@ -430,6 +481,11 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     })
                     .icon(IconName::Album),
                 ));
+            }
+            let share = share_entries(ShareLink::track(&tr), &s, cx);
+            if !share.is_empty() {
+                out.push(Entry::Separator);
+                out.extend(share);
             }
             out
         }
