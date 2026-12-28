@@ -7,17 +7,19 @@ use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{ListView, Sort, SortBy, TrackListVm};
 use duckify_app::PlayContext;
 use duckify_components::{
-    columns, Cover, DragPreview, DragScroll, DropSlot, IconName, PillButton, PillStyle, TrackRow,
-    TrackRowData,
+    columns, Cover, DragPreview, DragScroll, DropSlot, IconButton, IconName, PillButton, PillStyle,
+    TrackRow, TrackRowData,
 };
 use duckify_domain::Track;
 use duckify_theme::Theme;
 use gpui::{
-    div, list, prelude::*, px, AnyElement, App, Axis, Div, Entity, FocusHandle, FontWeight,
-    ListState, MouseButton, Pixels, SharedString, Window,
+    div, ease_out_quint, list, prelude::*, px, Animation, AnimationExt, AnyElement, App, Axis, Div,
+    Entity, FocusHandle, Focusable, FontWeight, ListState, MouseButton, Pixels, SharedString,
+    Window,
 };
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Na stranici albuma sve pesme imaju isti album, pa se kolona izostavlja.
 fn show_album(context: &PlayContext) -> bool {
@@ -50,38 +52,61 @@ fn column_label(
         .into_any_element()
 }
 
-/// Search field of the page. Enter leaves it and keeps the search. The first Escape
-/// clears it, the next one leaves.
+/// Width of the open search field.
+const SEARCH_WIDTH: Pixels = px(280.);
+
+/// The search of the page: an icon that opens into the field. Enter leaves the field and
+/// keeps the search. The first Escape clears it, the next one leaves. Left without a
+/// text, the field closes.
 pub(super) fn page_search(
     shell: &Entity<ShellVm>,
     focus: &FocusHandle,
     t: &Theme,
+    window: &Window,
     cx: &App,
-) -> Div {
-    let field = shell.read(cx).list_search().cloned();
+) -> Option<AnyElement> {
+    let m = &t.metrics;
+    let field = shell.read(cx).list_search()?.clone();
+    let handle = field.focus_handle(cx);
+    if field.read(cx).text().is_empty() && !handle.is_focused(window) {
+        let icon = IconButton::new("page-search", IconName::Search)
+            .size(m.search_height)
+            .icon_size(m.icon_md)
+            .color(t.colors.text)
+            .on_click(move |window, cx| handle.focus(window, cx));
+        return Some(icon.into_any_element());
+    }
     let (typed, focus) = (field.clone(), focus.clone());
-    div()
-        .w(t.metrics.search_width)
+    let open = div()
+        .w(SEARCH_WIDTH)
         .min_w(Pixels::ZERO)
         .capture_key_down(move |e, window, cx| {
-            let empty = !typed
-                .as_ref()
-                .is_some_and(|f| !f.read(cx).text().is_empty());
+            let empty = typed.read(cx).text().is_empty();
             let key = e.keystroke.key.as_str();
             if key == "enter" || (key == "escape" && empty) {
                 cx.stop_propagation();
                 focus.focus(window, cx);
             }
         })
-        .children(field)
+        .child(field);
+    if cx.reduce_motion() {
+        return Some(open.into_any_element());
+    }
+    let closed = m.search_height;
+    let opening = Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint());
+    let open = open.with_animation("page-search-open", opening, move |d, v| {
+        d.w(closed + (SEARCH_WIDTH - closed) * v)
+    });
+    Some(open.into_any_element())
 }
 
-/// Search field and order of the playlist, above its songs.
+/// Search and order of the playlist, above its songs.
 fn tools(
     vm: &TrackListVm,
     shell: &Entity<ShellVm>,
     focus: &FocusHandle,
     t: &Theme,
+    window: &Window,
     cx: &App,
 ) -> Div {
     let m = &t.metrics;
@@ -98,7 +123,6 @@ fn tools(
         .items_center()
         .gap(m.space_4)
         .pb(m.space_3)
-        .child(page_search(shell, focus, t, cx))
         .child(
             div()
                 .flex_1()
@@ -108,6 +132,7 @@ fn tools(
                 .text_color(t.colors.text_muted)
                 .children(waits),
         )
+        .children(page_search(shell, focus, t, window, cx))
         .child(
             PillButton::new("list-sort", order)
                 .icon(IconName::Sort)
@@ -457,7 +482,7 @@ pub fn render(
         && vm.view.is_plain()
         && matches!(&vm.context, PlayContext::Playlist(id) if shell.read(cx).can_edit(id));
     let (drop_shell, drop_out_shell) = (shell.clone(), shell.clone());
-    let rows = list(state.clone(), move |i, _, cx| {
+    let rows = list(state.clone(), move |i, window, cx| {
         let m = &t.metrics;
         if i == 0 {
             let below = if vm.error.is_some() {
@@ -479,8 +504,8 @@ pub fn render(
                 let order = vm.findable.then_some((vm.view.sort, &shell));
                 column_header(show_album(&vm.context), order, &t).into_any_element()
             };
-            let tools =
-                (vm.findable && vm.error.is_none()).then(|| tools(&vm, &shell, &focus, &t, cx));
+            let tools = (vm.findable && vm.error.is_none())
+                .then(|| tools(&vm, &shell, &focus, &t, window, cx));
             // Stavke liste ne dobijaju širinu same od sebe: w_full da zaglavlje
             // i kolone idu do desne ivice kao i redovi.
             // Blok (ne flex) kao i omotač reda: deca se rastežu do pune širine.

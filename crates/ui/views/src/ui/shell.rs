@@ -861,7 +861,7 @@ impl Render for Shell {
                 self.home_page(state, now.playing, width, &t)
             }
             Route::Library => {
-                home::render_library(&sidebar_vm, rename, &self.vm, &self.focus, &t, cx)
+                home::render_library(&sidebar_vm, rename, &self.vm, &self.focus, &t, window, cx)
                     .into_any_element()
             }
             Route::Artist(_) => match ArtistVm::from_state(state, &route, liked) {

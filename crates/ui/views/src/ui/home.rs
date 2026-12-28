@@ -23,7 +23,7 @@ use duckify_domain::{ArtistRef, Track, TrackId};
 use duckify_theme::Theme;
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Div, Entity,
-    FocusHandle, FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful,
+    FocusHandle, FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful, Window,
 };
 use std::sync::Arc;
 
@@ -995,42 +995,18 @@ fn library_items(
     out
 }
 
-/// "Library (n)", the tabs and the create button.
-fn library_header(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
+/// "+": a new playlist or folder.
+fn create_button(shell: &Entity<ShellVm>, t: &Theme) -> IconButton {
     let (c, m) = (t.colors, t.metrics.clone());
     let create = shell.clone();
-    let count = Some(vm.playlists.len() + 1);
-    collection::library_header(count, LibraryTab::Playlists, shell, t)
-        .child(div().flex_1())
-        .child(
-            IconButton::new("library-page-create", IconName::Plus)
-                .size(m.icon_button + px(4.))
-                .icon_size(m.icon_md)
-                .color(c.text)
-                .on_click(move |w, cx| {
-                    let pos = w.mouse_position();
-                    create.update(cx, |s, cx| s.open_menu(MenuKind::Create, pos, cx));
-                }),
-        )
-}
-
-/// The search field above the cards of a tab.
-fn searchable(
-    body: impl IntoElement,
-    shell: &Entity<ShellVm>,
-    focus: &FocusHandle,
-    t: &Theme,
-    cx: &App,
-) -> Div {
-    let m = &t.metrics;
-    let field = page_search(shell, focus, t, cx);
-    div()
-        .flex()
-        .flex_col()
-        .gap(m.space_4)
-        // In a row, so that a narrow window makes the field narrower.
-        .child(div().flex().px(m.space_6).child(field))
-        .child(body)
+    IconButton::new("library-page-create", IconName::Plus)
+        .size(m.icon_button + px(4.))
+        .icon_size(m.icon_md)
+        .color(c.text)
+        .on_click(move |w, cx| {
+            let pos = w.mouse_position();
+            create.update(cx, |s, cx| s.open_menu(MenuKind::Create, pos, cx));
+        })
 }
 
 /// The library page: one of its tabs as a wrapping grid of cards.
@@ -1040,18 +1016,31 @@ pub fn render_library(
     shell: &Entity<ShellVm>,
     focus: &FocusHandle,
     t: &Theme,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     let m = t.metrics.clone();
     let tab = shell.read(cx).library_tab();
+    let search = page_search(shell, focus, t, window, cx);
+    let header = |count: Option<usize>, create: Option<IconButton>| {
+        // Next to the tabs, or under them in a narrow window.
+        let tools = div()
+            .flex()
+            .flex_1()
+            .justify_end()
+            .gap(m.space_2)
+            .children(search)
+            .children(create);
+        collection::library_header(count, tab, shell, t)
+            .flex_wrap()
+            .child(tools)
+    };
     if tab != LibraryTab::Playlists {
         let (count, body) = collection::tab(tab, shell, t, cx);
-        let header = collection::library_header(count, tab, shell, t);
-        return div().px(m.space_6).pt(m.space_3).child(section(
-            header,
-            searchable(body, shell, focus, t, cx),
-            t,
-        ));
+        return div()
+            .px(m.space_6)
+            .pt(m.space_3)
+            .child(section(header(count, None), body, t));
     }
     let items = library_items(vm, rename, shell, t, cx);
     // While the playlists load, or without them, it is not known.
@@ -1078,8 +1067,8 @@ pub fn render_library(
         .px(m.space_6)
         .pt(m.space_3)
         .child(library_section(
-            library_header(vm, shell, t),
-            searchable(body, shell, focus, t, cx),
+            header(Some(vm.playlists.len() + 1), Some(create_button(shell, t))),
+            body,
             shell,
             t,
         ))
