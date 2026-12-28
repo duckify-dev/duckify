@@ -1,8 +1,8 @@
 //! Integracioni testovi aplikacionog sloja sa lažnim adapterima.
 
 use duckify_app::{
-    App, AppHandle, AppState, KeptPage, ListSource, PlayContext, PlaybackStatus, SessionStatus,
-    ShuffleMode, SleepTimer,
+    App, AppHandle, AppState, KeptPage, ListSource, PlayContext, PlaybackStatus, RecentSearch,
+    SessionStatus, ShuffleMode, SleepTimer,
 };
 use duckify_domain::ports::{
     AccessToken, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt, ConnectCommand,
@@ -1622,4 +1622,64 @@ async fn sleep_timer_is_off_until_it_is_set_and_after_it_worked() {
     assert_eq!(s.playback.track, Some("t3".into()));
     assert_eq!(s.playback.position, Duration::ZERO);
     until(&h, |s| s.sleep.is_none()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recent_searches_stay_until_logout_and_only_for_their_account() {
+    let query = |q: &str| RecentSearch::Query(q.into());
+    let track = |name: &str| RecentSearch::Track(Box::new(fake_track("t1", name, "a", "al")));
+    let store = Arc::new(MemKv::default());
+    {
+        let app = app_with_store(store.clone());
+        let h = app.handle();
+        h.login();
+        until(&h, |s| matches!(s.session, SessionStatus::LoggedIn(_))).await;
+        for item in [query("Daft"), query("abba"), track("Old name")] {
+            h.remember_search(item);
+        }
+        // The same ones again move to the top, as they are now.
+        h.remember_search(track("New name"));
+        h.remember_search(query("daft"));
+        h.forget_search(query("ABBA"));
+        let expected = vec![query("daft"), track("New name")];
+        until(&h, |s| *s.recent_searches == expected).await;
+        // They are not part of the page that goes away with the window.
+        h.free_memory(None);
+        h.open_playlist("p1".into());
+        let s = until(&h, |s| s.library.open.is_some()).await;
+        assert_eq!(*s.recent_searches, expected);
+    }
+    let saved = |store: &MemKv| store.0.lock().unwrap().get("recent_searches").cloned();
+    let mine = saved(&store).expect("on disk");
+    {
+        let app = app_with_store(store.clone());
+        let h = app.handle();
+        h.login();
+        until(&h, |s| s.recent_searches.len() == 2).await;
+        for i in 0..30 {
+            h.remember_search(query(&i.to_string()));
+        }
+        let s = until(&h, |s| s.recent_searches.first() == Some(&query("29"))).await;
+        assert_eq!(s.recent_searches.len(), 14);
+        h.logout();
+        until(&h, |s| s.session == SessionStatus::LoggedOut).await;
+        until(&h, |s| s.recent_searches.is_empty()).await;
+        assert_eq!(saved(&store), None);
+    }
+    // Left on disk by another account.
+    let others = String::from_utf8(mine)
+        .unwrap()
+        .replace(r#""owner":"me""#, r#""owner":"other""#);
+    store
+        .0
+        .lock()
+        .unwrap()
+        .insert("recent_searches".into(), others.into_bytes());
+    let app = app_with_store(store);
+    let h = app.handle();
+    h.login();
+    until(&h, |s| matches!(s.session, SessionStatus::LoggedIn(_))).await;
+    h.remember_search(query("mine"));
+    let s = until(&h, |s| !s.recent_searches.is_empty()).await;
+    assert_eq!(*s.recent_searches, [query("mine")]);
 }

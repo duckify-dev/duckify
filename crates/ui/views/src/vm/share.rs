@@ -1,7 +1,7 @@
 //! Links to Spotify's pages, for sharing.
 
 use duckify_app::{AppState, PlayContext};
-use duckify_domain::{Album, AlbumId, ArtistId, PlaylistId, Track};
+use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track};
 
 /// A page on open.spotify.com and what it is called.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,7 +30,7 @@ impl ShareLink {
     }
 
     pub fn album(s: &AppState, id: &AlbumId) -> Option<Self> {
-        let title = find_album(s, id).map_or_else(String::new, |a| {
+        let title = s.album(id).map_or_else(String::new, |a| {
             let artists: Vec<_> = a.artists.iter().map(|a| a.name.as_str()).collect();
             titled(&a.name, &artists.join(", "))
         });
@@ -38,10 +38,7 @@ impl ShareLink {
     }
 
     pub fn artist(s: &AppState, id: &ArtistId) -> Option<Self> {
-        let page = s.library.artist.as_ref().and_then(|p| p.artist.loaded());
-        let found = s.search.results.iter().flat_map(|r| &r.artists.items);
-        let mut known = page.into_iter().chain(found).chain(&*s.library.top_artists);
-        let name = known.find(|a| a.id == *id).map(|a| a.name.clone());
+        let name = s.artist(id).map(|a| a.name.clone());
         Self::new("artist", id.as_str(), name.unwrap_or_default())
     }
 
@@ -72,18 +69,6 @@ fn titled(name: &str, artists: &str) -> String {
     } else {
         format!("{name} · {artists}")
     }
-}
-
-/// An album of any page that is loaded.
-fn find_album<'a>(s: &'a AppState, id: &AlbumId) -> Option<&'a Album> {
-    let open = s.library.open.as_ref().and_then(|l| l.album.as_ref());
-    let artist = s.library.artist.as_ref().and_then(|p| p.albums.loaded());
-    let found = s.search.results.iter().flat_map(|r| &r.albums.items);
-    let artist = artist.into_iter().flat_map(|a| a.iter());
-    open.into_iter()
-        .chain(artist)
-        .chain(found)
-        .find(|a| a.id == *id)
 }
 
 #[cfg(test)]

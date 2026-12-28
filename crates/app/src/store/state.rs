@@ -29,6 +29,8 @@ pub struct AppState {
     /// What follows the track of the last session, until the player gets a queue.
     pub restored_next: Vec<TrackId>,
     pub search: SearchState,
+    /// Newest first.
+    pub recent_searches: Arc<Vec<RecentSearch>>,
     pub library: LibraryState,
     /// Poznati metapodaci pesama (za prikaz reda i "now playing").
     pub tracks: Arc<HashMap<TrackId, Track>>,
@@ -52,6 +54,33 @@ impl AppState {
             tracks.truncate(MAX_RESTORED);
         }
         tracks
+    }
+
+    /// An album that is somewhere on screen.
+    pub fn album(&self, id: &AlbumId) -> Option<&Album> {
+        let l = &self.library;
+        let saved = l.saved_albums.loaded().into_iter().flat_map(|a| a.iter());
+        let open = l.open.iter().filter_map(|o| o.album.as_ref());
+        let of_artist = l.artist.iter().filter_map(|p| p.albums.loaded());
+        let found = self.search.results.iter().flat_map(|r| &r.albums.items);
+        saved
+            .chain(open)
+            .chain(of_artist.flat_map(|a| a.iter()))
+            .chain(found)
+            .find(|a| a.id == *id)
+    }
+
+    /// An artist that is somewhere on screen.
+    pub fn artist(&self, id: &ArtistId) -> Option<&Artist> {
+        let l = &self.library;
+        let followed = l.followed.loaded().into_iter().flat_map(|a| a.iter());
+        let open = l.artist.iter().filter_map(|p| p.artist.loaded());
+        let found = self.search.results.iter().flat_map(|r| &r.artists.items);
+        followed
+            .chain(open)
+            .chain(l.top_artists.iter())
+            .chain(found)
+            .find(|a| a.id == *id)
     }
 
     /// Playback of the player on this computer.
@@ -176,6 +205,30 @@ pub struct SearchState {
     pub loading: bool,
     pub results: Option<SearchResults>,
     pub error: Option<String>,
+}
+
+/// Something the user searched for, or opened from the results.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum RecentSearch {
+    Query(String),
+    Track(Box<Track>),
+    Album(Album),
+    Artist(Artist),
+    Playlist(Playlist),
+}
+
+impl RecentSearch {
+    /// The same thing, whatever else is known about it.
+    pub fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Query(a), Self::Query(b)) => a.to_lowercase() == b.to_lowercase(),
+            (Self::Track(a), Self::Track(b)) => a.id == b.id,
+            (Self::Album(a), Self::Album(b)) => a.id == b.id,
+            (Self::Artist(a), Self::Artist(b)) => a.id == b.id,
+            (Self::Playlist(a), Self::Playlist(b)) => a.id == b.id,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -333,6 +386,21 @@ impl HomeShelves {
     }
 }
 
+/// Whether the login allows following artists. Logins saved before Duckify could do
+/// that do not, until the user allows it in the browser.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum FollowAccess {
+    #[default]
+    Unknown,
+    Allowed,
+    Needed,
+    /// The user wants to follow someone: ask whether to open the browser.
+    Asking,
+    /// Waiting for the user in the browser, once its page is known.
+    Waiting(Option<BrowserPrompt>),
+    Failed(AuthError),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LibraryState {
     pub playlists: Loadable<Vec<Playlist>>,
@@ -344,6 +412,11 @@ pub struct LibraryState {
     /// Most played first; empty until known.
     pub top_songs: Arc<Vec<Track>>,
     pub shelves: Arc<HomeShelves>,
+    /// Albums in the library, saved last first.
+    pub saved_albums: Loadable<Arc<Vec<Album>>>,
+    /// Artists the user follows, by name.
+    pub followed: Loadable<Arc<Vec<Artist>>>,
+    pub follow_access: FollowAccess,
     /// Omiljene pesme za koje znamo (iz liste omiljenih, provere ili izmene).
     pub liked: Arc<HashSet<TrackId>>,
     /// Spotify Connect devices on the account (read when the device picker opens).
@@ -355,5 +428,15 @@ impl LibraryState {
     pub fn playlist(&self, id: &PlaylistId) -> Option<&Playlist> {
         let own = self.playlists.loaded().into_iter().flatten();
         own.chain(self.shelves.iter()).find(|p| p.id == *id)
+    }
+
+    pub fn has_album(&self, id: &AlbumId) -> bool {
+        let saved = self.saved_albums.loaded();
+        saved.is_some_and(|all| all.iter().any(|a| a.id == *id))
+    }
+
+    pub fn follows(&self, id: &ArtistId) -> bool {
+        let followed = self.followed.loaded();
+        followed.is_some_and(|all| all.iter().any(|a| a.id == *id))
     }
 }

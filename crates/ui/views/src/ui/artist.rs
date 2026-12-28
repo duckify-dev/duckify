@@ -1,15 +1,16 @@
 //! Artist page: header with the picture, best known songs, albums.
 
-use super::home::{section, section_title, tile, tile_title, TILE};
+use super::collection::{album_tile, follow_button};
+use super::home::{section, section_title};
 use super::{load_failed, loading_indicator, track_list};
-use crate::shell_vm::{MenuKind, ShellVm};
-use crate::vm::{AlbumCard, ArtistVm, PartStatus, Route};
+use crate::shell_vm::ShellVm;
+use crate::vm::{ArtistVm, PartStatus};
 use duckify_app::{AppHandle, PlayContext};
 use duckify_components::{Cover, IconName, PillButton, PillStyle};
 use duckify_theme::Theme;
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, AnyElement, App, Div, Entity, FontWeight,
-    Hsla, MouseButton, Pixels, SharedString,
+    Hsla, Pixels,
 };
 
 fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
@@ -70,13 +71,13 @@ fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
                         .truncate()
                         .child(vm.name.clone()),
                 )
-                .when(!vm.tracks.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .gap(m.space_3)
-                            .mt(m.space_4)
-                            .child(
+                .child(
+                    div()
+                        .flex()
+                        .gap(m.space_3)
+                        .mt(m.space_4)
+                        .when(!vm.tracks.is_empty(), |d| {
+                            d.child(
                                 PillButton::new("artist-play", duckify_i18n::t("list.play"))
                                     .icon(IconName::Play)
                                     .style(PillStyle::Primary)
@@ -93,31 +94,11 @@ fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
                                         s.play_from_start(&tr2, ctx2.clone());
                                     }),
                             )
-                            .children(share),
-                    )
-                }),
+                        })
+                        .children(vm.followed.map(|f| follow_button(vm.id.clone(), f, shell)))
+                        .children(share),
+                ),
         )
-}
-
-fn album_tile(a: &AlbumCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
-    let (open, id) = (shell.clone(), a.id.clone());
-    let (menu, id2) = (shell.clone(), a.id.clone());
-    tile(
-        SharedString::from(format!("album-{}", a.id)),
-        Cover::new(a.id.to_string(), TILE)
-            .url(a.cover_url.clone())
-            .radius(t.metrics.radius_lg),
-        tile_title(a.name.clone(), t),
-        a.subtitle.clone(),
-        false,
-        t,
-    )
-    .on_click(move |_, _, cx| open.update(cx, |s, cx| s.navigate(Route::Album(id.clone()), cx)))
-    .on_mouse_down(MouseButton::Right, move |e, _, cx| {
-        let kind = MenuKind::Album(id2.clone());
-        menu.update(cx, |s, cx| s.open_menu(kind, e.position, cx));
-    })
-    .into_any_element()
 }
 
 fn albums(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
@@ -132,7 +113,10 @@ fn albums(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
                 .items_start()
                 .gap(m.space_2)
                 .px(m.space_4)
-                .children(vm.album_cards.iter().map(|a| album_tile(a, shell, t))),
+                .children({
+                    let cards = vm.album_cards.iter();
+                    cards.map(|a| album_tile("album", a, shell, t))
+                }),
         )
         .children(show_more(
             "artist-more-albums",

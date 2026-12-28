@@ -8,8 +8,8 @@
 //! identičnih zahteva.
 
 use duckify_domain::ports::{
-    AlbumReader, ArtistReader, CatalogSearch, PlaylistReader, PlaylistWriter, SavedTracks,
-    TopItems, TrackReader,
+    AlbumReader, ArtistReader, CatalogSearch, Collection, FollowedArtists, PlaylistReader,
+    PlaylistWriter, SavedTracks, TopItems, TrackReader,
 };
 use duckify_domain::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, CatalogError, Page,
@@ -367,6 +367,28 @@ impl<T: TopItems> TopItems for Cached<T> {
 
     async fn my_top_songs(&self, page: PageReq) -> Result<Page<Track>, CatalogError> {
         self.inner.my_top_songs(page).await
+    }
+}
+
+/// Not cached here: the app keeps both lists itself and says when to read them again.
+impl<T: Collection> Collection for Cached<T> {
+    async fn saved_albums(&self, page: PageReq) -> Result<Page<Album>, CatalogError> {
+        self.inner.saved_albums(page).await
+    }
+
+    async fn set_album_saved(&self, id: &AlbumId, saved: bool) -> Result<(), CatalogError> {
+        self.inner.set_album_saved(id, saved).await
+    }
+
+    async fn followed_artists(
+        &self,
+        after: Option<&ArtistId>,
+    ) -> Result<FollowedArtists, CatalogError> {
+        self.inner.followed_artists(after).await
+    }
+
+    async fn set_followed(&self, id: &ArtistId, followed: bool) -> Result<(), CatalogError> {
+        self.inner.set_followed(id, followed).await
     }
 }
 

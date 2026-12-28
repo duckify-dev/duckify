@@ -5,6 +5,7 @@
 
 mod artist;
 mod auth;
+mod collection;
 mod equalizer;
 mod library;
 mod now_playing;
@@ -22,6 +23,7 @@ mod update;
 
 pub use artist::{AlbumCard, ArtistCard, ArtistVm, MixCard, PartStatus};
 pub use auth::{failure_title, retry_label, AuthAction, AuthDialog, AuthDialogVm, AuthTone};
+pub use collection::{followed_artists, saved_albums, CollectionVm, LibraryTab};
 pub use equalizer::{EqMatch, EqNameProblem, EqProfile, EqProfiles, EQ_PRESETS};
 pub use library::{Folder, LibraryLayout, PlaylistPlace};
 pub use now_playing::NowPlayingVm;

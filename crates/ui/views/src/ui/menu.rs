@@ -81,6 +81,18 @@ fn remove_queue_item(shell: &Entity<ShellVm>, location: QueueLocation) -> Entry 
     )
 }
 
+/// "Open", unless the page is already on screen.
+fn open_page(vm: &ShellVm, route: Route, icon: IconName, shell: &Entity<ShellVm>) -> Vec<Entry> {
+    if *vm.route() == route {
+        return Vec::new();
+    }
+    let shell = shell.clone();
+    let open = Item::new(t("sidebar.open"), move |_, cx| {
+        shell.update(cx, |s, cx| s.follow(route.clone(), cx))
+    });
+    vec![Entry::Item(open.icon(icon)), Entry::Separator]
+}
+
 /// "Share" and "Copy link"; nothing for what has no link.
 fn share_entries(link: Option<ShareLink>, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
     let Some(link) = link else {
@@ -104,16 +116,6 @@ fn share_entries(link: Option<ShareLink>, shell: &Entity<ShellVm>, cx: &App) -> 
         .icon(IconName::Link),
     ));
     out
-}
-
-fn open_page(route: Route, shell: &Entity<ShellVm>) -> Entry {
-    let s = shell.clone();
-    Entry::Item(
-        Item::new(t("sidebar.open"), move |_, cx| {
-            s.update(cx, |s, cx| s.follow(route.clone(), cx))
-        })
-        .icon(IconName::Play),
-    )
 }
 
 /// The menu's entries for what was right-clicked.
@@ -212,16 +214,6 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             }
             out
         }
-        MenuKind::Album(id) => {
-            let mut out = vec![open_page(Route::Album(id.clone()), shell)];
-            out.extend(share_entries(ShareLink::album(vm.state(), id), shell, cx));
-            out
-        }
-        MenuKind::Artist(id) => {
-            let mut out = vec![open_page(Route::Artist(id.clone()), shell)];
-            out.extend(share_entries(ShareLink::artist(vm.state(), id), shell, cx));
-            out
-        }
         MenuKind::Share(link) => share_entries(Some(link.clone()), shell, cx),
         MenuKind::DeletePlaylist(id) => {
             let name = vm
@@ -270,6 +262,58 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .danger(),
                 ),
             ]
+        }
+        MenuKind::Album(id) => {
+            let saved = vm.state().library.has_album(id);
+            let id = id.clone();
+            let share = share_entries(ShareLink::album(vm.state(), &id), shell, cx);
+            let mut out = open_page(vm, Route::Album(id.clone()), IconName::Album, shell);
+            out.push(Entry::Item(
+                Item::new(
+                    t(if saved {
+                        "menu.remove_from_library"
+                    } else {
+                        "menu.save_to_library"
+                    }),
+                    move |_, cx| s.update(cx, |s, cx| s.toggle_album(&id, cx)),
+                )
+                .icon(if saved {
+                    IconName::HeartFilled
+                } else {
+                    IconName::Heart
+                }),
+            ));
+            if !share.is_empty() {
+                out.push(Entry::Separator);
+                out.extend(share);
+            }
+            out
+        }
+        MenuKind::Artist(id) => {
+            let followed = vm.state().library.follows(id);
+            let id = id.clone();
+            let share = share_entries(ShareLink::artist(vm.state(), &id), shell, cx);
+            let mut out = open_page(vm, Route::Artist(id.clone()), IconName::Artist, shell);
+            out.push(Entry::Item(
+                Item::new(
+                    t(if followed {
+                        "menu.unfollow"
+                    } else {
+                        "menu.follow"
+                    }),
+                    move |_, cx| s.update(cx, |s, cx| s.toggle_follow(&id, cx)),
+                )
+                .icon(if followed {
+                    IconName::Check
+                } else {
+                    IconName::Plus
+                }),
+            ));
+            if !share.is_empty() {
+                out.push(Entry::Separator);
+                out.extend(share);
+            }
+            out
         }
         MenuKind::EqProfile(name) => {
             let (s2, old, name) = (s.clone(), name.clone(), name.clone());

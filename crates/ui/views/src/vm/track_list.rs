@@ -17,6 +17,8 @@ pub struct TrackListVm {
     pub subtitle: String,
     /// Whose album it is (empty for other lists).
     pub artists: Vec<ArtistRef>,
+    /// Whether the album is in the library (`None` = not an album, or not known yet).
+    pub saved: Option<bool>,
     pub cover_seed: String,
     pub cover_url: Option<String>,
     pub rows: Vec<TrackRowData>,
@@ -110,6 +112,7 @@ impl TrackListVm {
                 title: fallback_title,
                 subtitle: String::new(),
                 artists: Vec::new(),
+                saved: None,
                 cover_seed: seed,
                 cover_url: None,
                 rows: Vec::new(),
@@ -130,6 +133,7 @@ impl TrackListVm {
         Some(Self {
             kind: album.map_or(kind, |a| super::artist::album_kind(a.kind)),
             artists: album.map(|a| a.artists.clone()).unwrap_or_default(),
+            saved: album.map(|a| s.library.has_album(&a.id)),
             // Omiljene uvek nose prevedeni naslov (keš može da čuva stari).
             title: if *route == Route::Saved {
                 fallback_title
@@ -231,6 +235,11 @@ mod tests {
         assert_eq!(vm.kind, t("list.kind_single"));
         assert_eq!(vm.subtitle, format!("2021 · {} · 6 min", pesme(2)));
         assert_eq!(vm.artists[0].name, "A");
+        assert_eq!(vm.saved, Some(false));
+        let album = s.library.open.as_ref().unwrap().album.clone().unwrap();
+        s.library.saved_albums = duckify_app::Loadable::Loaded(Arc::new(vec![album]));
+        let vm = TrackListVm::from_state(&s, &Route::Album("al1".into()), &HashSet::new()).unwrap();
+        assert_eq!(vm.saved, Some(true));
     }
 
     #[test]

@@ -4,9 +4,9 @@
 
 use crate::ports::{
     AccessToken, AlbumReader, ArtistReader, AudioSink, AuthProvider, AuthState, CatalogSearch,
-    PcmStream, PersonalFuture, PersonalPlaylists, PlaylistReader, PlaylistWriter,
-    RecommendationRequest, Recommendations, RecommendationsFuture, SavedTracks, Shelf, SinkEvent,
-    TrackReader, TrackSource,
+    Collection, FollowedArtists, PcmStream, PersonalFuture, PersonalPlaylists, PlaylistReader,
+    PlaylistWriter, RecommendationRequest, Recommendations, RecommendationsFuture, SavedTracks,
+    Shelf, SinkEvent, TrackReader, TrackSource,
 };
 use crate::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, ArtistSongs, AudioFormat,
@@ -245,6 +245,14 @@ pub struct FakeCatalog {
     pub artists: Vec<Artist>,
     pub playlists: std::sync::Mutex<Vec<(Playlist, Vec<TrackId>)>>,
     pub saved: std::sync::Mutex<Vec<TrackId>>,
+    pub saved_albums: std::sync::Mutex<Vec<AlbumId>>,
+    pub followed: std::sync::Mutex<Vec<ArtistId>>,
+    /// The login does not allow following artists.
+    pub no_following: std::sync::atomic::AtomicBool,
+    /// Saving an album fails with this.
+    pub album_fails: std::sync::Mutex<Option<CatalogError>>,
+    /// How many times a page of saved albums was read.
+    pub album_reads: std::sync::atomic::AtomicUsize,
     /// `my_playlists` fails with this until it is taken out.
     pub playlists_fail: std::sync::Mutex<Option<CatalogError>>,
 }
@@ -594,6 +602,66 @@ impl SavedTracks for FakeCatalog {
     async fn contains(&self, ids: &[TrackId]) -> Result<Vec<bool>, CatalogError> {
         let g = self.saved.lock().expect("lock");
         Ok(ids.iter().map(|id| g.contains(id)).collect())
+    }
+}
+
+impl Collection for FakeCatalog {
+    async fn saved_albums(&self, page: PageReq) -> Result<Page<Album>, CatalogError> {
+        self.album_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let ids = self.saved_albums.lock().expect("lock").clone();
+        let find = |id| self.albums.iter().find(|a| &a.id == id).cloned();
+        let all: Vec<_> = ids.iter().filter_map(find).collect();
+        Ok(paginate(&all, page))
+    }
+
+    async fn set_album_saved(&self, id: &AlbumId, saved: bool) -> Result<(), CatalogError> {
+        if let Some(e) = self.album_fails.lock().expect("lock").clone() {
+            return Err(e);
+        }
+        let mut g = self.saved_albums.lock().expect("lock");
+        g.retain(|x| x != id);
+        if saved {
+            g.insert(0, id.clone());
+        }
+        Ok(())
+    }
+
+    /// One artist per page.
+    async fn followed_artists(
+        &self,
+        after: Option<&ArtistId>,
+    ) -> Result<FollowedArtists, CatalogError> {
+        if self.no_following.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CatalogError::Forbidden);
+        }
+        let ids = self.followed.lock().expect("lock").clone();
+        let start = after.map_or(0, |a| {
+            ids.iter().position(|x| x == a).map_or(ids.len(), |i| i + 1)
+        });
+        let id = ids.get(start);
+        let more = start + 1 < ids.len();
+        Ok(FollowedArtists {
+            items: id
+                .and_then(|id| self.artists.iter().find(|a| &a.id == id))
+                .cloned()
+                .into_iter()
+                .collect(),
+            total: ids.len() as u32,
+            next: id.filter(|_| more).cloned(),
+        })
+    }
+
+    async fn set_followed(&self, id: &ArtistId, followed: bool) -> Result<(), CatalogError> {
+        if self.no_following.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CatalogError::Forbidden);
+        }
+        let mut g = self.followed.lock().expect("lock");
+        g.retain(|x| x != id);
+        if followed {
+            g.insert(0, id.clone());
+        }
+        Ok(())
     }
 }
 
