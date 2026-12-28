@@ -71,10 +71,11 @@ jobs:
           $expected = @{ x64 = 0x8664; arm64 = 0xAA64 }[$env:ARCH]
           if ($machine -ne $expected) { throw ('Built for machine {0:X}' -f $machine) }
 
+      # GitHub's computers have no audio output.
       - name: Start the app
         run: |
           $app = "$env:LOCALAPPDATA\Programs\Duckify\Duckify.exe"
-          $p = Start-Process $app '--demo', '--verbose' -PassThru -RedirectStandardOutput out.log -RedirectStandardError err.log
+          $p = Start-Process $app '--demo', '--no-audio', '--verbose' -PassThru -RedirectStandardOutput out.log -RedirectStandardError err.log
           Start-Sleep 20
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -117,18 +118,11 @@ jobs:
           if (Test-Path "$folder\Duckify.exe") { throw 'Duckify.exe is still there' }
 
   updater:
-    name: Updater tests on ${{ matrix.runner }}, ${{ matrix.target }}
+    name: Updater tests on ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: windows-latest
-            target: x86_64-pc-windows-msvc
-          - runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-          # The x64 build on an ARM64 computer, where it has to find the ARM64 package.
-          - runner: windows-11-arm
-            target: x86_64-pc-windows-msvc
+        runner: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
 
@@ -138,8 +132,6 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
 
       - name: Run tests
-        run: cargo test -p duckify-update --target ${{ matrix.target }}
+        run: cargo test -p duckify-update

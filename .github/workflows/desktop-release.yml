@@ -203,3 +203,16 @@ jobs:
           gh release upload "$RELEASE_TAG" --clobber "release-assets/$list"*
           gh release upload "$RELEASE_TAG" --clobber \
             "release-assets/$package.zip" "release-assets/$package-setup.exe"
+
+      # Nobody has tried it on a real computer yet. Remove this step once somebody has.
+      - name: Say in the notes that Windows ARM64 is an alpha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          title="Windows ARM64 (alpha)"
+          gh release view "$RELEASE_TAG" --json body --jq .body > notes.md
+          if ! grep -qF "$title" notes.md; then
+            printf '\n\n## %s\n\n%s\n' "$title" "The Windows ARM64 version is an alpha: it was tested only on GitHub's servers, not yet on a real computer. It needs Windows 11. If it does not work for you, install the x64 version, which also runs on Windows 11 on ARM." >> notes.md
+            gh release edit "$RELEASE_TAG" --notes-file notes.md
+          fi
