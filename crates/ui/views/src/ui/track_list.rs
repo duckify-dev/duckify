@@ -8,7 +8,7 @@ use crate::vm::{ListView, Sort, SortBy, TrackListVm};
 use duckify_app::PlayContext;
 use duckify_components::{
     columns, Cover, DragPreview, DragScroll, DropSlot, IconButton, IconName, PillButton, PillStyle,
-    TrackRow, TrackRowData,
+    TextField, TrackRow, TrackRowData,
 };
 use duckify_domain::Track;
 use duckify_theme::Theme;
@@ -55,6 +55,11 @@ fn column_label(
 /// Width of the open search field.
 const SEARCH_WIDTH: Pixels = px(280.);
 
+/// The search of the page is a field, not only its icon.
+fn search_open(field: &Entity<TextField>, window: &Window, cx: &App) -> bool {
+    !field.read(cx).text().is_empty() || field.focus_handle(cx).is_focused(window)
+}
+
 /// The search of the page: an icon that opens into the field. Enter leaves the field and
 /// keeps the search. The first Escape clears it, the next one leaves. Left without a
 /// text, the field closes.
@@ -67,8 +72,8 @@ pub(super) fn page_search(
 ) -> Option<AnyElement> {
     let m = &t.metrics;
     let field = shell.read(cx).list_search()?.clone();
-    let handle = field.focus_handle(cx);
-    if field.read(cx).text().is_empty() && !handle.is_focused(window) {
+    if !search_open(&field, window, cx) {
+        let handle = field.focus_handle(cx);
         let icon = IconButton::new("page-search", IconName::Search)
             .size(m.search_height)
             .icon_size(m.icon_md)
@@ -100,7 +105,14 @@ pub(super) fn page_search(
     Some(open.into_any_element())
 }
 
-/// Search and order of the playlist, above its songs.
+/// Least room for the search and the order next to the other buttons. With less they
+/// go under them. It does not depend on the search being open, so nothing jumps then.
+const TOOLS_WIDTH: Pixels = px(210.);
+
+/// A page narrower than this has the buttons under the cover.
+const NARROW: Pixels = px(640.);
+
+/// Search and order of the playlist, at the end of the row with its buttons.
 fn tools(
     vm: &TrackListVm,
     shell: &Entity<ShellVm>,
@@ -111,37 +123,41 @@ fn tools(
 ) -> Div {
     let m = &t.metrics;
     let menu = shell.clone();
-    let order = match vm.view.sort {
-        Some(sort) => format!("{} {}", sort.by.label(), sort.arrow()),
-        None => duckify_i18n::t("list.sort_own"),
+    let open_menu = move |window: &mut Window, cx: &mut App| {
+        let at = window.mouse_position();
+        menu.update(cx, |s, cx| s.open_menu(MenuKind::SortList, at, cx));
     };
-    let waits = vm.waits.map(|(loaded, total)| {
-        duckify_i18n::tf("list.loading_rest", &[("n", &loaded), ("total", &total)])
-    });
+    let field = shell.read(cx).list_search();
+    let order = if field.is_some_and(|f| search_open(f, window, cx)) {
+        // The field needs the room.
+        IconButton::new("list-sort-icon", IconName::Sort)
+            .size(m.search_height)
+            .icon_size(m.icon_md)
+            .color(t.colors.text)
+            .pressed(vm.view.sort.is_some())
+            .on_click(open_menu)
+            .into_any_element()
+    } else {
+        let label = match vm.view.sort {
+            Some(sort) => format!("{} {}", sort.by.label(), sort.arrow()),
+            None => duckify_i18n::t("list.sort_own"),
+        };
+        PillButton::new("list-sort", label)
+            .icon(IconName::Sort)
+            .compact()
+            .on_click(open_menu)
+            .into_any_element()
+    };
     div()
         .flex()
+        .flex_grow(1.)
+        .flex_basis(TOOLS_WIDTH)
+        .min_w(Pixels::ZERO)
         .items_center()
-        .gap(m.space_4)
-        .pb(m.space_3)
-        .child(
-            div()
-                .flex_1()
-                .min_w(Pixels::ZERO)
-                .truncate()
-                .text_size(m.text_small)
-                .text_color(t.colors.text_muted)
-                .children(waits),
-        )
+        .justify_end()
+        .gap(m.space_3)
         .children(page_search(shell, focus, t, window, cx))
-        .child(
-            PillButton::new("list-sort", order)
-                .icon(IconName::Sort)
-                .compact()
-                .on_click(move |window, cx| {
-                    let at = window.mouse_position();
-                    menu.update(cx, |s, cx| s.open_menu(MenuKind::SortList, at, cx));
-                }),
-        )
+        .child(order)
 }
 
 /// Zaglavlje kolona (#, Naslov, Album, Trajanje).
@@ -277,8 +293,19 @@ pub fn rows(
 }
 
 /// Gornji deo ekrana: veliki omot, naslov, Pusti / Nasumično.
-fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
+fn hero(
+    vm: &TrackListVm,
+    shell: &Entity<ShellVm>,
+    focus: &FocusHandle,
+    t: &Theme,
+    window: &Window,
+    cx: &App,
+) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
+    let tools = (vm.findable && vm.error.is_none()).then(|| tools(vm, shell, focus, t, window, cx));
+    let waits = vm.waits.map(|(loaded, total)| {
+        duckify_i18n::tf("list.loading_rest", &[("n", &loaded), ("total", &total)])
+    });
 
     let (s_play, s_shuffle) = (shell.clone(), shell.clone());
     let (tr1, tr2) = (vm.tracks.clone(), vm.tracks.clone());
@@ -315,38 +342,46 @@ fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
             .radius(cover_radius)
             .into_any_element()
     };
-    let card = div()
-        .relative()
+    let mut actions = Some(
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(m.space_3)
+            .child(
+                PillButton::new("list-play", duckify_i18n::t("list.play"))
+                    .icon(IconName::Play)
+                    .style(PillStyle::Primary)
+                    .on_click(move |_, cx| s_play.read(cx).play_from_start(&tr1, ctx1.clone())),
+            )
+            .child(
+                PillButton::new("list-shuffle", duckify_i18n::t("list.shuffle"))
+                    .icon(IconName::Shuffle)
+                    .on_click(move |_, cx| {
+                        let s = s_shuffle.read(cx);
+                        s.app().shuffle_on();
+                        s.play_from_start(&tr2, ctx2.clone());
+                    }),
+            )
+            .children(match (&vm.context, vm.saved) {
+                (PlayContext::Album(id), Some(saved)) => {
+                    Some(collection::save_button(id.clone(), saved, shell))
+                }
+                _ => None,
+            })
+            .children(super::share::button(&vm.context, shell, t, cx))
+            .children(super::share::more_button(&vm.context, shell, t))
+            .children(tools),
+    );
+    // Next to the cover there is no room for the buttons: they go under it.
+    let vm_shell = shell.read(cx);
+    let side = vm_shell.queue_open() || vm_shell.devices_menu().is_some();
+    let taken = m.sidebar_width + if side { m.queue_width } else { Pixels::ZERO };
+    let narrow = window.viewport_size().width - taken < NARROW;
+    let about = div()
         .flex()
         .items_end()
         .gap(m.space_6 + m.space_3)
-        .p(m.space_6)
-        .rounded(m.radius_xl)
-        .bg(c.card)
-        // Soft palette wash behind the playlist cover and title.
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(m.radius_xl)
-                .bg(gpui::linear_gradient(
-                    110.,
-                    gpui::linear_color_stop(
-                        gpui::Hsla {
-                            a: 0.82,
-                            ..c.header_tint
-                        },
-                        0.,
-                    ),
-                    gpui::linear_color_stop(
-                        gpui::Hsla {
-                            a: 0.12,
-                            ..c.header_tint
-                        },
-                        1.,
-                    ),
-                )),
-        )
         .child(div().relative().child(cover))
         .child(
             div()
@@ -392,40 +427,50 @@ fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
                     div()
                         .text_size(m.text_base)
                         .text_color(c.text_muted)
-                        .child(vm.subtitle.clone()),
+                        .truncate()
+                        .child(match waits {
+                            Some(waits) => format!("{} · {waits}", vm.subtitle),
+                            None => vm.subtitle.to_string(),
+                        }),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .gap(m.space_3)
-                        .mt(m.space_4)
-                        .child(
-                            PillButton::new("list-play", duckify_i18n::t("list.play"))
-                                .icon(IconName::Play)
-                                .style(PillStyle::Primary)
-                                .on_click(move |_, cx| {
-                                    s_play.read(cx).play_from_start(&tr1, ctx1.clone())
-                                }),
-                        )
-                        .child(
-                            PillButton::new("list-shuffle", duckify_i18n::t("list.shuffle"))
-                                .icon(IconName::Shuffle)
-                                .on_click(move |_, cx| {
-                                    let s = s_shuffle.read(cx);
-                                    s.app().shuffle_on();
-                                    s.play_from_start(&tr2, ctx2.clone());
-                                }),
-                        )
-                        .children(match (&vm.context, vm.saved) {
-                            (PlayContext::Album(id), Some(saved)) => {
-                                Some(collection::save_button(id.clone(), saved, shell))
-                            }
-                            _ => None,
-                        })
-                        .children(super::share::button(&vm.context, shell, t, cx))
-                        .children(super::share::more_button(&vm.context, shell, t)),
-                ),
+                .when_some(actions.take_if(|_| !narrow), |d, actions| {
+                    d.child(actions.mt(m.space_4))
+                }),
         );
+    let card = div()
+        .relative()
+        .flex()
+        .flex_col()
+        .gap(m.space_4)
+        .p(m.space_6)
+        .rounded(m.radius_xl)
+        .bg(c.card)
+        // Soft palette wash behind the playlist cover and title.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(m.radius_xl)
+                .bg(gpui::linear_gradient(
+                    110.,
+                    gpui::linear_color_stop(
+                        gpui::Hsla {
+                            a: 0.82,
+                            ..c.header_tint
+                        },
+                        0.,
+                    ),
+                    gpui::linear_color_stop(
+                        gpui::Hsla {
+                            a: 0.12,
+                            ..c.header_tint
+                        },
+                        1.,
+                    ),
+                )),
+        )
+        .child(about)
+        .children(actions.map(|actions| actions.relative()));
     div().px(m.space_6).pt(m.space_3).child(card)
 }
 
@@ -504,33 +549,24 @@ pub fn render(
                 let order = vm.findable.then_some((vm.view.sort, &shell));
                 column_header(show_album(&vm.context), order, &t).into_any_element()
             };
-            let tools = (vm.findable && vm.error.is_none())
-                .then(|| tools(&vm, &shell, &focus, &t, window, cx));
             // Stavke liste ne dobijaju širinu same od sebe: w_full da zaglavlje
             // i kolone idu do desne ivice kao i redovi.
             // Blok (ne flex) kao i omotač reda: deca se rastežu do pune širine.
             return div()
                 .w_full()
-                .child(hero(&vm, &shell, &t, cx).w_full())
+                .child(hero(&vm, &shell, &focus, &t, window, cx).w_full())
                 .child(
                     // Top of the rounded card that holds the rows.
                     div().w_full().px(m.space_6).pt(m.space_4).child(
                         div()
                             .w_full()
                             .px(m.space_4)
-                            // The search and the order are as far from the top of the
-                            // card as from its sides.
-                            .pt(if tools.is_some() {
-                                m.space_4
-                            } else {
-                                m.space_3
-                            })
+                            .pt(m.space_3)
                             .bg(t.colors.card)
                             .when(vm.rows.is_empty(), |d| d.pb(m.space_3).rounded(m.radius_xl))
                             .when(!vm.rows.is_empty(), |d| {
                                 d.rounded_t(m.radius_xl).pb(m.space_2)
                             })
-                            .children(tools)
                             .child(below),
                     ),
                 )
