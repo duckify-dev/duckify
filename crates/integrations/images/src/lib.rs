@@ -212,18 +212,26 @@ pub fn prune(dir: &Path, max_idle: Duration, max_bytes: u64, now: SystemTime) ->
     removed
 }
 
-/// Ime fajla iz URL-a: Spotify slike imaju jedinstven ID kao poslednji deo putanje
-/// (`https://i.scdn.co/image/ab67…`). Prihvataju se samo bezbedni znakovi.
+/// File name for a URL. Most of Spotify's pictures are `https://i.scdn.co/image/<ID>`,
+/// where the ID names the file. Others end with something they share: every mix cover
+/// (`https://pickasso.spotifycdn.com/image/.../en`) ends with the language. Those are
+/// named by a hash of the whole URL.
 fn file_name(url: &str) -> Option<String> {
-    let last = url.split(['?', '#']).next()?.rsplit('/').next()?;
-    if last.is_empty()
-        || !last
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        return None;
+    let path = url.split(['?', '#']).next()?;
+    let (_, path) = path.split_once("://")?.1.split_once('/')?;
+    let safe = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    match path.strip_prefix("image/") {
+        Some(id) if !id.is_empty() && id.chars().all(safe) => Some(format!("{id}.jpg")),
+        _ if path.is_empty() => None,
+        _ => Some(format!("url-{:016x}.jpg", fnv1a(url))),
     }
-    Some(format!("{last}.jpg"))
+}
+
+/// FNV-1a: unlike the hash of the standard library, always the same for the same text.
+fn fnv1a(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 #[cfg(test)]
@@ -237,9 +245,28 @@ mod tests {
                 .as_deref(),
             Some("ab67616d00001e02ff9ca10b55ce82ae553c8228.jpg")
         );
-        assert_eq!(file_name("https://x/y/.."), None);
-        assert_eq!(file_name("https://x/a b"), None);
         assert_eq!(file_name("https://x/"), None);
+        assert_eq!(file_name("x"), None);
+    }
+
+    #[test]
+    fn covers_that_end_the_same_get_different_files() {
+        let mix = |id: &str| {
+            file_name(&format!(
+                "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/daily/1/{id}/en"
+            ))
+            .unwrap()
+        };
+        assert_ne!(mix("ab67"), mix("ab68"));
+        assert_eq!(mix("ab67"), mix("ab67"));
+        // Nothing of the URL gets into the name, so it can't lead out of the folder.
+        for url in ["https://x/image/..", "https://x/a/../b", "https://x/a b"] {
+            let name = file_name(url).unwrap();
+            assert!(
+                name.starts_with("url-") && !name.contains(['/', ' ']),
+                "{name}"
+            );
+        }
     }
 
     #[tokio::test]

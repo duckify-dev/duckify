@@ -82,17 +82,18 @@ impl LibrespotAuth {
     }
 
     /// Logs in to the own Web API app and checks that this account may use it.
-    /// Returns whether the Web API should use it; otherwise the playback token is used.
+    /// Returns whether the Web API should use it; otherwise the playback token is used,
+    /// and the name of the account, if it was read.
     async fn connect_web_api(
         &self,
         web: &Arc<TokenManager>,
         playback_account: &str,
-    ) -> Result<bool, AuthError> {
+    ) -> Result<(bool, Option<String>), AuthError> {
         if web.is_forbidden() {
             tracing::info!(
                 "this account may not use Duckify's Web API app, using the playback token"
             );
-            return Ok(false);
+            return Ok((false, None));
         }
         let token = web.obtain().await?;
         match probe(&token.access_token, web.proxy()).await {
@@ -102,37 +103,33 @@ impl LibrespotAuth {
                      using the playback token (may hit 429 sooner)"
                 );
                 web.mark_forbidden().await;
-                Ok(false)
+                Ok((false, None))
             }
-            Some((status, Some(web_account)))
-                if status < 400
-                    && !playback_account.is_empty()
-                    && web_account != playback_account =>
+            Some((status, Some(web)))
+                if status < 400 && !playback_account.is_empty() && web.id != playback_account =>
             {
                 tracing::warn!(
                     "playback and Web API logins are different accounts; using the playback account for catalog requests"
                 );
-                Ok(false)
+                Ok((false, None))
             }
-            Some((status, Some(web_account)))
-                if status < 400
-                    && !playback_account.is_empty()
-                    && web_account == playback_account =>
+            Some((status, Some(web)))
+                if status < 400 && !playback_account.is_empty() && web.id == playback_account =>
             {
                 tracing::info!(status, account_match = true, "Web API app checked");
-                Ok(true)
+                Ok((true, web.name))
             }
             Some((status, _)) if status < 400 => {
                 tracing::warn!(
                     status,
                     "Web API login succeeded, but account matching could not be checked"
                 );
-                Ok(true)
+                Ok((true, None))
             }
             result => {
                 let status = result.map(|(status, _)| status);
                 tracing::info!(?status, "Web API app checked");
-                Ok(true)
+                Ok((true, None))
             }
         }
     }
@@ -214,19 +211,23 @@ impl AuthProvider for LibrespotAuth {
             };
             // Second browser consent only on the first login with the own app.
             let playback_account = self.sessions.username().unwrap_or_default();
-            let use_web = match &self.web_tokens {
+            let (use_web, name) = match &self.web_tokens {
                 Some(web) => self.connect_web_api(web, &playback_account).await?,
-                None => false,
+                None => (false, None),
             };
             self.web_access.send_replace(if use_web {
                 WebAccess::OwnApp
             } else {
                 WebAccess::PlaybackToken
             });
-            let id = playback_account;
+            let name = match name {
+                Some(name) => Some(name),
+                None => self.sessions.display_name(Duration::from_secs(3)).await,
+            };
             Ok(UserProfile {
-                id: UserId::new(id),
-                display_name: None,
+                // Without a name of their own, Spotify gives the ID as the name.
+                display_name: name.filter(|n| !n.is_empty() && *n != playback_account),
+                id: UserId::new(playback_account),
                 premium,
             })
         }
@@ -255,8 +256,24 @@ impl AuthProvider for LibrespotAuth {
     }
 }
 
-/// HTTP status and, when available, account ID from `GET /v1/me`.
-async fn probe(access_token: &str, proxy: Option<&str>) -> Option<(u16, Option<String>)> {
+/// The account of a Web API token.
+#[derive(Debug, PartialEq)]
+struct Account {
+    id: String,
+    name: Option<String>,
+}
+
+fn account(body: &[u8]) -> Option<Account> {
+    let body: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let text = |key: &str| Some(body.get(key)?.as_str()?.to_owned());
+    Some(Account {
+        id: text("id")?,
+        name: text("display_name"),
+    })
+}
+
+/// HTTP status and, when available, the account from `GET /v1/me`.
+async fn probe(access_token: &str, proxy: Option<&str>) -> Option<(u16, Option<Account>)> {
     let request = async {
         let get = http::client(proxy)?.get(PROBE_URL);
         get.bearer_auth(access_token)
@@ -268,16 +285,12 @@ async fn probe(access_token: &str, proxy: Option<&str>) -> Option<(u16, Option<S
     match resp {
         Ok(r) => {
             let status = r.status().as_u16();
-            let account_id = if (200..300).contains(&status) {
-                r.bytes()
-                    .await
-                    .ok()
-                    .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
-                    .and_then(|body| body.get("id")?.as_str().map(str::to_owned))
+            let account = if (200..300).contains(&status) {
+                r.bytes().await.ok().and_then(|body| account(&body))
             } else {
                 None
             };
-            Some((status, account_id))
+            Some((status, account))
         }
         Err(e) => {
             tracing::warn!(error = %e, "Web API check failed, keeping the app");
@@ -289,6 +302,15 @@ async fn probe(access_token: &str, proxy: Option<&str>) -> Option<(u16, Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_has_a_name_only_if_the_user_set_one() {
+        let named = account(br#"{"id":"u1","display_name":"Ana"}"#).unwrap();
+        assert_eq!((&*named.id, named.name.as_deref()), ("u1", Some("Ana")));
+        let nameless = account(br#"{"id":"u1","display_name":null}"#).unwrap();
+        assert_eq!(nameless.name, None);
+        assert_eq!(account(b"{}"), None);
+    }
 
     /// Regression: the first request at startup went out with the shared playback
     /// token and its 429 held back everything after it.
