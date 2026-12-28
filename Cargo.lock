@@ -1437,6 +1437,7 @@ dependencies = [
  "duckify-mixer",
  "duckify-net",
  "duckify-player",
+ "duckify-share",
  "duckify-soloist",
  "duckify-storage",
  "duckify-theme",
@@ -1606,6 +1607,19 @@ dependencies = [
  "rand 0.8.8",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "duckify-share"
+version = "0.8.0"
+dependencies = [
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "thiserror 2.0.21",
+ "windows 0.62.2",
 ]
 
 [[package]]

@@ -19,9 +19,9 @@ use duckify_components::{
 use duckify_domain::{Track, TrackId};
 use duckify_theme::{ActiveTheme, PlatformChrome, Theme};
 use gpui::{
-    actions, div, ease_out_quint, prelude::*, px, Animation, AnimationExt, App, Context, Entity,
-    FocusHandle, Focusable, FontWeight, KeyBinding, ListAlignment, ListOffset, ListState, Pixels,
-    SharedString, Subscription, Window, WindowControlArea,
+    actions, div, ease_out_quint, prelude::*, px, Animation, AnimationExt, App, Context, Div,
+    Entity, FocusHandle, Focusable, FontWeight, KeyBinding, KeyDownEvent, ListAlignment,
+    ListOffset, ListState, Pixels, SharedString, Subscription, Window, WindowControlArea,
 };
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -160,6 +160,8 @@ struct ListKey {
     title: Option<String>,
     /// The album's artists, year and kind are known.
     album: bool,
+    /// The album is in the library.
+    saved: bool,
     /// Ime i omot plejliste iz biblioteke.
     playlist: Option<(String, Option<String>)>,
     current: Option<TrackId>,
@@ -186,6 +188,7 @@ impl ListKey {
             refreshing: open.is_some_and(|l| l.refreshing),
             title: open.and_then(|l| l.title.clone()),
             album: open.is_some_and(|l| l.album.is_some()),
+            saved: matches!(route, Route::Album(id) if s.library.has_album(id)),
             playlist,
             current: s.playback.track.clone(),
         }
@@ -277,9 +280,10 @@ impl Shell {
         let subs = vec![
             cx.observe(&vm, |_, _, cx| cx.notify()),
             cx.subscribe(&search, move |_, _, e: &TextFieldEvent, cx| {
-                let (TextFieldEvent::Changed(q) | TextFieldEvent::Submitted(q)) = e;
-                let q = q.clone();
-                vm_for_search.update(cx, |s, cx| s.search(q, cx));
+                vm_for_search.update(cx, |s, cx| match e {
+                    TextFieldEvent::Changed(q) => s.search(q.clone(), cx),
+                    TextFieldEvent::Submitted(q) => s.search_submitted(q.clone(), cx),
+                });
             }),
         ];
         let focus = cx.focus_handle();
@@ -437,6 +441,7 @@ impl Shell {
         can_back: bool,
         can_fwd: bool,
         queue_open: bool,
+        search: Div,
     ) -> impl IntoElement {
         let (c, m) = (t.colors, t.metrics.clone());
         let (v1, v2, v3) = (self.vm.clone(), self.vm.clone(), self.vm.clone());
@@ -463,12 +468,7 @@ impl Shell {
                     .on_click(move |_, cx| v2.update(cx, |s, cx| s.forward(cx))),
             )
             .child(div().flex_1())
-            .child(
-                div()
-                    .w(m.search_width)
-                    .min_w(Pixels::ZERO)
-                    .child(self.search.clone()),
-            )
+            .child(search)
             .child(div().flex_1())
             .child(
                 IconButton::new("toggle-queue", IconName::Queue)
@@ -479,8 +479,37 @@ impl Shell {
             )
     }
 
+    /// The search field. While it is focused and empty, the recent searches hang under it.
+    fn search_box(&self, t: &Theme, window: &Window, cx: &Context<Self>) -> Div {
+        let m = &t.metrics;
+        let field = self.search.read(cx);
+        let open = field.text().is_empty() && field.focus_handle(cx).is_focused(window);
+        let recent = &self.vm.read(cx).state().recent_searches;
+        div()
+            .relative()
+            .w(m.search_width)
+            .min_w(Pixels::ZERO)
+            // The first Escape clears the field, the next one leaves it.
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                if e.keystroke.key == "escape" && this.search.read(cx).text().is_empty() {
+                    this.focus.focus(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(self.search.clone())
+            .when(open && !recent.is_empty(), |d| {
+                d.child(search::recent_list(
+                    recent,
+                    &self.search,
+                    &self.focus,
+                    &self.vm,
+                    t,
+                ))
+            })
+    }
+
     /// Windows: nazad, ime aplikacije, pretraga u sredini, dugmad prozora desno.
-    fn titlebar_windows(&self, t: &Theme, can_back: bool) -> impl IntoElement {
+    fn titlebar_windows(&self, t: &Theme, can_back: bool, search: Div) -> impl IntoElement {
         let (c, m) = (t.colors, t.metrics.clone());
         let v = self.vm.clone();
         div()
@@ -515,12 +544,7 @@ impl Shell {
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
-            .child(
-                div()
-                    .w(m.search_width)
-                    .min_w(Pixels::ZERO)
-                    .child(self.search.clone()),
-            )
+            .child(search)
             .child(
                 div()
                     .flex_1()
@@ -619,8 +643,12 @@ impl Shell {
     }
 
     fn focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
-        self.vm.update(cx, |s, cx| s.navigate(Route::Search, cx));
-        let handle = self.search.read(cx).focus_handle(cx);
+        let field = self.search.read(cx);
+        let handle = field.focus_handle(cx);
+        // Back to the results of what is typed; an empty field leaves the page alone.
+        if !field.text().is_empty() {
+            self.vm.update(cx, |s, cx| s.navigate(Route::Search, cx));
+        }
         handle.focus(window, cx);
     }
 }
@@ -832,7 +860,7 @@ impl Render for Shell {
                 home::render_library(&sidebar_vm, rename, &self.vm, &t, cx).into_any_element()
             }
             Route::Artist(_) => match ArtistVm::from_state(state, &route, liked) {
-                Some(vm) => artist::render(&vm, &self.vm, &t).into_any_element(),
+                Some(vm) => artist::render(&vm, &self.vm, &t, cx).into_any_element(),
                 None => div().into_any_element(),
             },
             Route::Search => {
@@ -1126,7 +1154,13 @@ impl Render for Shell {
             .min_w(Pixels::ZERO)
             .h_full()
             .when(!windows && !lyrics_full, |d| {
-                d.child(self.header_mac(&t, can_back, can_fwd, queue_open))
+                d.child(self.header_mac(
+                    &t,
+                    can_back,
+                    can_fwd,
+                    queue_open,
+                    self.search_box(&t, window, cx),
+                ))
             })
             .child(body)
             .child(notices::render(&notices, &app, &t))
@@ -1204,7 +1238,7 @@ impl Render for Shell {
         if windows {
             // The title bar on top; below it the icon rail and the page, on one background.
             root.flex_col()
-                .child(self.titlebar_windows(&t, can_back))
+                .child(self.titlebar_windows(&t, can_back, self.search_box(&t, window, cx)))
                 .child(
                     div()
                         .flex()

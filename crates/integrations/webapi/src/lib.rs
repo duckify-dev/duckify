@@ -1,8 +1,8 @@
 //! Web API adapter: katalog, biblioteka, plejliste + dekoratori (Cached, RateLimited, Retrying).
 //!
 //! Odgovornost: implementira portove `CatalogSearch`, `TrackReader`, `AlbumReader`,
-//! `ArtistReader`, `PlaylistReader`, `PlaylistWriter` i `SavedTracks` nad Spotify
-//! Web API-jem. Token dobija od `AuthProvider`-a; HTTP ide kroz [`HttpTransport`]
+//! `ArtistReader`, `PlaylistReader`, `PlaylistWriter`, `SavedTracks` i `Collection` nad
+//! Spotify Web API-jem. Token dobija od `AuthProvider`-a; HTTP ide kroz [`HttpTransport`]
 //! (pravi: [`ReqwestTransport`]), pa se ceo crate testira bez mreže.
 //!
 //! `mapping.rs` je jedino mesto koje zna oblik spoljnog JSON-a.

@@ -4,21 +4,23 @@
 use crate::cover_colors::CoverColors;
 use crate::vm::{
     AuthAction, AuthDialog, AuthDialogVm, DragOver, EqMatch, EqNameProblem, EqProfiles, History,
-    LibraryLayout, PlayerChoiceVm, PlaylistDrag, PlaylistPlace, Route, SetupAction, SetupDialogVm,
-    SoloistSetup, UpdateAction, UpdateDialogVm, UpdatePrompt,
+    LibraryLayout, LibraryTab, PlayerChoiceVm, PlaylistDrag, PlaylistPlace, Route, SetupAction,
+    SetupDialogVm, ShareLink, SoloistSetup, UpdateAction, UpdateDialogVm, UpdatePrompt,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
-    AppHandle, AppState, PlayContext, PlaybackStatus, QueueLocation, Refusal, SessionStatus,
+    AppHandle, AppState, FollowAccess, PlayContext, PlaybackStatus, QueueLocation, RecentSearch,
+    Refusal, SessionStatus,
 };
 use duckify_components::{TextField, TextFieldEvent};
 use duckify_domain::ports::OutputSelector;
-use duckify_domain::{AuthError, PlaylistId, Track, TrackId};
+use duckify_domain::{AlbumId, ArtistId, AuthError, PlaylistId, Track, TrackId};
 use duckify_theme::{AccentPalette, Appearance, Theme};
 use gpui::{
     AppContext, ClipboardItem, Context, Entity, Focusable, Pixels, Point, Subscription, Task,
     Window,
 };
+use raw_window_handle::HasWindowHandle;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -50,6 +52,9 @@ pub struct ShellVm {
     /// Library folders (kept on this computer).
     layout: LibraryLayout,
     layout_path: Option<std::path::PathBuf>,
+    /// Part of the library on screen, and how many of its cards are shown.
+    library_tab: LibraryTab,
+    library_shown: usize,
     /// Playlist being dragged in the library.
     playlist_drag: Option<PlaylistDrag>,
     /// Folder whose name is being edited in the sidebar.
@@ -97,6 +102,9 @@ pub struct ShellVm {
 /// Length of the volume slider's open/close animation.
 const VOLUME_ANIM_SECS: f32 = 0.2;
 
+/// How many albums or artists the library shows at first, and how many more each time.
+const LIBRARY_STEP: usize = 60;
+
 /// Soloist may say "not paired" for a moment before it reads who it is paired with.
 const PAIR_WAIT: Duration = Duration::from_secs(2);
 
@@ -135,6 +143,10 @@ pub enum MenuKind {
     RenamePlaylist(PlaylistId, Entity<TextField>),
     /// "Delete playlist?" asked in place of the playlist menu.
     DeletePlaylist(PlaylistId),
+    Album(AlbumId),
+    Artist(ArtistId),
+    /// The share button of a page.
+    Share(ShareLink),
     Folder(u64),
     /// One of the user's equalizer profiles, by name.
     EqProfile(String),
@@ -319,6 +331,8 @@ impl ShellVm {
         let mut vm = Self {
             layout,
             layout_path,
+            library_tab: LibraryTab::default(),
+            library_shown: LIBRARY_STEP,
             playlist_drag: None,
             renaming: None,
             menu: None,
@@ -386,6 +400,9 @@ impl ShellVm {
         if self.state.session != state.session {
             self.session_changed(&state.session, cx);
         }
+        if self.state.library.follow_access != state.library.follow_access {
+            self.follow_access_changed(&state.library.follow_access, cx);
+        }
         if self.state.refusal != state.refusal {
             self.refusal_changed(state.refusal, cx);
         }
@@ -423,8 +440,28 @@ impl ShellVm {
         }
     }
 
+    /// The user comes back from the browser to what they were doing.
+    fn follow_access_changed(&mut self, access: &FollowAccess, cx: &mut Context<Self>) {
+        self.link_copied = false;
+        let waited = matches!(self.state.library.follow_access, FollowAccess::Waiting(_));
+        let back = match access {
+            FollowAccess::Allowed => true,
+            // As with the login: nobody is at the browser any more.
+            FollowAccess::Failed(e) => *e != AuthError::TimedOut,
+            _ => false,
+        };
+        if waited && back {
+            cx.activate(true);
+        }
+    }
+
     pub fn auth_dialog(&self) -> Option<AuthDialogVm> {
-        AuthDialogVm::from_state(self.auth_dialog?, &self.state, self.link_copied)
+        match self.auth_dialog {
+            Some(d) => AuthDialogVm::from_state(d, &self.state, self.link_copied),
+            None => {
+                AuthDialogVm::for_following(&self.state.library.follow_access, self.link_copied)
+            }
+        }
     }
 
     pub fn ask_logout(&mut self, cx: &mut Context<Self>) {
@@ -445,6 +482,8 @@ impl ShellVm {
                 self.link_copied = true;
             }
             AuthAction::Close => self.auth_dialog = None,
+            AuthAction::AllowFollowing => self.app.allow_following(),
+            AuthAction::RefuseFollowing => self.app.refuse_following(),
         }
         cx.notify();
     }
@@ -1053,9 +1092,19 @@ impl ShellVm {
         match self.history.current() {
             Route::Saved => self.app.open_saved_tracks(),
             Route::Playlist(id) => self.app.open_playlist(id.clone()),
-            Route::Album(id) => self.app.open_album(id.clone()),
-            Route::Artist(id) => self.app.open_artist(id.clone()),
+            Route::Album(id) => {
+                self.app.open_album(id.clone());
+                self.app.load_collection();
+            }
+            Route::Artist(id) => {
+                self.app.open_artist(id.clone());
+                self.app.load_collection();
+            }
             Route::Home | Route::Library => {
+                if *self.history.current() == Route::Library {
+                    self.library_shown = LIBRARY_STEP;
+                    self.app.load_collection();
+                }
                 if self.state.library.playlists.loaded().is_none() {
                     self.app.load_playlists();
                 }
@@ -1141,9 +1190,26 @@ impl ShellVm {
     // --- radnje ---
 
     pub fn play(&self, tracks: &[Track], index: usize, context: PlayContext) {
-        if tracks.get(index).is_some_and(|t| t.playable) {
+        if let Some(track) = tracks.get(index).filter(|t| t.playable) {
+            if self.route() == &Route::Search {
+                let found = RecentSearch::Track(Box::new(track.clone()));
+                self.app.remember_search(found);
+            }
             self.app.play(tracks, index, context);
         }
+    }
+
+    /// Opens what was found, now or lately; a song plays by itself.
+    pub fn open_found(&mut self, found: RecentSearch, cx: &mut Context<Self>) {
+        self.app.remember_search(found.clone());
+        let route = match found {
+            RecentSearch::Query(q) => return self.search(q, cx),
+            RecentSearch::Track(t) => return self.play(&[*t], 0, PlayContext::None),
+            RecentSearch::Album(a) => Route::Album(a.id),
+            RecentSearch::Artist(a) => Route::Artist(a.id),
+            RecentSearch::Playlist(p) => Route::Playlist(p.id),
+        };
+        self.navigate(route, cx);
     }
 
     /// Plays a list from its beginning, or shuffled if shuffle is on.
@@ -1158,6 +1224,43 @@ impl ShellVm {
         } else {
             self.app.save_tracks(vec![id]);
         }
+        cx.notify();
+    }
+
+    /// Saves the album in the library, or takes it out.
+    pub fn toggle_album(&mut self, id: &AlbumId, cx: &mut Context<Self>) {
+        if let Some(album) = self.state.album(id).cloned() {
+            let save = !self.state.library.has_album(id);
+            self.app.save_album(album, save);
+        }
+        self.close_menu(cx);
+    }
+
+    pub fn toggle_follow(&mut self, id: &ArtistId, cx: &mut Context<Self>) {
+        if let Some(artist) = self.state.artist(id).cloned() {
+            let follow = !self.state.library.follows(id);
+            self.app.follow_artist(artist, follow);
+        }
+        self.close_menu(cx);
+    }
+
+    pub fn library_tab(&self) -> LibraryTab {
+        self.library_tab
+    }
+
+    pub fn show_library_tab(&mut self, tab: LibraryTab, cx: &mut Context<Self>) {
+        self.library_tab = tab;
+        self.library_shown = LIBRARY_STEP;
+        cx.notify();
+    }
+
+    /// How many albums or artists the library page shows.
+    pub fn library_shown(&self) -> usize {
+        self.library_shown
+    }
+
+    pub fn show_more_library(&mut self, cx: &mut Context<Self>) {
+        self.library_shown += LIBRARY_STEP;
         cx.notify();
     }
 
@@ -1333,6 +1436,10 @@ impl ShellVm {
     }
 
     pub fn open_menu(&mut self, kind: MenuKind, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if matches!(kind, MenuKind::Album(_) | MenuKind::Artist(_)) {
+            // The menu says whether it is in the library.
+            self.app.load_collection();
+        }
         self.menu = Some(Menu { kind, position });
         cx.notify();
     }
@@ -1341,6 +1448,56 @@ impl ShellVm {
         if self.menu.take().is_some() {
             cx.notify();
         }
+    }
+
+    /// Whether the system has its own window for sharing.
+    pub fn can_share(cx: &gpui::App) -> bool {
+        cx.try_global::<crate::Hooks>()
+            .is_some_and(|h| h.share.is_some())
+    }
+
+    /// "Share" in a menu: opens the system's share window where the menu was.
+    pub fn share(&mut self, link: ShareLink, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self
+            .menu
+            .take()
+            .map_or(window.mouse_position(), |m| m.position);
+        cx.notify();
+        let hook = cx.try_global::<crate::Hooks>();
+        let Some(open) = hook.and_then(|h| h.share.clone()) else {
+            return;
+        };
+        let app = self.app.clone();
+        // The system may handle other events before the call returns, and GPUI cannot do
+        // that in the middle of this click.
+        cx.spawn_in(window, async move |_, cx| {
+            let handle = cx.update(|window, _| {
+                HasWindowHandle::window_handle(window)
+                    .map(|h| h.as_raw())
+                    .map_err(|e| e.to_string())
+            });
+            // The window can be closed by now.
+            let Ok(handle) = handle else { return };
+            let opened = handle.and_then(|h| open(h, (at.x.into(), at.y.into()), &link));
+            if let Err(e) = opened {
+                tracing::warn!(error = %e, "the share window did not open");
+                app.notice(duckify_i18n::tf(
+                    "notice.failed",
+                    &[
+                        ("action", &duckify_i18n::t("notice.action_share")),
+                        ("error", &e),
+                    ],
+                ));
+            }
+        })
+        .detach();
+    }
+
+    pub fn copy_link(&mut self, link: ShareLink, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.write_to_clipboard(ClipboardItem::new_string(link.url));
+        self.app.toast(duckify_i18n::t("notice.link_copied"));
+        cx.notify();
     }
 
     /// "Add to playlist" in a track menu: shows the playlist picker in place.
@@ -1702,6 +1859,17 @@ impl ShellVm {
             }
         }
         self.app.search(query);
+    }
+
+    /// Enter: only whole searches are remembered, not every pause
+    /// in typing.
+    pub fn search_submitted(&mut self, query: String, cx: &mut Context<Self>) {
+        let whole = query.trim();
+        if !whole.is_empty() {
+            self.app
+                .remember_search(RecentSearch::Query(whole.to_string()));
+        }
+        self.search(query, cx);
     }
 
     pub fn set_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {

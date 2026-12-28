@@ -12,8 +12,8 @@
 use crate::http::{HttpRequest, HttpResponse, HttpTransport, Method, ReqwestTransport};
 use crate::mapping;
 use duckify_domain::ports::{
-    AlbumReader, ArtistReader, AuthProvider, CatalogSearch, ConnectCommand, PlaylistReader,
-    PlaylistWriter, SavedTracks, TopItems, TrackReader,
+    AlbumReader, ArtistReader, AuthProvider, CatalogSearch, Collection, ConnectCommand,
+    FollowedArtists, PlaylistReader, PlaylistWriter, SavedTracks, TopItems, TrackReader,
 };
 use duckify_domain::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, AuthError, CatalogError,
@@ -110,6 +110,14 @@ impl<A: AuthProvider, H: HttpTransport> WebApiCatalog<A, H> {
             self.call(method, "me/library", &[uris(chunk)], None)
                 .await?;
         }
+        Ok(())
+    }
+
+    /// Puts one item (album, artist, playlist) into the user's library or takes it out.
+    async fn set_in_library(&self, uri: String, on: bool) -> Result<(), CatalogError> {
+        let method = if on { Method::Put } else { Method::Delete };
+        self.call(method, "me/library", &[("uris", uri)], None)
+            .await?;
         Ok(())
     }
 }
@@ -406,9 +414,7 @@ impl<A: AuthProvider, H: HttpTransport> PlaylistWriter for WebApiCatalog<A, H> {
     /// `DELETE /playlists/{id}/followers` in February 2026).
     async fn unfollow(&self, id: &PlaylistId) -> Result<(), CatalogError> {
         let uri = format!("spotify:playlist:{}", seg(id.as_str())?);
-        self.call(Method::Delete, "me/library", &[("uris", uri)], None)
-            .await?;
-        Ok(())
+        self.set_in_library(uri, false).await
     }
 }
 
@@ -515,6 +521,39 @@ impl<A: AuthProvider, H: HttpTransport> SavedTracks for WebApiCatalog<A, H> {
             out.extend(mapping::contains(&body, chunk.len())?);
         }
         Ok(out)
+    }
+}
+
+/// Saving and following both go through `/me/library` since February 2026; only the
+/// lists are still read from `/me/albums` and `/me/following`.
+impl<A: AuthProvider, H: HttpTransport> Collection for WebApiCatalog<A, H> {
+    async fn saved_albums(&self, page: PageReq) -> Result<Page<Album>, CatalogError> {
+        let [limit, offset] = paging(page, PAGE_MAX_LIMIT);
+        let body = self.get("me/albums", &[limit, offset, market()]).await?;
+        mapping::saved_albums(&body, page)
+    }
+
+    async fn set_album_saved(&self, id: &AlbumId, saved: bool) -> Result<(), CatalogError> {
+        let uri = format!("spotify:album:{}", seg(id.as_str())?);
+        self.set_in_library(uri, saved).await
+    }
+
+    async fn followed_artists(
+        &self,
+        after: Option<&ArtistId>,
+    ) -> Result<FollowedArtists, CatalogError> {
+        let mut query = vec![
+            ("type", "artist".to_owned()),
+            ("limit", PAGE_MAX_LIMIT.to_string()),
+        ];
+        query.extend(after.map(|id| ("after", id.to_string())));
+        let body = self.get("me/following", &query).await?;
+        mapping::followed_artists(&body)
+    }
+
+    async fn set_followed(&self, id: &ArtistId, followed: bool) -> Result<(), CatalogError> {
+        let uri = format!("spotify:artist:{}", seg(id.as_str())?);
+        self.set_in_library(uri, followed).await
     }
 }
 

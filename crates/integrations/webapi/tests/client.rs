@@ -4,8 +4,8 @@ mod common;
 
 use common::*;
 use duckify_domain::ports::{
-    AlbumReader, ArtistReader, CatalogSearch, PlaylistReader, PlaylistWriter, SavedTracks,
-    TopItems, TrackReader,
+    AlbumReader, ArtistReader, CatalogSearch, Collection, PlaylistReader, PlaylistWriter,
+    SavedTracks, TopItems, TrackReader,
 };
 use duckify_domain::{
     AlbumId, AlbumKind, ArtistId, CatalogError, PageReq, PlaylistId, SearchKinds, TrackId,
@@ -496,4 +496,80 @@ async fn most_played_songs_of_the_user() {
     assert_eq!(page.items[0].name, "One");
     let q = query_of(&http.requests()[0]);
     assert_eq!((&*q["limit"], &*q["time_range"]), ("20", "short_term"));
+}
+
+#[tokio::test]
+async fn albums_and_artists_go_through_the_library_endpoint() {
+    let http = FakeHttp::default()
+        .route(Method::Put, "me/library", ok(""))
+        .route(Method::Delete, "me/library", ok(""));
+    let api = catalog(&http);
+    api.set_album_saved(&AlbumId::new("al1"), true)
+        .await
+        .unwrap();
+    api.set_followed(&ArtistId::new("ar1"), true).await.unwrap();
+    api.set_followed(&ArtistId::new("ar1"), false)
+        .await
+        .unwrap();
+    let sent: Vec<_> = http
+        .requests()
+        .iter()
+        .map(|r| (r.method, query_of(r)["uris"].clone()))
+        .collect();
+    let artist = "spotify:artist:ar1".to_string();
+    assert_eq!(
+        sent,
+        [
+            (Method::Put, "spotify:album:al1".to_string()),
+            (Method::Put, artist.clone()),
+            (Method::Delete, artist),
+        ]
+    );
+    assert!(api
+        .set_album_saved(&AlbumId::new("../me"), true)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn saved_albums_are_unwrapped() {
+    let body = format!(
+        r#"{{"items": [{{"added_at": "2026-01-01T00:00:00Z", "album": {}}}],
+            "limit": 50, "offset": 0, "total": 1}}"#,
+        fixture("album.json")
+    );
+    let http = FakeHttp::default().route(Method::Get, "me/albums", ok(body));
+    let api = catalog(&http);
+    let page = api.saved_albums(PageReq::first(50)).await.unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert!(!page.items[0].name.is_empty() && page.next().is_none());
+}
+
+#[tokio::test]
+async fn followed_artists_continue_after_the_last_one() {
+    let body = format!(
+        r#"{{"artists": {{"items": [{}], "limit": 50, "total": 60,
+            "next": "x", "cursors": {{"after": "ar9"}}}}}}"#,
+        fixture("artist.json")
+    );
+    let http = FakeHttp::default().route(Method::Get, "me/following", ok(body));
+    let api = catalog(&http);
+    let page = api.followed_artists(None).await.unwrap();
+    assert_eq!((page.items.len(), page.total), (1, 60));
+    let next = page.next.unwrap();
+    assert_eq!(next, ArtistId::new("ar9"));
+    api.followed_artists(Some(&next)).await.unwrap();
+    let reqs = http.requests();
+    let (first, second) = (query_of(&reqs[0]), query_of(&reqs[1]));
+    assert_eq!((&*first["type"], &*first["limit"]), ("artist", "50"));
+    assert!(!first.contains_key("after"));
+    assert_eq!(second["after"], "ar9");
+    // The last page has no cursor.
+    let http = FakeHttp::default().route(
+        Method::Get,
+        "me/following",
+        ok(r#"{"artists": {"items": [], "total": 0, "cursors": {"after": null}}}"#),
+    );
+    let page = catalog(&http).followed_artists(None).await.unwrap();
+    assert!(page.items.is_empty() && page.next.is_none());
 }

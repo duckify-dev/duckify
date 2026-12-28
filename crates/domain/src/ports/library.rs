@@ -1,6 +1,9 @@
 //! Biblioteka korisnika: plejliste i omiljene pesme.
 
-use crate::{Artist, CatalogError, Page, PageReq, Playlist, PlaylistId, Track, TrackId};
+use crate::{
+    Album, AlbumId, Artist, ArtistId, CatalogError, Page, PageReq, Playlist, PlaylistId, Track,
+    TrackId,
+};
 use std::future::Future;
 
 pub trait PlaylistReader: Send + Sync {
@@ -79,6 +82,41 @@ pub trait SavedTracks: Send + Sync {
         &self,
         ids: &[TrackId],
     ) -> impl Future<Output = Result<Vec<bool>, CatalogError>> + Send;
+}
+
+/// Some of the artists the user follows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FollowedArtists {
+    pub items: Vec<Artist>,
+    pub total: u32,
+    /// The last artist here, to continue after (`None` = no more).
+    pub next: Option<ArtistId>,
+}
+
+/// Albums in the user's library and the artists they follow.
+///
+/// What concerns artists answers `Forbidden` when the login does not allow it; see
+/// [`AuthProvider::allow_following`](super::AuthProvider::allow_following).
+pub trait Collection: Send + Sync {
+    /// Saved last first.
+    fn saved_albums(
+        &self,
+        page: PageReq,
+    ) -> impl Future<Output = Result<Page<Album>, CatalogError>> + Send;
+    fn set_album_saved(
+        &self,
+        id: &AlbumId,
+        saved: bool,
+    ) -> impl Future<Output = Result<(), CatalogError>> + Send;
+    fn followed_artists(
+        &self,
+        after: Option<&ArtistId>,
+    ) -> impl Future<Output = Result<FollowedArtists, CatalogError>> + Send;
+    fn set_followed(
+        &self,
+        id: &ArtistId,
+        followed: bool,
+    ) -> impl Future<Output = Result<(), CatalogError>> + Send;
 }
 
 /// What the user listens to the most.

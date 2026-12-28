@@ -1,7 +1,7 @@
 //! Ekran liste pesama: zaglavlje sa omotom i dugmićima, zatim redovi.
 
 use super::track_drag::{song_in_row, DraggedTrack};
-use super::{links, loading_indicator, message};
+use super::{collection, links, loading_indicator, message};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::TrackListVm;
 use duckify_app::PlayContext;
@@ -269,6 +269,13 @@ fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
                                     s.play_from_start(&tr2, ctx2.clone());
                                 }),
                         )
+                        .children(match (&vm.context, vm.saved) {
+                            (PlayContext::Album(id), Some(saved)) => {
+                                Some(collection::save_button(id.clone(), saved, shell))
+                            }
+                            _ => None,
+                        })
+                        .children(super::share::button(&vm.context, shell, t, cx))
                         .when_some(playlist, |d, id| {
                             d.child(
                                 IconButton::new("list-more", IconName::More)

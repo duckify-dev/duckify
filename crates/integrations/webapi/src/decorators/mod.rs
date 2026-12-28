@@ -206,6 +206,41 @@ macro_rules! delegate_ports {
             }
         }
 
+        impl<T: duckify_domain::ports::Collection> duckify_domain::ports::Collection for $ty<T> {
+            async fn saved_albums(
+                &self,
+                page: duckify_domain::PageReq,
+            ) -> Result<duckify_domain::Page<duckify_domain::Album>, duckify_domain::CatalogError>
+            {
+                self.run(true, || self.inner.saved_albums(page)).await
+            }
+
+            async fn set_album_saved(
+                &self,
+                id: &duckify_domain::AlbumId,
+                saved: bool,
+            ) -> Result<(), duckify_domain::CatalogError> {
+                self.run(true, || self.inner.set_album_saved(id, saved))
+                    .await
+            }
+
+            async fn followed_artists(
+                &self,
+                after: Option<&duckify_domain::ArtistId>,
+            ) -> Result<duckify_domain::ports::FollowedArtists, duckify_domain::CatalogError> {
+                self.run(true, || self.inner.followed_artists(after)).await
+            }
+
+            async fn set_followed(
+                &self,
+                id: &duckify_domain::ArtistId,
+                followed: bool,
+            ) -> Result<(), duckify_domain::CatalogError> {
+                self.run(true, || self.inner.set_followed(id, followed))
+                    .await
+            }
+        }
+
         impl<T: duckify_domain::ports::SavedTracks> duckify_domain::ports::SavedTracks for $ty<T> {
             async fn saved(
                 &self,

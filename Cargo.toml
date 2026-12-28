@@ -15,6 +15,7 @@ members = [
     "crates/integrations/net",
     "crates/integrations/update",
     "crates/integrations/autostart",
+    "crates/integrations/share",
     "crates/app",
     "crates/i18n",
     "crates/ui/theme",
@@ -45,6 +46,7 @@ duckify-images = { path = "crates/integrations/images" }
 duckify-lyrics = { path = "crates/integrations/lyrics" }
 duckify-net = { path = "crates/integrations/net" }
 duckify-autostart = { path = "crates/integrations/autostart" }
+duckify-share = { path = "crates/integrations/share" }
 duckify-update = { path = "crates/integrations/update" }
 duckify-app = { path = "crates/app" }
 duckify-i18n = { path = "crates/i18n" }

@@ -5,6 +5,7 @@
 //! Kad se oblik JSON-a promeni, menja se samo ovaj fajl.
 
 use crate::http::HttpResponse;
+use duckify_domain::ports::FollowedArtists;
 use duckify_domain::{
     Album, AlbumDetails, AlbumId, AlbumKind, AlbumRef, Artist, ArtistId, ArtistRef, CatalogError,
     Image, Page, PageReq, Playlist, PlaylistId, SearchResults, Track, TrackId, UserId, UserRef,
@@ -312,6 +313,33 @@ struct SavedTrackDto {
 }
 
 #[derive(Deserialize)]
+struct SavedAlbumDto {
+    album: Option<AlbumDto>,
+}
+
+#[derive(Deserialize)]
+struct FollowedDto {
+    artists: FollowedPageDto,
+}
+
+/// Paged by the last artist, not by offset.
+#[derive(Deserialize)]
+struct FollowedPageDto {
+    #[serde(default = "Vec::new")]
+    items: Vec<Option<ArtistDto>>,
+    #[serde(default)]
+    total: u32,
+    #[serde(default)]
+    cursors: Option<CursorsDto>,
+}
+
+#[derive(Deserialize)]
+struct CursorsDto {
+    #[serde(default)]
+    after: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct SearchDto {
     #[serde(default)]
     tracks: Option<PagingDto<TrackDto>>,
@@ -571,6 +599,23 @@ pub(crate) fn saved_tracks(body: &str, req: PageReq) -> Result<Page<Track>, Cata
     Ok(map_page(dto, req, |i| {
         i.item.or(i.track).and_then(|t| map_track(t, None))
     }))
+}
+
+/// `GET /me/albums`.
+pub(crate) fn saved_albums(body: &str, req: PageReq) -> Result<Page<Album>, CatalogError> {
+    let dto: PagingDto<SavedAlbumDto> = parse(body)?;
+    Ok(map_page(dto, req, |i| i.album.map(map_album)))
+}
+
+/// `GET /me/following`.
+pub(crate) fn followed_artists(body: &str) -> Result<FollowedArtists, CatalogError> {
+    let page = parse::<FollowedDto>(body)?.artists;
+    let after = page.cursors.and_then(|c| c.after);
+    Ok(FollowedArtists {
+        items: page.items.into_iter().flatten().map(map_artist).collect(),
+        total: page.total,
+        next: after.filter(|id| !id.is_empty()).map(ArtistId::new),
+    })
 }
 
 /// `GET /me/library/contains`: niz bool vrednosti.

@@ -5,6 +5,7 @@
 
 mod artist;
 mod auth;
+mod collection;
 mod equalizer;
 mod library;
 mod now_playing;
@@ -14,6 +15,7 @@ mod queue;
 mod route;
 mod search;
 mod settings;
+mod share;
 mod sidebar;
 mod soloist;
 mod track_list;
@@ -21,6 +23,7 @@ mod update;
 
 pub use artist::{AlbumCard, ArtistCard, ArtistVm, MixCard, PartStatus};
 pub use auth::{failure_title, retry_label, AuthAction, AuthDialog, AuthDialogVm, AuthTone};
+pub use collection::{followed_artists, saved_albums, CollectionVm, LibraryTab};
 pub use equalizer::{EqMatch, EqNameProblem, EqProfile, EqProfiles, EQ_PRESETS};
 pub use library::{Folder, LibraryLayout, PlaylistPlace};
 pub use now_playing::NowPlayingVm;
@@ -30,6 +33,7 @@ pub use queue::{QueueEntry, QueueVm};
 pub use route::{History, Route};
 pub use search::{SearchItem, SearchVm};
 pub use settings::{AccountAction, SettingsVm};
+pub use share::ShareLink;
 pub use sidebar::{LibraryEntry, NavEntry, NavSection, PlaylistEntry, SidebarVm};
 pub use soloist::{SetupAction, SetupDialog, SetupDialogVm, SoloistSetup};
 pub use track_list::{track_row, TrackListVm};

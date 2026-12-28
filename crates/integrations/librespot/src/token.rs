@@ -36,6 +36,9 @@ const SCOPES: &[&str] = &[
     "playlist-modify-public",
     "user-library-read",
     "user-library-modify",
+    // Logins saved before these were added go on without them; see `ask_again`.
+    "user-follow-read",
+    "user-follow-modify",
     "user-read-playback-state",
     "user-modify-playback-state",
     "user-read-recently-played",
@@ -141,18 +144,50 @@ impl TokenManager {
             return Err(AuthError::Cancelled);
         }
         let _flight = self.flight.lock().await;
+        let token = self.ask(self.secret_key == WEB_REFRESH_TOKEN_KEY).await?;
+        self.store(token.clone()).await;
+        Ok(token)
+    }
+
+    async fn ask(&self, second_step: bool) -> Result<OAuthToken, AuthError> {
         let request = browser::Login {
             client_id: &self.client_id,
             port: self.port,
             redirect_uri: &self.redirect_uri,
             scopes: SCOPES,
-            second_step: self.secret_key == WEB_REFRESH_TOKEN_KEY,
+            second_step,
             proxy: self.proxy(),
         };
         let token = browser::login(&request, &self.events).await?;
         tracing::info!(key = self.secret_key, "browser login done");
-        self.store(token.clone()).await;
         Ok(token)
+    }
+
+    /// Asks in the browser for every scope once more, for a login saved with fewer of
+    /// them. The login in use stays until `check` accepts the new one, and requests go
+    /// on with it meanwhile.
+    pub(crate) async fn ask_again<F>(
+        &self,
+        check: impl FnOnce(OAuthToken) -> F,
+    ) -> Result<(), AuthError>
+    where
+        F: Future<Output = Result<(), AuthError>>,
+    {
+        let cleared = self.cleared.load(Ordering::SeqCst);
+        let token = self.ask(false).await?;
+        check(token.clone()).await?;
+        self.replace(token, cleared).await
+    }
+
+    /// Puts `token` in place of the login in use, unless that one ended (`cleared`).
+    async fn replace(&self, token: OAuthToken, cleared: u64) -> Result<(), AuthError> {
+        // A refresh under way would save its answer over the new login.
+        let _flight = self.flight.lock().await;
+        if cleared != self.cleared.load(Ordering::SeqCst) {
+            return Err(AuthError::Cancelled);
+        }
+        self.store(token).await;
+        Ok(())
     }
 
     /// The current token, or one for the saved login; `None` = there is no login.
@@ -375,6 +410,22 @@ mod tests {
             store.get(REFRESH_TOKEN_KEY).unwrap().as_deref(),
             Some("old")
         );
+    }
+
+    #[tokio::test]
+    async fn a_login_with_more_scopes_replaces_the_saved_one_unless_logged_out() {
+        let store: Arc<dyn SecretStore> = Arc::new(Mem::default());
+        let m =
+            TokenManager::for_session(&LibrespotConfig::default(), store.clone(), Arc::default());
+        let saved = || store.get(REFRESH_TOKEN_KEY).unwrap();
+        m.store(token("old")).await;
+        let before = m.cleared.load(Ordering::SeqCst);
+        m.replace(token("new"), before).await.unwrap();
+        assert_eq!(saved().as_deref(), Some("new"));
+        m.clear().await.unwrap();
+        let late = m.replace(token("late"), before).await;
+        assert_eq!(late, Err(AuthError::Cancelled));
+        assert_eq!(saved(), None);
     }
 
     /// A keyring that takes nothing.

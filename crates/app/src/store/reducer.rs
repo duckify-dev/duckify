@@ -62,6 +62,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 }
             }
         }
+        Action::RecentSearches(items) => state.recent_searches = items,
         // A list already on screen stays there while it is refreshed.
         Action::PlaylistsLoading => {
             if state.library.playlists.loaded().is_none() {
@@ -76,6 +77,9 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 top_artists: std::mem::take(&mut state.library.top_artists),
                 top_songs: std::mem::take(&mut state.library.top_songs),
                 shelves: std::mem::take(&mut state.library.shelves),
+                saved_albums: std::mem::take(&mut state.library.saved_albums),
+                followed: std::mem::take(&mut state.library.followed),
+                follow_access: std::mem::take(&mut state.library.follow_access),
                 ..LibraryState::default()
             }
         }
@@ -177,6 +181,14 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 remember_tracks(state, songs.iter().cloned());
             }
             state.library.artist = Some(page);
+        }
+        Action::SavedAlbums(albums) => state.library.saved_albums = albums,
+        Action::FollowedArtists(artists) => state.library.followed = artists,
+        // Once allowed it stays so for the whole login; a late "no" changes nothing.
+        Action::FollowAccess(access) => {
+            if state.library.follow_access != FollowAccess::Allowed {
+                state.library.follow_access = access;
+            }
         }
         Action::TopArtists(artists) => state.library.top_artists = artists,
         Action::TopSongs(songs) => {

@@ -1,21 +1,23 @@
 //! Artist page: header with the picture, best known songs, albums.
 
-use super::home::{section, section_title, tile, tile_title, TILE};
+use super::collection::{album_tile, follow_button};
+use super::home::{section, section_title};
 use super::{load_failed, loading_indicator, track_list};
 use crate::shell_vm::ShellVm;
-use crate::vm::{AlbumCard, ArtistVm, PartStatus, Route};
+use crate::vm::{ArtistVm, PartStatus};
 use duckify_app::{AppHandle, PlayContext};
 use duckify_components::{Cover, IconName, PillButton, PillStyle};
 use duckify_theme::Theme;
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, AnyElement, Div, Entity, FontWeight, Hsla,
-    Pixels, SharedString,
+    div, linear_color_stop, linear_gradient, prelude::*, AnyElement, App, Div, Entity, FontWeight,
+    Hsla, Pixels,
 };
 
-fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
+fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let context = PlayContext::Artist(vm.id.clone());
     let (s1, s2) = (shell.clone(), shell.clone());
+    let share = super::share::button(&context, shell, t, cx);
     let (tr1, tr2) = (vm.tracks.clone(), vm.tracks.clone());
     let (ctx1, ctx2) = (context.clone(), context);
     let tint = |a| Hsla { a, ..c.header_tint };
@@ -69,13 +71,13 @@ fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
                         .truncate()
                         .child(vm.name.clone()),
                 )
-                .when(!vm.tracks.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .gap(m.space_3)
-                            .mt(m.space_4)
-                            .child(
+                .child(
+                    div()
+                        .flex()
+                        .gap(m.space_3)
+                        .mt(m.space_4)
+                        .when(!vm.tracks.is_empty(), |d| {
+                            d.child(
                                 PillButton::new("artist-play", duckify_i18n::t("list.play"))
                                     .icon(IconName::Play)
                                     .style(PillStyle::Primary)
@@ -91,26 +93,12 @@ fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
                                         s.app().shuffle_on();
                                         s.play_from_start(&tr2, ctx2.clone());
                                     }),
-                            ),
-                    )
-                }),
+                            )
+                        })
+                        .children(vm.followed.map(|f| follow_button(vm.id.clone(), f, shell)))
+                        .children(share),
+                ),
         )
-}
-
-fn album_tile(a: &AlbumCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
-    let (open, id) = (shell.clone(), a.id.clone());
-    tile(
-        SharedString::from(format!("album-{}", a.id)),
-        Cover::new(a.id.to_string(), TILE)
-            .url(a.cover_url.clone())
-            .radius(t.metrics.radius_lg),
-        tile_title(a.name.clone(), t),
-        a.subtitle.clone(),
-        false,
-        t,
-    )
-    .on_click(move |_, _, cx| open.update(cx, |s, cx| s.navigate(Route::Album(id.clone()), cx)))
-    .into_any_element()
 }
 
 fn albums(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
@@ -125,7 +113,10 @@ fn albums(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
                 .items_start()
                 .gap(m.space_2)
                 .px(m.space_4)
-                .children(vm.album_cards.iter().map(|a| album_tile(a, shell, t))),
+                .children({
+                    let cards = vm.album_cards.iter();
+                    cards.map(|a| album_tile("album", a, shell, t))
+                }),
         )
         .children(show_more(
             "artist-more-albums",
@@ -177,7 +168,7 @@ fn part(
     }
 }
 
-pub fn render(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
+pub fn render(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
     // An artist can have no songs or no albums of their own: no empty section then.
     let songs = vm.songs != PartStatus::Ready || !vm.rows.is_empty();
@@ -188,7 +179,7 @@ pub fn render(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
         .gap(m.space_6)
         .px(m.space_6)
         .pt(m.space_3)
-        .child(header(vm, shell, t))
+        .child(header(vm, shell, t, cx))
         .when(songs, |d| {
             let body = part(vm.songs, "artist-songs-loading", t, || {
                 div()

@@ -33,6 +33,7 @@ use gpui::{
     point, px, size, App, AppContext, BorrowAppContext, Bounds, TaskExt, TitlebarOptions,
     WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
+use raw_window_handle::RawWindowHandle;
 use tokio::sync::mpsc;
 
 /// Ono što UI dobija od sastavljača aplikacije (`bin/duckify`).
@@ -62,6 +63,8 @@ pub struct Hooks {
     pub updates: Option<std::sync::Arc<dyn UpdateHook>>,
     /// Starting with the system (absent = this copy cannot do it).
     pub autostart: Option<std::sync::Arc<dyn AutostartHook>>,
+    /// The system's window for sharing a link (absent = this system has none).
+    pub share: Option<ShareWindow>,
     /// Duckify was started with [`BACKGROUND_ARG`] and opens no window by itself. Called
     /// when the user opens the first one: from then on a sign-in may open the browser.
     pub background: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
@@ -84,6 +87,12 @@ pub struct Hooks {
 }
 
 impl gpui::Global for Hooks {}
+
+/// Opens the system's share window over the given one, at a point in it (logical pixels
+/// from the top left). Called with nothing of GPUI borrowed; gives the error if it fails.
+pub type ShareWindow = std::sync::Arc<
+    dyn Fn(RawWindowHandle, (f32, f32), &vm::ShareLink) -> Result<(), String> + Send + Sync,
+>;
 
 /// The equalizer as Settings sees it; changes apply at once and are remembered.
 pub trait EqualizerHook: Send + Sync {
@@ -438,7 +447,7 @@ fn open_main_window(
     cx.open_window(options, move |window, cx| {
         #[cfg(target_os = "windows")]
         if let Some(on_ready) = &on_window_handle {
-            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            use raw_window_handle::HasWindowHandle;
             if let Ok(handle) = window.window_handle() {
                 if let RawWindowHandle::Win32(handle) = handle.as_raw() {
                     on_ready(handle.hwnd.get() as usize);
