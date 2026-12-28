@@ -73,6 +73,13 @@ fn t(key: &str) -> String {
     duckify_i18n::t(key)
 }
 
+/// A line after what is there already.
+fn separate(out: &mut Vec<Entry>) {
+    if !matches!(out.last(), None | Some(Entry::Separator)) {
+        out.push(Entry::Separator);
+    }
+}
+
 fn cancel_item(shell: &Entity<ShellVm>) -> Entry {
     let shell = shell.clone();
     Entry::Item(
@@ -645,7 +652,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             let liked = vm.liked().contains(&id);
             let tr = (**track).clone();
             let mut out = Vec::new();
-            {
+            if tr.playable {
                 let (s, tr) = (s.clone(), tr.clone());
                 out.push(Entry::Item(
                     Item::new(t("menu.play"), move |_, cx| {
@@ -657,7 +664,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .icon(IconName::Play),
                 ));
             }
-            {
+            if tr.playable {
                 let (s, tr) = (s.clone(), tr.clone());
                 out.push(Entry::Item(
                     Item::new(t("menu.play_next"), move |_, cx| {
@@ -671,7 +678,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             }
             if let Some(location) = queue_location {
                 out.push(remove_queue_item(&s, location.clone()));
-            } else {
+            } else if tr.playable {
                 let (s, tr) = (s.clone(), tr.clone());
                 out.push(Entry::Item(
                     Item::new(t("menu.add_to_queue"), move |_, cx| {
@@ -683,11 +690,12 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .icon(IconName::Queue),
                 ));
             }
-            let on_spotify = ShareLink::track(&tr).is_some();
+            // Files on this computer cannot be liked or added.
+            let on_spotify = ShareLink::on_spotify(&tr);
             let radio = Radio::Track(Box::new(tr.clone()));
             out.extend(radio_entry(radio, on_spotify, &s, cx));
-            out.push(Entry::Separator);
-            {
+            separate(&mut out);
+            if on_spotify {
                 let s = s.clone();
                 out.push(Entry::Item(
                     Item::new(t("menu.add_to_playlist"), move |_, cx| {
@@ -697,7 +705,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .keep(),
                 ));
             }
-            {
+            if on_spotify {
                 let (s, id) = (s.clone(), id.clone());
                 out.push(Entry::Item(
                     Item::new(
@@ -740,7 +748,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                 .collect();
             let album = crate::vm::album_route(&tr);
             if album.is_some() || !artists.is_empty() {
-                out.push(Entry::Separator);
+                separate(&mut out);
             }
             for a in &artists {
                 let label = if artists.len() == 1 {
@@ -767,7 +775,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             }
             let share = share_entries(ShareLink::track(&tr), &s, cx);
             if !share.is_empty() {
-                out.push(Entry::Separator);
+                separate(&mut out);
                 out.extend(share);
             }
             out
@@ -775,7 +783,6 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
     }
 }
 
-/// Whether the signed-in user owns the playlist (Delete vs Remove from library).
 /// The open menu, drawn above everything at the click position.
 /// `closing`: `None` while open (it pops in once), or how far the fade-out
 /// after closing has gone, 0..=1.
