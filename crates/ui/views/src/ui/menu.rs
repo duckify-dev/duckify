@@ -2,7 +2,7 @@
 //! One menu at a time; it closes on a pick or a click outside it.
 
 use crate::shell_vm::{Menu, MenuKind, ShellVm};
-use crate::vm::Route;
+use crate::vm::{Route, ShareLink};
 use duckify_app::QueueLocation;
 use duckify_components::{Icon, IconName};
 use duckify_theme::Theme;
@@ -93,6 +93,31 @@ fn open_page(vm: &ShellVm, route: Route, icon: IconName, shell: &Entity<ShellVm>
     vec![Entry::Item(open.icon(icon)), Entry::Separator]
 }
 
+/// "Share" and "Copy link"; nothing for what has no link.
+fn share_entries(link: Option<ShareLink>, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
+    let Some(link) = link else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if ShellVm::can_share(cx) {
+        let (s, link) = (shell.clone(), link.clone());
+        out.push(Entry::Item(
+            Item::new(t("menu.share"), move |window, cx| {
+                s.update(cx, |s, cx| s.share(link.clone(), window, cx))
+            })
+            .icon(IconName::Share),
+        ));
+    }
+    let s = shell.clone();
+    out.push(Entry::Item(
+        Item::new(t("menu.copy_link"), move |_, cx| {
+            s.update(cx, |s, cx| s.copy_link(link.clone(), cx))
+        })
+        .icon(IconName::Link),
+    ));
+    out
+}
+
 /// The menu's entries for what was right-clicked.
 fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
     let s = shell.clone();
@@ -134,6 +159,11 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .icon(IconName::Play),
                 ));
             }
+            out.extend(share_entries(
+                ShareLink::playlist(vm.state(), id),
+                shell,
+                cx,
+            ));
             let folders: Vec<_> = layout
                 .folders
                 .iter()
@@ -184,6 +214,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             }
             out
         }
+        MenuKind::Share(link) => share_entries(Some(link.clone()), shell, cx),
         MenuKind::DeletePlaylist(id) => {
             let name = vm
                 .state()
@@ -235,6 +266,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
         MenuKind::Album(id) => {
             let saved = vm.state().library.has_album(id);
             let id = id.clone();
+            let share = share_entries(ShareLink::album(vm.state(), &id), shell, cx);
             let mut out = open_page(vm, Route::Album(id.clone()), IconName::Album, shell);
             out.push(Entry::Item(
                 Item::new(
@@ -251,11 +283,16 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     IconName::Heart
                 }),
             ));
+            if !share.is_empty() {
+                out.push(Entry::Separator);
+                out.extend(share);
+            }
             out
         }
         MenuKind::Artist(id) => {
             let followed = vm.state().library.follows(id);
             let id = id.clone();
+            let share = share_entries(ShareLink::artist(vm.state(), &id), shell, cx);
             let mut out = open_page(vm, Route::Artist(id.clone()), IconName::Artist, shell);
             out.push(Entry::Item(
                 Item::new(
@@ -272,6 +309,10 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     IconName::Plus
                 }),
             ));
+            if !share.is_empty() {
+                out.push(Entry::Separator);
+                out.extend(share);
+            }
             out
         }
         MenuKind::EqProfile(name) => {
@@ -484,6 +525,11 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     })
                     .icon(IconName::Album),
                 ));
+            }
+            let share = share_entries(ShareLink::track(&tr), &s, cx);
+            if !share.is_empty() {
+                out.push(Entry::Separator);
+                out.extend(share);
             }
             out
         }

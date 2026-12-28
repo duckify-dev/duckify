@@ -65,6 +65,8 @@ icons! {
     MiniPlayer => "mini-player", r#"<path d="M10 18.5H5A1.5 1.5 0 0 1 3.5 17V6A1.5 1.5 0 0 1 5 4.5h14A1.5 1.5 0 0 1 20.5 6v4" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><rect x="12.5" y="13" width="9" height="6.5" rx="1.5" fill="black"/>"#;
     Trash => "trash", r#"<path d="M4.5 7h15M9.5 7V5h5v2M6.5 7l1 12.5h9l1-12.5" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Pencil => "pencil", r#"<path d="M4 20l1-4.5L15.5 5a2 2 0 0 1 3 3L8 18.5z" fill="none" stroke="black" stroke-width="1.8" stroke-linejoin="round"/>"#;
+    Share => "share", r#"<path d="M12 14.5V3.5M8 7.5l4-4 4 4M8.5 10.5H6A1.5 1.5 0 0 0 4.5 12v7A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-2.5" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    Link => "link", r#"<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3A4.5 4.5 0 0 0 13 4.6l-1.2 1.2M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Plus => "plus", r#"<path d="M12 5v14M5 12h14" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
     More => "more", r#"<circle cx="5" cy="12" r="1.8" fill="black"/><circle cx="12" cy="12" r="1.8" fill="black"/><circle cx="19" cy="12" r="1.8" fill="black"/>"#;
     Warning => "warning", r#"<path fill-rule="evenodd" d="M10.3 4.2a2 2 0 0 1 3.4 0l8.3 14.3a2 2 0 0 1-1.7 3H3.7a2 2 0 0 1-1.7-3zM11 9h2v6h-2zM12 16.7a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z" fill="black"/>"#;

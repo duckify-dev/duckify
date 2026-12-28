@@ -572,6 +572,7 @@ impl<'a> Playlists<'a> {
 /// `list`: a mix can be in two rows at once.
 fn mix_tile(list: &str, p: &MixCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
     let (open, id) = (shell.clone(), p.id.clone());
+    let (menu, id2) = (shell.clone(), p.id.clone());
     tile(
         SharedString::from(format!("{list}-{}", p.id)),
         Cover::new(p.id.to_string(), TILE)
@@ -583,6 +584,11 @@ fn mix_tile(list: &str, p: &MixCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyE
         t,
     )
     .on_click(move |_, _, cx| open.update(cx, |s, cx| s.navigate(Route::Playlist(id.clone()), cx)))
+    .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+        if let Some(kind) = super::share::playlist_menu(menu.read(cx).state(), &id2) {
+            menu.update(cx, |s, cx| s.open_menu(kind, e.position, cx));
+        }
+    })
     .into_any_element()
 }
 

@@ -5,7 +5,7 @@ use crate::cover_colors::CoverColors;
 use crate::vm::{
     AuthAction, AuthDialog, AuthDialogVm, DragOver, EqMatch, EqNameProblem, EqProfiles, History,
     LibraryLayout, LibraryTab, PlayerChoiceVm, PlaylistDrag, PlaylistPlace, Route, SetupAction,
-    SetupDialogVm, SoloistSetup, UpdateAction, UpdateDialogVm, UpdatePrompt,
+    SetupDialogVm, ShareLink, SoloistSetup, UpdateAction, UpdateDialogVm, UpdatePrompt,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
@@ -20,6 +20,7 @@ use gpui::{
     AppContext, ClipboardItem, Context, Entity, Focusable, Pixels, Point, Subscription, Task,
     Window,
 };
+use raw_window_handle::HasWindowHandle;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -138,9 +139,11 @@ pub enum MenuKind {
     Playlist(PlaylistId),
     /// "Delete playlist?" asked in place of the playlist menu.
     DeletePlaylist(PlaylistId),
-    Folder(u64),
     Album(AlbumId),
     Artist(ArtistId),
+    /// The share button of a page.
+    Share(ShareLink),
+    Folder(u64),
     /// One of the user's equalizer profiles, by name.
     EqProfile(String),
     /// "Delete profile?" asked in place of its menu.
@@ -1436,6 +1439,56 @@ impl ShellVm {
         if self.menu.take().is_some() {
             cx.notify();
         }
+    }
+
+    /// Whether the system has its own window for sharing.
+    pub fn can_share(cx: &gpui::App) -> bool {
+        cx.try_global::<crate::Hooks>()
+            .is_some_and(|h| h.share.is_some())
+    }
+
+    /// "Share" in a menu: opens the system's share window where the menu was.
+    pub fn share(&mut self, link: ShareLink, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self
+            .menu
+            .take()
+            .map_or(window.mouse_position(), |m| m.position);
+        cx.notify();
+        let hook = cx.try_global::<crate::Hooks>();
+        let Some(open) = hook.and_then(|h| h.share.clone()) else {
+            return;
+        };
+        let app = self.app.clone();
+        // The system may handle other events before the call returns, and GPUI cannot do
+        // that in the middle of this click.
+        cx.spawn_in(window, async move |_, cx| {
+            let handle = cx.update(|window, _| {
+                HasWindowHandle::window_handle(window)
+                    .map(|h| h.as_raw())
+                    .map_err(|e| e.to_string())
+            });
+            // The window can be closed by now.
+            let Ok(handle) = handle else { return };
+            let opened = handle.and_then(|h| open(h, (at.x.into(), at.y.into()), &link));
+            if let Err(e) = opened {
+                tracing::warn!(error = %e, "the share window did not open");
+                app.notice(duckify_i18n::tf(
+                    "notice.failed",
+                    &[
+                        ("action", &duckify_i18n::t("notice.action_share")),
+                        ("error", &e),
+                    ],
+                ));
+            }
+        })
+        .detach();
+    }
+
+    pub fn copy_link(&mut self, link: ShareLink, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.write_to_clipboard(ClipboardItem::new_string(link.url));
+        self.app.toast(duckify_i18n::t("notice.link_copied"));
+        cx.notify();
     }
 
     /// "Add to playlist" in a track menu: shows the playlist picker in place.

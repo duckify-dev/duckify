@@ -854,7 +854,7 @@ impl Render for Shell {
                 home::render_library(&sidebar_vm, rename, &self.vm, &t, cx).into_any_element()
             }
             Route::Artist(_) => match ArtistVm::from_state(state, &route, liked) {
-                Some(vm) => artist::render(&vm, &self.vm, &t).into_any_element(),
+                Some(vm) => artist::render(&vm, &self.vm, &t, cx).into_any_element(),
                 None => div().into_any_element(),
             },
             Route::Search => {

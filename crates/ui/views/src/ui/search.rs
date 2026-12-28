@@ -219,18 +219,9 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                         );
                         let found = item.found.clone();
                         let (shell, menu) = (shell.clone(), shell.clone());
-                        let kind = match &item.found {
-                            RecentSearch::Album(a) => Some(MenuKind::Album(a.id.clone())),
-                            _ => None,
-                        };
+                        let clicked = item.found.clone();
                         div()
                             .id(SharedString::from(format!("res-{key}")))
-                            .when_some(kind, |d, kind| {
-                                d.on_mouse_down(MouseButton::Right, move |e, _, cx| {
-                                    let (kind, pos) = (kind.clone(), e.position);
-                                    menu.update(cx, |s, cx| s.open_menu(kind, pos, cx));
-                                })
-                            })
                             .flex()
                             .items_center()
                             .gap(m.space_3)
@@ -241,6 +232,18 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                             .hover(move |s| s.bg(hover))
                             .on_click(move |_, _, cx| {
                                 shell.update(cx, |s, cx| s.open_found(found.clone(), cx))
+                            })
+                            .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                                let kind = match &clicked {
+                                    RecentSearch::Album(a) => Some(MenuKind::Album(a.id.clone())),
+                                    RecentSearch::Playlist(p) => {
+                                        super::share::playlist_menu(menu.read(cx).state(), &p.id)
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(kind) = kind {
+                                    menu.update(cx, |s, cx| s.open_menu(kind, e.position, cx));
+                                }
                             })
                             .child(Cover::new(key, m.row_cover + m.space_4).url(url))
                             .child(

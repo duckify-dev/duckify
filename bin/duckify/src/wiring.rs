@@ -736,6 +736,16 @@ pub fn build(
     Ok((app, outputs, engine))
 }
 
+/// Opens the system's share window for a link.
+fn open_share(
+    window: duckify_share::RawWindowHandle,
+    at: (f32, f32),
+    link: &duckify_views::vm::ShareLink,
+) -> Result<(), String> {
+    let (title, url) = (&link.title, &link.url);
+    duckify_share::show(window, at, &duckify_share::Link { title, url }).map_err(|e| e.to_string())
+}
+
 /// Links from the UI to the rest of the app: covers, saving the language, cache folder.
 #[allow(clippy::too_many_arguments)]
 pub fn ui_hooks(
@@ -821,6 +831,7 @@ pub fn ui_hooks(
         engine,
         updates,
         autostart,
+        share: duckify_share::AVAILABLE.then(|| Arc::new(open_share) as _),
         background: None,
         hooks_changed: Some(hooks_changed),
         proxy: (!args.demo).then_some(proxy as _),
