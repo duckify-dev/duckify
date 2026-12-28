@@ -150,6 +150,18 @@ remove = "Ukloni"
 cancel = "Otkaži"
 save = "Sačuvaj"
 playlist_name = "Ime plejliste"
+selected = "Izabrano: {songs}"
+remove_copies_hint = "Spotify uklanja i ostale primerke istih pesama."
+
+[menu.remove_songs]
+one = "Ukloniti {n} pesmu iz ove plejliste?"
+few = "Ukloniti {n} pesme iz ove plejliste?"
+other = "Ukloniti {n} pesama iz ove plejliste?"
+
+[menu.unlike_songs]
+one = "Ukloniti {n} pesmu iz omiljenih?"
+few = "Ukloniti {n} pesme iz omiljenih?"
+other = "Ukloniti {n} pesama iz omiljenih?"
 
 [queue]
 title = "Red čekanja"
@@ -326,6 +338,8 @@ play_pause = "Pusti / pauziraj"
 seek = "Premotaj 5 s"
 search = "Pretraga"
 saved = "Omiljene pesme"
+select_all = "Izaberi sve pesme u listi"
+select_songs = "Izaberi više pesama (uz klik)"
 next_prev = "Sledeća / prethodna"
 back_forward = "Nazad / napred"
 mini_player = "Mini player"

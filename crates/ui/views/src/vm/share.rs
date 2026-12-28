@@ -11,10 +11,19 @@ pub struct ShareLink {
 }
 
 impl ShareLink {
-    /// `None` for what has no page: local files have an empty or a `spotify:local:` ID.
+    /// Local files have an empty or a `spotify:local:` ID.
+    fn has_page(id: &str) -> bool {
+        !id.is_empty() && !id.contains(':')
+    }
+
+    /// Whether Spotify knows the song, so it can be liked or added to a playlist.
+    pub fn on_spotify(t: &Track) -> bool {
+        Self::has_page(t.id.as_str())
+    }
+
+    /// `None` for what has no page.
     fn new(kind: &str, id: &str, title: String) -> Option<Self> {
-        let known = !id.is_empty() && !id.contains(':');
-        known.then(|| Self {
+        Self::has_page(id).then(|| Self {
             // The share window of Windows does not open without a title.
             title: if title.is_empty() {
                 "Spotify".into()

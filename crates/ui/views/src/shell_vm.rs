@@ -2,6 +2,7 @@
 //! omiljene, šema). Jedan most task sluša `watch::Receiver<AppState>` i javlja promene.
 
 use crate::cover_colors::CoverColors;
+use crate::ui::selection::{ListId, Pick, TrackSelection};
 use crate::vm::{
     AuthAction, AuthDialog, AuthDialogVm, DragOver, EqMatch, EqNameProblem, EqProfiles, History,
     LibraryLayout, LibraryTab, ListView, PlayerChoiceVm, PlaylistDrag, PlaylistPlace, Route,
@@ -23,6 +24,7 @@ use gpui::{
 };
 use raw_window_handle::HasWindowHandle;
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Korak za ← / →.
@@ -43,6 +45,8 @@ pub struct ShellVm {
     list_search: Option<(Entity<TextField>, Subscription)>,
     /// How the user sorted playlists since the start.
     list_sorts: std::collections::HashMap<Route, Sort>,
+    /// Songs selected in the list on screen.
+    selection: TrackSelection,
     /// Side panels covered by the currently open panel, newest last.
     side_panel_stack: Vec<SidePanel>,
     /// Language dropdown in Settings is open.
@@ -169,10 +173,29 @@ pub enum MenuKind {
         /// Showing the playlist picker of "Add to playlist".
         picking: bool,
     },
+    /// Several selected songs.
+    Tracks {
+        tracks: Arc<Vec<Track>>,
+        /// The playlist they are in, if the user may change it.
+        from_playlist: Option<PlaylistId>,
+        step: TracksStep,
+    },
     /// A queue item whose metadata is not loaded; it can still be removed.
     QueueTrack {
         location: QueueLocation,
     },
+}
+
+/// What the menu of several songs shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TracksStep {
+    Actions,
+    /// The playlist picker of "Add to playlist".
+    PickPlaylist,
+    /// "Remove songs?" asked in place of the actions.
+    Remove,
+    /// The same for taking them out of Liked Songs.
+    Unlike,
 }
 
 /// Local outputs as last read from the system.
@@ -363,6 +386,7 @@ impl ShellVm {
             track_drag: Default::default(),
             list_search: None,
             list_sorts: Default::default(),
+            selection: Default::default(),
             side_panel_stack: Vec::new(),
             lang_menu_open: false,
             theme_menu_open: false,
@@ -1155,6 +1179,7 @@ impl ShellVm {
         // Lyrics that fill the window would hide the new screen.
         self.lyrics_full = false;
         self.eq_naming = None;
+        self.selection.forget();
         self.retry_lyrics();
         self.ensure_lyrics(cx);
         self.new_list_search(cx);
@@ -1579,6 +1604,106 @@ impl ShellVm {
         }
     }
 
+    /// Another step of the menu of several songs, in place.
+    pub fn show_tracks_step(&mut self, to: TracksStep, cx: &mut Context<Self>) {
+        let kind = self.menu.as_mut().map(|m| &mut m.kind);
+        if let Some(MenuKind::Tracks { step, .. }) = kind {
+            *step = to;
+            cx.notify();
+        }
+    }
+
+    // --- several songs ---
+
+    pub fn selection(&self) -> &TrackSelection {
+        &self.selection
+    }
+
+    /// A row was clicked, without playing it.
+    pub fn pick_song(&mut self, list: &ListId, index: usize, pick: Pick, cx: &mut Context<Self>) {
+        if self.selection.pick(list, index, pick) {
+            cx.notify();
+        }
+    }
+
+    pub fn select_all_songs(&mut self, cx: &mut Context<Self>) {
+        // The lyrics lie over the list.
+        if !self.lyrics_visible() && self.selection.select_all() {
+            cx.notify();
+        }
+    }
+
+    /// Escape: closes the menu, or else clears the selection. `false` = neither was there.
+    pub fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+        let done = self.menu.take().is_some() || self.selection.clear();
+        if done {
+            cx.notify();
+        }
+        done
+    }
+
+    /// Right-click on a song: the menu of all selected ones if it is among them, otherwise
+    /// `kind`, its own.
+    pub fn open_song_menu(
+        &mut self,
+        list: &ListId,
+        index: usize,
+        kind: MenuKind,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.selection.contains(list, index) {
+            self.selection.clear();
+            return self.open_menu(kind, at, cx);
+        }
+        let songs = self.selection.songs();
+        if songs.len() < 2 {
+            return self.open_menu(kind, at, cx);
+        }
+        let from_playlist = match &list.context {
+            PlayContext::Playlist(id) if self.can_edit(id) => Some(id.clone()),
+            _ => None,
+        };
+        let kind = MenuKind::Tracks {
+            tracks: Arc::new(songs),
+            from_playlist,
+            step: TracksStep::Actions,
+        };
+        self.open_menu(kind, at, cx);
+    }
+
+    /// More songs were loaded into a selection of everything than its open menu is about.
+    pub fn menu_outgrown(&self) -> bool {
+        match self.menu.as_ref().map(|m| &m.kind) {
+            Some(MenuKind::Tracks { tracks, .. }) => {
+                self.selection.is_all() && self.selection.count() > tracks.len()
+            }
+            _ => false,
+        }
+    }
+
+    pub fn grow_menu(&mut self, cx: &mut Context<Self>) {
+        if !self.menu_outgrown() {
+            return;
+        }
+        let kind = self.menu.as_mut().map(|m| &mut m.kind);
+        if let Some(MenuKind::Tracks { tracks, .. }) = kind {
+            *tracks = Arc::new(self.selection.songs());
+            cx.notify();
+        }
+    }
+
+    /// Saves the songs in Liked Songs or takes them out.
+    pub fn like_songs(&mut self, ids: Vec<TrackId>, like: bool, cx: &mut Context<Self>) {
+        self.menu = None;
+        if like {
+            self.app.save_tracks(ids);
+        } else {
+            self.app.unsave_tracks(ids);
+        }
+        cx.notify();
+    }
+
     pub fn renaming(&self) -> Option<u64> {
         self.renaming
     }
@@ -1688,11 +1813,11 @@ impl ShellVm {
     pub fn add_to_playlist(
         &mut self,
         playlist: PlaylistId,
-        track: TrackId,
+        tracks: Vec<TrackId>,
         cx: &mut Context<Self>,
     ) {
         self.menu = None;
-        self.app.add_to_playlist(playlist, vec![track]);
+        self.app.add_to_playlist(playlist, tracks);
         cx.notify();
     }
 
@@ -1827,11 +1952,11 @@ impl ShellVm {
     pub fn remove_from_playlist(
         &mut self,
         playlist: PlaylistId,
-        track: TrackId,
+        tracks: Vec<TrackId>,
         cx: &mut Context<Self>,
     ) {
         self.menu = None;
-        self.app.remove_from_playlist(playlist, vec![track]);
+        self.app.remove_from_playlist(playlist, tracks);
         cx.notify();
     }
 

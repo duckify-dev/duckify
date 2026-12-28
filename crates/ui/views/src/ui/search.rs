@@ -7,8 +7,8 @@ use duckify_app::{PlayContext, RecentSearch};
 use duckify_components::{Cover, Icon, IconButton, IconName, TextField};
 use duckify_theme::Theme;
 use gpui::{
-    deferred, div, point, prelude::*, px, BoxShadow, Entity, FocusHandle, FontWeight, MouseButton,
-    Pixels, SharedString,
+    deferred, div, point, prelude::*, px, App, BoxShadow, Entity, FocusHandle, FontWeight,
+    MouseButton, Pixels, SharedString,
 };
 
 /// Height of an artist chip.
@@ -177,7 +177,7 @@ pub fn recent_list(
     .with_priority(1)
 }
 
-pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
+pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let mut col = div().flex().flex_col().gap(m.space_4).p(m.space_6);
     if vm.loading {
@@ -199,6 +199,7 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                 PlayContext::None,
                 shell,
                 t,
+                cx,
             ));
     }
     if !vm.items.is_empty() {

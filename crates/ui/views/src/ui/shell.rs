@@ -13,8 +13,8 @@ use crate::vm::{
 };
 use duckify_app::{AppHandle, AppState};
 use duckify_components::{
-    text_field_key_bindings, DragScroll, IconButton, IconName, TextField, TextFieldEvent,
-    WindowCaption, TEXT_FIELD_CONTEXT,
+    text_field_key_bindings, DragScroll, IconButton, IconName, SelectAll, TextField,
+    TextFieldEvent, WindowCaption, TEXT_FIELD_CONTEXT,
 };
 use duckify_domain::{Track, TrackId};
 use duckify_theme::{ActiveTheme, PlatformChrome, Theme};
@@ -73,6 +73,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("enter", DialogConfirm, Some(&no_input)),
         KeyBinding::new("escape", DialogCancel, Some(&no_input)),
+        KeyBinding::new(sec!("a"), SelectAll, Some(&no_input)),
         KeyBinding::new("space", TogglePlayback, Some(&no_input)),
         KeyBinding::new("right", SeekForward, Some(&no_input)),
         KeyBinding::new("left", SeekBackward, Some(&no_input)),
@@ -635,7 +636,8 @@ impl Shell {
         }
     }
 
-    /// Enter or Escape in an open dialog; without one the key goes on.
+    /// Enter or Escape in an open dialog. Without one Escape closes the menu or clears the
+    /// selected songs; otherwise the key goes on.
     fn dialog_key(&mut self, confirm: bool, cx: &mut Context<Self>) {
         if let Some(d) = self.vm.read(cx).setup_dialog() {
             let (_, action) = d.cancel.filter(|_| !confirm).unwrap_or(d.primary);
@@ -657,7 +659,9 @@ impl Shell {
             return;
         }
         let Some(d) = self.vm.read(cx).auth_dialog() else {
-            cx.propagate();
+            if confirm || !self.vm.update(cx, |s, cx| s.escape(cx)) {
+                cx.propagate();
+            }
             return;
         };
         let (_, action) = if confirm { d.primary } else { d.cancel };
@@ -899,9 +903,8 @@ impl Render for Shell {
                 Some(vm) => artist::render(&vm, &self.vm, &t, cx).into_any_element(),
                 None => div().into_any_element(),
             },
-            Route::Search => {
-                search::render(&SearchVm::from_state(state, liked), &self.vm, &t).into_any_element()
-            }
+            Route::Search => search::render(&SearchVm::from_state(state, liked), &self.vm, &t, cx)
+                .into_any_element(),
             Route::Settings | Route::SettingsEqualizer | Route::SettingsCrossfade => {
                 let lang_open = self.vm.read(cx).lang_menu_open();
                 let theme_open = self.vm.read(cx).theme_menu_open();
@@ -1258,6 +1261,10 @@ impl Render for Shell {
                 }))
                 .on_action(cx.listener(|this, _: &DialogConfirm, _, cx| this.dialog_key(true, cx)))
                 .on_action(cx.listener(|this, _: &DialogCancel, _, cx| this.dialog_key(false, cx)))
+                // In a text field this selects its text.
+                .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
+                    this.vm.update(cx, |s, cx| s.select_all_songs(cx))
+                }))
                 .on_action(cx.listener(|this, _: &OpenSaved, _, cx| {
                     this.vm.update(cx, |s, cx| s.navigate(Route::Saved, cx))
                 }))
@@ -1333,7 +1340,7 @@ mod key_tests {
     /// `KeyBinding::new` panikuje na neispravnoj prečici; ovaj test to hvata pre pokretanja.
     #[test]
     fn all_bindings_parse() {
-        assert_eq!(super::key_bindings().len(), 12);
+        assert_eq!(super::key_bindings().len(), 13);
     }
 }
 

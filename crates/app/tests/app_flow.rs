@@ -1941,3 +1941,44 @@ async fn a_radio_that_is_not_found_leaves_the_music_alone() {
     assert_eq!(s.queue.context, PlayContext::SavedTracks);
     assert_eq!(s.playback.status, PlaybackStatus::Playing);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn many_songs_are_removed_and_unliked_together() {
+    let song = |i: usize| fake_track(&format!("s{i}"), "Song", "Duck", "A");
+    let all: Vec<_> = (0..250).map(song).collect();
+    let ids: Vec<_> = all.iter().map(|t| t.id.clone()).collect();
+    let mut catalog = FakeCatalog::with_tracks(all);
+    catalog.saved = std::sync::Mutex::new(ids.clone());
+    // The first song is in the playlist twice.
+    let songs = [&ids[..], &ids[..1]].concat();
+    catalog.add_playlist(fake_playlist("many", "Many"), songs);
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        Arc::new(catalog),
+        Arc::new(FakeAuth::default()),
+    )
+    .build()
+    .expect("runtime");
+    let h = app.handle();
+    let source = ListSource::Playlist("many".into());
+    h.open_playlist("many".into());
+    let mut loaded = 0;
+    while loaded < 251 {
+        let s = until(&h, |s| open_ids(s).len() > loaded).await;
+        loaded = open_ids(&s).len();
+        h.load_more(source.clone());
+    }
+    let gone = [&ids[..240], &ids[..1]].concat();
+    h.remove_from_playlist("many".into(), gone);
+    let s = until(&h, |s| open_ids(s).len() <= 10).await;
+    let left: Vec<_> = ids[240..].iter().map(|id| id.to_string()).collect();
+    assert_eq!(open_ids(&s), left);
+    assert_eq!(s.library.open.as_ref().map(|l| l.total), Some(10));
+
+    h.save_tracks(ids.clone());
+    until(&h, |s| s.library.liked.len() == 250).await;
+    h.unsave_tracks(ids[..100].to_vec());
+    let s = until(&h, |s| s.library.liked.len() == 150).await;
+    assert!(!s.library.liked.contains(&ids[99]) && s.library.liked.contains(&ids[100]));
+}
