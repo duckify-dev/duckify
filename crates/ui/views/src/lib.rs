@@ -13,6 +13,7 @@
 
 #[cfg(any(target_os = "macos", test))]
 mod app_menu;
+mod appearance;
 mod background;
 mod cover_colors;
 mod last_page;
@@ -28,7 +29,7 @@ pub use ui::shell::{bind_keys, Shell};
 use duckify_app::AppHandle;
 pub use duckify_components::Covers;
 use duckify_components::IconAssets;
-use duckify_theme::{AccentPalette, Appearance, Metrics, Platform, PlatformChrome, Theme};
+use duckify_theme::{AccentPalette, AppearanceMode, Metrics, Platform, PlatformChrome, Theme};
 use gpui::{
     point, px, size, App, AppContext, BorrowAppContext, Bounds, TaskExt, TitlebarOptions,
     WindowBackgroundAppearance, WindowBounds, WindowOptions,
@@ -39,6 +40,10 @@ use tokio::sync::mpsc;
 /// Ono što UI dobija od sastavljača aplikacije (`bin/duckify`).
 #[derive(Default)]
 pub struct Hooks {
+    /// Light, dark or as the system; restored from config at startup.
+    pub appearance: AppearanceMode,
+    /// Saves that choice to config.
+    pub save_appearance: Option<std::sync::Arc<dyn Fn(AppearanceMode) + Send + Sync>>,
     /// Accent palette restored from config at startup.
     pub accent_palette: AccentPalette,
     /// Saves an accent palette choice to config.
@@ -304,8 +309,8 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
         });
     }
     application.run(move |cx: &mut App| {
-        Theme::with_palette(Platform::current(), Appearance::Dark, hooks.accent_palette)
-            .install(cx);
+        let appearance = appearance::set_mode(hooks.appearance, cx);
+        Theme::with_palette(Platform::current(), appearance, hooks.accent_palette).install(cx);
         cx.set_global(hooks);
         if let Some(autostart) = autostart {
             autostart.interface_started();
@@ -454,6 +459,7 @@ fn open_main_window(
                 }
             }
         }
+        appearance::follow_system(window, cx);
         let vm = cx.try_global::<CurrentVm>().and_then(|c| c.0.upgrade());
         let last = last_page::take(cx);
         let vm = vm.unwrap_or_else(|| {

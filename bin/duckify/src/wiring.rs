@@ -16,8 +16,9 @@ use duckify_mixer::{EqControl, EqualPower, FadeControl, FadePolicy, Linear};
 use duckify_player::PlayerConfig;
 use duckify_storage::{
     AccentPalette as ConfigAccentPalette, AppPaths, Backend, Config, ConfigStore, CrossfadeConfig,
-    CrossfadeCurve, KeyringSecretStore, ProxyConfig, RedbStore,
+    CrossfadeCurve, KeyringSecretStore, ProxyConfig, RedbStore, Theme as ConfigTheme,
 };
+use duckify_theme::AppearanceMode;
 use duckify_views::vm::{EqProfile, EqProfiles};
 use duckify_webapi::{Cached, RateLimited, ReqwestTransport, Retrying, WebApiCatalog};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -100,6 +101,7 @@ fn demo_catalog() -> FakeCatalog {
             );
             t.duration = Duration::from_secs(20);
             t.track_number = (i % 3 + 1) as u32;
+            t.added_at = Some(format!("2026-0{}-01T00:00:00Z", (i * 5) % 6 + 1));
             t
         })
         .collect();
@@ -142,6 +144,7 @@ fn demo_mixes() -> FakePersonalPlaylists {
                 p
             })
             .collect(),
+        releases: demo_catalog().albums,
         songs: demo_catalog().tracks,
     }
 }
@@ -756,6 +759,7 @@ pub fn ui_hooks(
     outputs: Outputs,
     eq: EqControl,
     fade: FadeControl,
+    appearance: AppearanceMode,
     accent_palette: duckify_theme::AccentPalette,
     engine: Engine,
     proxy: Arc<ProxyControl>,
@@ -795,6 +799,12 @@ pub fn ui_hooks(
             tracing::warn!(error = %e, "language not saved");
         }
     });
+    let save_appearance: Arc<dyn Fn(AppearanceMode) + Send + Sync> = Arc::new(|mode| {
+        let theme = appearance_to_config(mode);
+        if let Err(e) = ConfigStore::system().and_then(|s| s.update(|c| c.ui.theme = theme)) {
+            tracing::warn!(error = %e, "theme not saved");
+        }
+    });
     let save_accent_palette: Arc<dyn Fn(duckify_theme::AccentPalette) + Send + Sync> =
         Arc::new(|palette| {
             let palette = accent_palette_to_config(palette);
@@ -817,6 +827,8 @@ pub fn ui_hooks(
             }) as _
         });
     Ok(duckify_views::Hooks {
+        appearance,
+        save_appearance: Some(save_appearance),
         accent_palette,
         save_accent_palette: Some(save_accent_palette),
         covers: store.map(|(s, ready)| {
@@ -849,6 +861,22 @@ pub fn ui_hooks(
         #[cfg(target_os = "windows")]
         activation_requests: None,
     })
+}
+
+pub fn appearance_from_config(theme: ConfigTheme) -> AppearanceMode {
+    match theme {
+        ConfigTheme::System => AppearanceMode::System,
+        ConfigTheme::Dark => AppearanceMode::Dark,
+        ConfigTheme::Light => AppearanceMode::Light,
+    }
+}
+
+fn appearance_to_config(mode: AppearanceMode) -> ConfigTheme {
+    match mode {
+        AppearanceMode::System => ConfigTheme::System,
+        AppearanceMode::Dark => ConfigTheme::Dark,
+        AppearanceMode::Light => ConfigTheme::Light,
+    }
 }
 
 pub fn accent_palette_from_config(palette: ConfigAccentPalette) -> duckify_theme::AccentPalette {

@@ -315,6 +315,20 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 }
                 self.emit_queue();
             }
+            PlayerCommand::GoOnWith { tracks, context } => {
+                // Another app may have chosen a track that is not from our queue.
+                let ours = self.state.track() == self.queue.current().map(|i| &i.id);
+                if ours && self.queue.go_on_with(&tracks, &context) {
+                    self.resume();
+                    self.emit_queue();
+                } else {
+                    self.command(PlayerCommand::PlayTracks {
+                        tracks,
+                        start: 0,
+                        context,
+                    });
+                }
+            }
             PlayerCommand::SetRecent(tracks) => self.queue.set_recent(tracks),
             PlayerCommand::Pause => self.pause(),
             PlayerCommand::Resume => self.resume(),
@@ -529,6 +543,9 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             } if !tracks.is_empty() => {
                 self.queue
                     .set_context(tracks.clone(), *start, context.clone())
+            }
+            PlayerCommand::GoOnWith { tracks, context } if !tracks.is_empty() => {
+                self.queue.set_context(tracks.clone(), 0, context.clone())
             }
             PlayerCommand::PlayFromStart { tracks, context } if !tracks.is_empty() => self
                 .queue

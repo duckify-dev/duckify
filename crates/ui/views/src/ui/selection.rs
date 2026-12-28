@@ -3,6 +3,7 @@
 //! Only one list at a time has a selection. It is kept by place, and the places are found
 //! again whenever the list changes (another page, another order, a song removed).
 
+use crate::vm::ListView;
 use duckify_app::PlayContext;
 use duckify_domain::{Track, TrackId};
 use std::cell::RefCell;
@@ -44,6 +45,8 @@ impl Pick {
 /// The list as it was drawn last, and what is selected in it.
 struct State {
     list: ListId,
+    /// Searched and sorted this way.
+    view: ListView,
     tracks: Arc<Vec<Track>>,
     /// The rest of the list is still on the server.
     more: bool,
@@ -69,11 +72,8 @@ impl State {
         if self.selected.is_empty() && self.anchor.is_none() {
             return;
         }
-        let longer = tracks.len() >= old.len() && old.iter().zip(&**tracks).all(same);
-        if longer {
-            if self.all && self.more {
-                self.selected = (0..tracks.len()).collect();
-            }
+        if self.all && self.more {
+            self.selected = (0..tracks.len()).collect();
             return;
         }
         self.all = false;
@@ -106,10 +106,6 @@ impl State {
     }
 }
 
-fn same((a, b): (&Track, &Track)) -> bool {
-    a.id == b.id
-}
-
 /// Where every song of `old` stands in `new`. The same song can be in a list more than
 /// once: its first copy is then the first one again, and so on.
 fn places(old: &[Track], new: &[Track]) -> Vec<Option<usize>> {
@@ -128,10 +124,21 @@ pub struct TrackSelection(Rc<RefCell<Option<State>>>);
 impl TrackSelection {
     /// Follows the list; called whenever it is drawn. `true` = everything is selected,
     /// so the rest of the list is wanted too.
-    pub fn follow(&self, list: &ListId, tracks: &Arc<Vec<Track>>, more: bool) -> bool {
+    pub fn follow(
+        &self,
+        list: &ListId,
+        view: &ListView,
+        tracks: &Arc<Vec<Track>>,
+        more: bool,
+    ) -> bool {
         let mut state = self.0.borrow_mut();
         match state.as_mut().filter(|s| s.list == *list) {
             Some(s) => {
+                if s.view != *view {
+                    // It was everything found then, not everything found now.
+                    s.view = view.clone();
+                    s.all = false;
+                }
                 s.moved_to(tracks);
                 s.more = more;
                 s.all && more
@@ -139,6 +146,7 @@ impl TrackSelection {
             None => {
                 *state = Some(State {
                     list: list.clone(),
+                    view: view.clone(),
                     tracks: tracks.clone(),
                     more,
                     selected: BTreeSet::new(),
@@ -239,9 +247,13 @@ mod tests {
         }
     }
 
+    fn plain() -> ListView {
+        ListView::default()
+    }
+
     fn drawn(ids: &str, more: bool) -> TrackSelection {
         let s = TrackSelection::default();
-        s.follow(&list(), &tracks(ids), more);
+        s.follow(&list(), &plain(), &tracks(ids), more);
         s
     }
 
@@ -276,15 +288,15 @@ mod tests {
         let s = drawn("a b c b d", false);
         s.pick(&list(), 3, Pick::Toggle);
         s.pick(&list(), 4, Pick::Toggle);
-        s.follow(&list(), &tracks("d c b b a"), false);
+        s.follow(&list(), &plain(), &tracks("d c b b a"), false);
         assert_eq!(ids(&s), "d b");
         assert!(
             s.contains(&list(), 3) && !s.contains(&list(), 2),
             "its second copy"
         );
-        s.follow(&list(), &tracks("b b a"), false);
+        s.follow(&list(), &plain(), &tracks("b b a"), false);
         assert_eq!(ids(&s), "b", "a song that is gone is not selected");
-        s.follow(&list(), &tracks("b b a d"), false);
+        s.follow(&list(), &plain(), &tracks("b b a d"), false);
         assert_eq!(ids(&s), "b", "nor when it comes back");
     }
 
@@ -292,17 +304,37 @@ mod tests {
     fn everything_includes_what_loads_later() {
         let s = drawn("a b", true);
         assert!(s.select_all());
-        assert!(s.follow(&list(), &tracks("a b"), true), "asks for the rest");
-        assert!(!s.follow(&list(), &tracks("a b c"), false));
+        assert!(
+            s.follow(&list(), &plain(), &tracks("a b"), true),
+            "asks for the rest"
+        );
+        assert!(!s.follow(&list(), &plain(), &tracks("a b c"), false));
         assert_eq!(ids(&s), "a b c");
-        s.follow(&list(), &tracks("a b c d"), false);
+        s.follow(&list(), &plain(), &tracks("a b c d"), false);
         assert_eq!(ids(&s), "a b c", "the whole list was there already");
 
         let s = drawn("a b", true);
         s.select_all();
         s.pick(&list(), 0, Pick::Toggle);
-        assert!(!s.follow(&list(), &tracks("a b c"), true));
+        assert!(!s.follow(&list(), &plain(), &tracks("a b c"), true));
         assert_eq!(ids(&s), "b");
+    }
+
+    #[test]
+    fn a_search_narrows_the_selection_for_good() {
+        let found = ListView {
+            query: "a".into(),
+            sort: None,
+        };
+        let s = drawn("a b c", true);
+        s.select_all();
+        s.follow(&list(), &found, &tracks("a"), true);
+        assert_eq!(ids(&s), "a", "hidden songs are not selected");
+        assert!(s.select_all());
+        s.follow(&list(), &found, &tracks("a2 a"), true);
+        assert_eq!(ids(&s), "a2 a", "found later");
+        s.follow(&list(), &plain(), &tracks("a b c a2"), true);
+        assert_eq!(ids(&s), "a a2");
     }
 
     #[test]
@@ -314,7 +346,7 @@ mod tests {
             ..list()
         };
         assert!(!s.contains(&other, 0));
-        s.follow(&other, &tracks("a b"), false);
+        s.follow(&other, &plain(), &tracks("a b"), false);
         assert_eq!(ids(&s), "");
         assert!(!s.clear());
         s.forget();

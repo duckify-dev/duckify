@@ -50,6 +50,7 @@ icons! {
     ChevronDown => "chevron-down", r#"<path d="M6 9l6 6 6-6" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Loading => "loading", r#"<path d="M12 3a9 9 0 1 0 9 9" fill="none" stroke="black" stroke-width="2.4" stroke-linecap="round"/>"#;
     Devices => "devices", r#"<rect x="3" y="4" width="11" height="16" rx="2" fill="none" stroke="black" stroke-width="1.8"/><circle cx="8.5" cy="14" r="2.6" fill="none" stroke="black" stroke-width="1.8"/><circle cx="8.5" cy="8" r="0.9" fill="black"/><path d="M17 7h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-3" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
+    Sort => "sort", r#"<path d="M7 5v14M3.5 15.5L7 19l3.5-3.5M17 19V5M13.5 8.5L17 5l3.5 3.5" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Check => "check", r#"<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Back => "back", r#"<path d="M15 5l-7 7 7 7" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Forward => "forward", r#"<path d="M9 5l7 7-7 7" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
@@ -70,6 +71,7 @@ icons! {
     Plus => "plus", r#"<path d="M12 5v14M5 12h14" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
     More => "more", r#"<circle cx="5" cy="12" r="1.8" fill="black"/><circle cx="12" cy="12" r="1.8" fill="black"/><circle cx="19" cy="12" r="1.8" fill="black"/>"#;
     Warning => "warning", r#"<path fill-rule="evenodd" d="M10.3 4.2a2 2 0 0 1 3.4 0l8.3 14.3a2 2 0 0 1-1.7 3H3.7a2 2 0 0 1-1.7-3zM11 9h2v6h-2zM12 16.7a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z" fill="black"/>"#;
+    Radio => "radio", r#"<circle cx="12" cy="12" r="2" fill="black"/><path d="M8.1 15.9a5.5 5.5 0 0 1 0-7.8M15.9 8.1a5.5 5.5 0 0 1 0 7.8M5.3 18.7a9.5 9.5 0 0 1 0-13.4M18.7 5.3a9.5 9.5 0 0 1 0 13.4" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
     Clock => "clock", r#"<circle cx="12" cy="12" r="8" fill="none" stroke="black" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
     WinMinimize => "win-minimize", r#"<path d="M6 12h12" stroke="black" stroke-width="1.2"/>"#;
     WinMaximize => "win-maximize", r#"<rect x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="none" stroke="black" stroke-width="1.2"/>"#;

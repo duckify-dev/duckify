@@ -1,11 +1,11 @@
 //! `Recommendations`: what Spotify itself would go on with.
 //!
 //! First autoplay, which takes the playlist and the last songs into account; if it has
-//! nothing, the radio of one song.
+//! nothing, the radio of one song. A radio the user asks for goes the other way around.
 
 use crate::session::SessionManager;
 use duckify_domain::ports::{
-    RecommendationRequest, RecommendationSource, Recommendations, RecommendationsFuture,
+    RadioSeed, RecommendationRequest, RecommendationSource, Recommendations, RecommendationsFuture,
 };
 use duckify_domain::{
     AlbumId, AlbumRef, ArtistId, ArtistRef, CatalogError, Image, SourceError, Track, TrackId,
@@ -22,6 +22,7 @@ use librespot_protocol::extended_metadata::{
 use librespot_protocol::extension_kind::ExtensionKind;
 use protobuf::Message;
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -58,27 +59,63 @@ impl LibrespotRecommendations {
             }
         };
         if ids.is_empty() {
-            ids = radio(&session, &request).await?;
+            let song = request
+                .seeds
+                .iter()
+                .find(|t| SpotifyId::from_base62(t.as_str()).is_ok());
+            if let Some(song) = song {
+                ids = radio(&session, &track_uri(song), &request).await?;
+            }
         }
-        ids.truncate(request.limit + SPARE);
-        let mut tracks = if ids.is_empty() {
-            Vec::new()
-        } else {
-            metadata(&session, &ids).await?
-        };
-        tracks.truncate(request.limit);
-        tracing::info!(source = ?request.source, found = tracks.len(), "suggested songs");
-        Ok(tracks)
+        songs(&session, ids, &request).await
     }
+
+    async fn find_radio(&self, seed: RadioSeed, limit: usize) -> Result<Vec<Track>, CatalogError> {
+        let session = self.sessions.get().await.map_err(session_error)?;
+        let (uri, request) = radio_request(seed, limit);
+        let ids = match radio(&session, &uri, &request).await {
+            Ok(ids) if !ids.is_empty() => ids,
+            answer => {
+                tracing::info!(error = ?answer.err(), %uri, "no radio, trying autoplay");
+                autoplay(&session, &request).await?
+            }
+        };
+        songs(&session, ids, &request).await
+    }
+}
+
+/// The songs behind `ids` that can be played, at most as many as asked for.
+async fn songs(
+    session: &Session,
+    mut ids: Vec<TrackId>,
+    request: &RecommendationRequest,
+) -> Result<Vec<Track>, CatalogError> {
+    ids.truncate(request.limit + SPARE);
+    let mut tracks = if ids.is_empty() {
+        Vec::new()
+    } else {
+        metadata(session, &ids).await?
+    };
+    tracks.truncate(request.limit);
+    tracing::info!(source = ?request.source, found = tracks.len(), "suggested songs");
+    Ok(tracks)
+}
+
+async fn in_time(
+    songs: impl Future<Output = Result<Vec<Track>, CatalogError>>,
+) -> Result<Vec<Track>, CatalogError> {
+    tokio::time::timeout(TIMEOUT, songs)
+        .await
+        .unwrap_or_else(|_| Err(CatalogError::Network("no answer from Spotify".into())))
 }
 
 impl Recommendations for LibrespotRecommendations {
     fn recommend(&self, request: RecommendationRequest) -> RecommendationsFuture<'_> {
-        Box::pin(async move {
-            tokio::time::timeout(TIMEOUT, self.find(request))
-                .await
-                .unwrap_or_else(|_| Err(CatalogError::Network("no answer from Spotify".into())))
-        })
+        Box::pin(in_time(self.find(request)))
+    }
+
+    fn radio(&self, seed: RadioSeed, limit: usize) -> RecommendationsFuture<'_> {
+        Box::pin(in_time(self.find_radio(seed, limit)))
     }
 }
 
@@ -118,21 +155,39 @@ async fn autoplay(
     context_tracks(session, context, request).await
 }
 
-/// "Song radio": a playlist that Spotify makes around one song.
+/// The address a radio is made around, and what may be in it.
+fn radio_request(seed: RadioSeed, limit: usize) -> (String, RecommendationRequest) {
+    use RecommendationSource as S;
+    let (uri, source, seeds) = match seed {
+        RadioSeed::Track(id) => (track_uri(&id), S::Tracks, vec![id]),
+        RadioSeed::Album(id) => (format!("spotify:album:{id}"), S::Album(id), Vec::new()),
+        RadioSeed::Artist(id) => (format!("spotify:artist:{id}"), S::Artist(id), Vec::new()),
+        RadioSeed::Playlist(id) => (
+            format!("spotify:playlist:{id}"),
+            S::Playlist(id),
+            Vec::new(),
+        ),
+    };
+    let request = RecommendationRequest {
+        source,
+        seeds,
+        exclude: HashSet::new(),
+        limit,
+    };
+    (uri, request)
+}
+
+/// "Radio": a playlist that Spotify makes around one song, album, artist or playlist.
 async fn radio(
     session: &Session,
+    uri: &str,
     request: &RecommendationRequest,
 ) -> Result<Vec<TrackId>, CatalogError> {
-    let Some(id) = request
-        .seeds
-        .iter()
-        .find_map(|t| SpotifyId::from_base62(t.as_str()).ok())
-    else {
-        return Ok(Vec::new());
-    };
+    // Named after songs, but it takes the others too.
+    let seed = SpotifyUri::from_uri(uri).map_err(spotify_error)?;
     let client = session.spclient();
     let answer = client
-        .get_radio_for_track(&SpotifyUri::Track { id })
+        .get_radio_for_track(&seed)
         .await
         .map_err(spotify_error)?;
     let Some(playlist) = radio_playlist(&answer) else {
@@ -371,6 +426,7 @@ fn to_domain(id: &TrackId, t: &librespot_metadata::Track) -> Track {
         track_number: u32::try_from(t.number).unwrap_or(1),
         explicit: t.is_explicit,
         playable: true,
+        added_at: None,
     }
 }
 
@@ -440,6 +496,22 @@ mod tests {
             Some("spotify:playlist:37i9")
         );
         assert_eq!(radio_playlist(br#"{"mediaItems":[]}"#), None);
+    }
+
+    #[test]
+    fn a_radio_leaves_out_only_the_song_it_is_made_around() {
+        let of = |seed| {
+            let (uri, request) = radio_request(seed, 50);
+            assert_eq!(SpotifyUri::from_uri(&uri).unwrap().to_uri().unwrap(), uri);
+            assert_eq!(context_uri(&request, "me").unwrap(), uri);
+            (uri, request.seeds)
+        };
+        let song = (format!("spotify:track:{A}"), vec![TrackId::new(A)]);
+        assert_eq!(of(RadioSeed::Track(A.into())), song);
+        let artist = (format!("spotify:artist:{B}"), Vec::new());
+        assert_eq!(of(RadioSeed::Artist(B.into())), artist);
+        assert!(of(RadioSeed::Album(B.into())).1.is_empty());
+        assert!(of(RadioSeed::Playlist(B.into())).1.is_empty());
     }
 
     fn gid(id: &str) -> Option<Vec<u8>> {

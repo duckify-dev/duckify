@@ -3,7 +3,7 @@
 use super::auth::{failure_title, retry_label};
 use duckify_app::{AppState, SessionStatus, Sleep};
 use duckify_i18n::t;
-use duckify_theme::{AccentPalette, Appearance};
+use duckify_theme::{AccentPalette, AppearanceMode};
 
 /// What the account row offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,12 +27,16 @@ pub struct SettingsVm {
     pub premium: Option<bool>,
     pub device: String,
     pub sleep: Option<Sleep>,
-    pub appearance: Appearance,
+    pub appearance: AppearanceMode,
     pub accent_palette: AccentPalette,
 }
 
 impl SettingsVm {
-    pub fn from_state(s: &AppState, appearance: Appearance, accent_palette: AccentPalette) -> Self {
+    pub fn from_state(
+        s: &AppState,
+        appearance: AppearanceMode,
+        accent_palette: AccentPalette,
+    ) -> Self {
         let (account, action, premium) = match &s.session {
             SessionStatus::LoggedOut => (t("settings.logged_out"), AccountAction::LogIn, None),
             SessionStatus::LoggingIn(browser) => (
@@ -83,7 +87,7 @@ mod tests {
     #[test]
     fn session_labels() {
         let mut s = AppState::default();
-        let vm = SettingsVm::from_state(&s, Appearance::Dark, AccentPalette::Indigo);
+        let vm = SettingsVm::from_state(&s, AppearanceMode::Dark, AccentPalette::Indigo);
         assert_eq!(vm.action, AccountAction::LogIn);
         assert_eq!(vm.device, t("settings.default_output"));
         s.session = SessionStatus::LoggedIn(UserProfile {
@@ -91,7 +95,7 @@ mod tests {
             display_name: Some("Nikola".into()),
             premium: true,
         });
-        let vm = SettingsVm::from_state(&s, Appearance::Light, AccentPalette::Green);
+        let vm = SettingsVm::from_state(&s, AppearanceMode::Light, AccentPalette::Green);
         assert_eq!(vm.action, AccountAction::LogOut);
         assert_eq!(vm.account, "Nikola");
         assert_eq!(vm.premium, Some(true));

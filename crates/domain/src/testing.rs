@@ -5,8 +5,8 @@
 use crate::ports::{
     AccessToken, AlbumReader, ArtistReader, AudioSink, AuthProvider, AuthState, CatalogSearch,
     Collection, FollowedArtists, PcmStream, PersonalFuture, PersonalPlaylists, PlaylistReader,
-    PlaylistWriter, RecommendationRequest, Recommendations, RecommendationsFuture, SavedTracks,
-    Shelf, SinkEvent, TrackReader, TrackSource,
+    PlaylistWriter, RadioSeed, RecommendationRequest, RecommendationSource, Recommendations,
+    RecommendationsFuture, SavedTracks, Shelf, SinkEvent, TrackReader, TrackSource,
 };
 use crate::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, ArtistSongs, AudioFormat,
@@ -278,6 +278,7 @@ pub fn fake_track(id: &str, name: &str, artist: &str, album: &str) -> Track {
         track_number: 1,
         explicit: false,
         playable: true,
+        added_at: None,
     }
 }
 
@@ -767,18 +768,39 @@ impl Recommendations for FakeRecommendations {
         self.requests.lock().expect("lock").push(request);
         Box::pin(std::future::ready(result))
     }
+
+    /// Remembered as a request too.
+    fn radio(&self, seed: RadioSeed, limit: usize) -> RecommendationsFuture<'_> {
+        let (source, seeds) = match seed {
+            RadioSeed::Track(id) => (RecommendationSource::Tracks, vec![id]),
+            RadioSeed::Album(id) => (RecommendationSource::Album(id), Vec::new()),
+            RadioSeed::Artist(id) => (RecommendationSource::Artist(id), Vec::new()),
+            RadioSeed::Playlist(id) => (RecommendationSource::Playlist(id), Vec::new()),
+        };
+        self.recommend(RecommendationRequest {
+            source,
+            seeds,
+            exclude: Default::default(),
+            limit,
+        })
+    }
 }
 
 /// The same playlists on both shelves, each with all the songs.
 #[derive(Debug, Default)]
 pub struct FakePersonalPlaylists {
     pub playlists: Vec<Playlist>,
+    pub releases: Vec<Album>,
     pub songs: Vec<Track>,
 }
 
 impl PersonalPlaylists for FakePersonalPlaylists {
     fn shelf(&self, _shelf: Shelf) -> PersonalFuture<'_, Playlist> {
         Box::pin(std::future::ready(Ok(self.playlists.clone())))
+    }
+
+    fn new_releases(&self) -> PersonalFuture<'_, Album> {
+        Box::pin(std::future::ready(Ok(self.releases.clone())))
     }
 
     fn songs(&self, _id: PlaylistId) -> PersonalFuture<'_, Track> {

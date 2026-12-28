@@ -137,6 +137,20 @@ impl Queue {
         self.start_at(0)
     }
 
+    /// New context whose first song is the one that is current already: that one stays,
+    /// also out of the history. `false` (and no change) if it is another one.
+    pub fn go_on_with(&mut self, items: &[QueueItem], context: &PlayContext) -> bool {
+        let first = items.first().map(|i| &i.id);
+        if first.is_none() || first != self.current().map(|i| &i.id) {
+            return false;
+        }
+        self.current = None;
+        self.new_context(items.to_vec(), context.clone());
+        self.rebuild_order(Some(0));
+        self.set_current_from_context(0);
+        true
+    }
+
     fn start_at(&mut self, pos: usize) -> Option<&QueueItem> {
         self.set_current_from_context(pos);
         self.note_heard();
@@ -887,6 +901,27 @@ mod tests {
         assert_eq!(id(q.advance(false)), Some("t0".into()));
         q.set_repeat(RepeatMode::Off);
         assert_eq!(q.snapshot().suggested, vec![TrackId::new("s0")]);
+    }
+
+    #[test]
+    fn a_new_context_can_go_on_from_the_current_song() {
+        let mut q = q();
+        q.set_context(items(3), 0, PlayContext::SavedTracks);
+        q.advance(true); // t1
+        let old = q.snapshot().context_id;
+        let song = |s: &str| QueueItem::new(s.into());
+        assert!(!q.go_on_with(&[song("t0"), song("r1")], &PlayContext::None));
+        assert!(!q.go_on_with(&[], &PlayContext::None));
+        assert_eq!(q.snapshot().context_id, old);
+
+        q.set_shuffle(ShuffleMode::On);
+        assert!(q.go_on_with(&[song("t1"), song("r1")], &PlayContext::None));
+        let s = q.snapshot();
+        assert_ne!(s.context_id, old);
+        assert_eq!(s.current, Some("t1".into()));
+        assert_eq!(s.next_in_context, vec![TrackId::new("r1")]);
+        assert_eq!(s.history, vec![TrackId::new("t0")]);
+        assert_eq!(id(q.advance(false)), Some("r1".into()));
     }
 
     #[test]

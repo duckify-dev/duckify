@@ -4,7 +4,7 @@
 
 use crate::bus::EventBus;
 use crate::services::{
-    ArtistRequest, Change, ClearHook, CollectionRequest, LibraryRequest, PlaylistMove,
+    ArtistRequest, Change, ClearHook, CollectionRequest, LibraryRequest, PlaylistMove, Radio,
     RecentRequest, SessionRequest,
 };
 use crate::store::{Action, AppState, KeptPage, RecentSearch, SleepTimer};
@@ -20,6 +20,7 @@ use tokio::sync::{mpsc, watch};
 pub struct AppHandle {
     pub(crate) player: mpsc::UnboundedSender<PlayerCommand>,
     pub(crate) search: mpsc::UnboundedSender<String>,
+    pub(crate) radio: mpsc::UnboundedSender<Radio>,
     pub(crate) recent: mpsc::UnboundedSender<RecentRequest>,
     pub(crate) library: mpsc::UnboundedSender<LibraryRequest>,
     pub(crate) artist: mpsc::UnboundedSender<ArtistRequest>,
@@ -78,6 +79,12 @@ impl AppHandle {
             tracks: items,
             context,
         });
+    }
+
+    /// Looks for songs similar to the chosen one and plays them; until they are found, what
+    /// plays now goes on.
+    pub fn play_radio(&self, radio: Radio) {
+        let _ = self.radio.send(radio);
     }
 
     /// Pušta pesme samo po ID-ju.
@@ -291,6 +298,11 @@ impl AppHandle {
     /// Next page of the open list; ignored while one is loading or when complete.
     pub fn load_more(&self, source: crate::store::ListSource) {
         self.lib(LibraryRequest::LoadMore(source));
+    }
+
+    /// Loads the open list to its end, page after page, as long as it stays open.
+    pub fn load_whole(&self, source: crate::store::ListSource) {
+        self.lib(LibraryRequest::LoadWhole(source));
     }
 
     /// Shows a message to the user.

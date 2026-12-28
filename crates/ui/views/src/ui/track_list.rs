@@ -4,7 +4,7 @@ use super::selection::{ListId, Pick};
 use super::track_drag::{song_in_row, DraggedTrack};
 use super::{collection, links, loading_indicator, message};
 use crate::shell_vm::{MenuKind, ShellVm};
-use crate::vm::TrackListVm;
+use crate::vm::{ListView, Sort, SortBy, TrackListVm};
 use duckify_app::PlayContext;
 use duckify_components::{
     columns, Cover, DragPreview, DragScroll, DropSlot, IconName, PillButton, PillStyle, TrackRow,
@@ -13,8 +13,8 @@ use duckify_components::{
 use duckify_domain::Track;
 use duckify_theme::Theme;
 use gpui::{
-    div, list, prelude::*, px, AnyElement, App, Axis, Div, Entity, FontWeight, ListState,
-    MouseButton, Pixels, Window,
+    div, list, prelude::*, px, AnyElement, App, Axis, Div, Entity, FocusHandle, FontWeight,
+    ListState, MouseButton, Pixels, SharedString, Window,
 };
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,8 +24,99 @@ fn show_album(context: &PlayContext) -> bool {
     !matches!(context, PlayContext::Album(_))
 }
 
+/// Natpis kolone. Klik na nju ređa listu, ako lista to može (`order`).
+fn column_label(
+    by: SortBy,
+    order: Option<(Option<Sort>, &Entity<ShellVm>)>,
+    t: &Theme,
+) -> AnyElement {
+    let Some((now, shell)) = order else {
+        return div().child(by.label()).into_any_element();
+    };
+    let (shell, text) = (shell.clone(), t.colors.text);
+    let used = now.filter(|s| s.by == by);
+    div()
+        .id(SharedString::from(format!("sort-{by:?}")))
+        .flex()
+        .gap(t.metrics.space_1)
+        .cursor_pointer()
+        .hover(move |s| s.text_color(text))
+        .when(used.is_some(), |d| d.text_color(t.colors.accent_text))
+        .on_click(move |_, _, cx| {
+            shell.update(cx, |s, cx| s.sort_list(Sort::clicked(now, by), cx));
+        })
+        .child(by.label())
+        .children(used.map(Sort::arrow))
+        .into_any_element()
+}
+
+/// Search field and order of the playlist, above its songs.
+fn tools(
+    vm: &TrackListVm,
+    shell: &Entity<ShellVm>,
+    focus: &FocusHandle,
+    t: &Theme,
+    cx: &App,
+) -> Div {
+    let m = &t.metrics;
+    let field = shell.read(cx).list_search().cloned();
+    let (typed, focus, menu) = (field.clone(), focus.clone(), shell.clone());
+    let order = match vm.view.sort {
+        Some(sort) => format!("{} {}", sort.by.label(), sort.arrow()),
+        None => duckify_i18n::t("list.sort_own"),
+    };
+    let waits = vm.waits.map(|(loaded, total)| {
+        duckify_i18n::tf("list.loading_rest", &[("n", &loaded), ("total", &total)])
+    });
+    div()
+        .flex()
+        .items_center()
+        .gap(m.space_4)
+        .pb(m.space_3)
+        .child(
+            div()
+                .w(m.search_width)
+                .min_w(Pixels::ZERO)
+                // Enter leaves the field and keeps the search. The first Escape clears
+                // it, the next one leaves.
+                .capture_key_down(move |e, window, cx| {
+                    let empty = !typed
+                        .as_ref()
+                        .is_some_and(|f| !f.read(cx).text().is_empty());
+                    let key = e.keystroke.key.as_str();
+                    if key == "enter" || (key == "escape" && empty) {
+                        cx.stop_propagation();
+                        focus.focus(window, cx);
+                    }
+                })
+                .children(field),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(Pixels::ZERO)
+                .truncate()
+                .text_size(m.text_small)
+                .text_color(t.colors.text_muted)
+                .children(waits),
+        )
+        .child(
+            PillButton::new("list-sort", order)
+                .icon(IconName::Sort)
+                .compact()
+                .on_click(move |window, cx| {
+                    let at = window.mouse_position();
+                    menu.update(cx, |s, cx| s.open_menu(MenuKind::SortList, at, cx));
+                }),
+        )
+}
+
 /// Zaglavlje kolona (#, Naslov, Album, Trajanje).
-fn column_header(show_album: bool, t: &Theme) -> Div {
+fn column_header(
+    show_album: bool,
+    order: Option<(Option<Sort>, &Entity<ShellVm>)>,
+    t: &Theme,
+) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     div()
         .w_full()
@@ -50,7 +141,8 @@ fn column_header(show_album: bool, t: &Theme) -> Div {
             div()
                 .flex_grow(columns::TITLE_GROW)
                 .flex_basis(Pixels::ZERO)
-                .child(duckify_i18n::t("list.col_title")),
+                .flex()
+                .child(column_label(SortBy::Title, order, t)),
         )
         .when(show_album, |d| {
             d.child(
@@ -67,7 +159,7 @@ fn column_header(show_album: bool, t: &Theme) -> Div {
                 .flex_none()
                 .flex()
                 .justify_end()
-                .child(duckify_i18n::t("list.col_duration")),
+                .child(column_label(SortBy::Duration, order, t)),
         )
 }
 
@@ -135,11 +227,14 @@ pub fn rows(
         part: id_prefix,
         context: context.clone(),
     };
-    shell.read(cx).selection().follow(&list, tracks, false);
+    shell
+        .read(cx)
+        .selection()
+        .follow(&list, &ListView::default(), tracks, false);
     div()
         .flex()
         .flex_col()
-        .child(column_header(show_album(&context), t).mb(t.metrics.space_2))
+        .child(column_header(show_album(&context), None, t).mb(t.metrics.space_2))
         .children(
             rows.iter()
                 .enumerate()
@@ -322,12 +417,13 @@ pub fn render(
     vm: Rc<TrackListVm>,
     state: &ListState,
     shell: &Entity<ShellVm>,
+    focus: &FocusHandle,
     t: &Theme,
     window: &mut Window,
     cx: &App,
 ) -> impl IntoElement {
     let m = t.metrics.clone();
-    let (shell, t) = (shell.clone(), t.clone());
+    let (shell, focus, t) = (shell.clone(), focus.clone(), t.clone());
     let drag = shell.read(cx).track_drag().clone();
     let held = drag.update(&vm, state, m.bar_clearance(), window, cx);
     let id = ListId {
@@ -335,18 +431,22 @@ pub fn render(
         context: vm.context.clone(),
     };
     let selection = shell.read(cx).selection();
-    if selection.follow(&id, &vm.tracks, vm.more.is_some()) {
-        // Everything is selected: the rest of the list too, page by page.
+    let more = vm.more.is_some() || vm.waits.is_some();
+    if selection.follow(&id, &vm.view, &vm.tracks, more) {
+        // Everything is selected, also what is not here yet. A searched or sorted list
+        // loads whole anyway.
         if let Some(src) = &vm.more {
-            shell.read(cx).app().load_more(src.clone());
+            shell.read(cx).app().load_whole(src.clone());
         }
     }
     if shell.read(cx).menu_outgrown() {
         let shell = shell.clone();
         window.on_next_frame(move |_, cx| shell.update(cx, |s, cx| s.grow_menu(cx)));
     }
-    // Places in an older copy of the list say nothing about the playlist.
+    // Places in an older copy of the list say nothing about the playlist, and neither do
+    // those among found or sorted songs.
     let movable = !vm.refreshing
+        && vm.view.is_plain()
         && matches!(&vm.context, PlayContext::Playlist(id) if shell.read(cx).can_edit(id));
     let (drop_shell, drop_out_shell) = (shell.clone(), shell.clone());
     let rows = list(state.clone(), move |i, _, cx| {
@@ -360,10 +460,19 @@ pub fn render(
             } else if vm.loading {
                 loading_indicator(&t, "track-list-loading").into_any_element()
             } else if vm.rows.is_empty() {
-                message(&t, duckify_i18n::t("list.empty")).into_any_element()
+                // It may still be among the songs that are not here yet.
+                let text = match (vm.view.searches(), vm.waits) {
+                    (_, Some(_)) => "list.searching",
+                    (true, None) => "list.not_found",
+                    (false, None) => "list.empty",
+                };
+                message(&t, duckify_i18n::t(text)).into_any_element()
             } else {
-                column_header(show_album(&vm.context), &t).into_any_element()
+                let order = vm.findable.then_some((vm.view.sort, &shell));
+                column_header(show_album(&vm.context), order, &t).into_any_element()
             };
+            let tools =
+                (vm.findable && vm.error.is_none()).then(|| tools(&vm, &shell, &focus, &t, cx));
             // Stavke liste ne dobijaju širinu same od sebe: w_full da zaglavlje
             // i kolone idu do desne ivice kao i redovi.
             // Blok (ne flex) kao i omotač reda: deca se rastežu do pune širine.
@@ -382,6 +491,7 @@ pub fn render(
                             .when(!vm.rows.is_empty(), |d| {
                                 d.rounded_t(m.radius_xl).pb(m.space_2)
                             })
+                            .children(tools)
                             .child(below),
                     ),
                 )

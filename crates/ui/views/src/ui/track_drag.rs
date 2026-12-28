@@ -170,7 +170,7 @@ mod tests {
         let mut s = AppState::default();
         s.library.open = Some(list);
         let route = Route::Playlist("p".into());
-        TrackListVm::from_state(&s, &route, &Default::default()).unwrap()
+        TrackListVm::from_state(&s, &route, &Default::default(), &Default::default()).unwrap()
     }
 
     fn rows(from: usize, to: usize, dropped: bool) -> Vec<Option<usize>> {

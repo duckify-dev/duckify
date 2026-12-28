@@ -8,8 +8,8 @@ use super::{
 use crate::last_page::{LastPage, PageScroll};
 use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{
-    ArtistCard, ArtistVm, MixCard, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm,
-    TrackListVm,
+    ArtistCard, ArtistVm, ListView, MixCard, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm,
+    SidebarVm, TrackListVm,
 };
 use duckify_app::{AppHandle, AppState};
 use duckify_components::{
@@ -151,6 +151,7 @@ impl<T> PartialEq for Shared<T> {
 #[derive(Clone, PartialEq)]
 struct ListKey {
     route: Route,
+    view: ListView,
     lang: duckify_i18n::Lang,
     tracks: Option<Shared<Vec<Track>>>,
     liked: Shared<HashSet<TrackId>>,
@@ -169,7 +170,7 @@ struct ListKey {
 }
 
 impl ListKey {
-    fn new(s: &AppState, route: &Route) -> Self {
+    fn new(s: &AppState, route: &Route, view: &ListView) -> Self {
         let open = s.library.open.as_ref();
         let playlist = match route {
             Route::Playlist(id) => s.library.playlist(id).map(|p| {
@@ -180,6 +181,7 @@ impl ListKey {
         };
         Self {
             route: route.clone(),
+            view: view.clone(),
             lang: duckify_i18n::lang(),
             tracks: open.map(|l| Shared(l.tracks.clone())),
             liked: Shared(s.library.liked.clone()),
@@ -208,6 +210,10 @@ pub struct Shell {
     focus: FocusHandle,
     list_state: ListState,
     list_route: Option<Route>,
+    /// Search and order of the list as last drawn.
+    list_view: ListView,
+    /// Focus of the search field of the open playlist.
+    list_field: Option<FocusHandle>,
     /// Where the list goes back to once enough of it has loaded, unless the user scrolls.
     list_wanted: Rc<Cell<Option<ListOffset>>>,
     /// The page on screen, and the scroll of those that are not song lists or Settings.
@@ -302,6 +308,8 @@ impl Shell {
             focus,
             list_state,
             list_route: None,
+            list_view: ListView::default(),
+            list_field: None,
             list_wanted,
             page: None,
             page_scroll: gpui::ScrollHandle::new(),
@@ -357,12 +365,13 @@ impl Shell {
         state: &AppState,
         route: &Route,
         liked: &HashSet<TrackId>,
+        view: &ListView,
     ) -> Option<Rc<TrackListVm>> {
-        let key = ListKey::new(state, route);
+        let key = ListKey::new(state, route, view);
         if let Some(c) = self.list_cache.as_ref().filter(|c| c.key == key) {
             return Some(c.vm.clone());
         }
-        let vm = Rc::new(TrackListVm::from_state(state, route, liked)?);
+        let vm = Rc::new(TrackListVm::from_state(state, route, liked, view)?);
         self.list_cache = Some(ListCache {
             key,
             vm: vm.clone(),
@@ -410,11 +419,23 @@ impl Shell {
 
     /// Usklađuje broj stavki virtuelne liste; nova ruta kreće od vrha, a
     /// dodatno učitane pesme se dodaju na kraj bez skoka skrola.
-    fn sync_list_state(&mut self, route: &Route, count: usize, row: Pixels) {
+    fn sync_list_state(&mut self, route: &Route, view: &ListView, count: usize, row: Pixels) {
         let old = self.list_state.item_count();
+        let other_view = self.list_view != *view;
+        if other_view {
+            self.list_view = view.clone();
+        }
         if self.list_route.as_ref() != Some(route) {
             self.list_route = Some(route.clone());
             self.list_state.reset_with_uniform_height(count, row);
+        } else if other_view {
+            // Other songs from the first one on. The header with the field stays put.
+            let top = self.list_state.logical_scroll_top();
+            self.list_wanted.set(None);
+            self.list_state.reset_with_uniform_height(count, row);
+            if top.item_ix == 0 {
+                self.list_state.scroll_to(top);
+            }
         } else if count > old {
             self.list_state.splice(old..old, count - old);
         } else if count < old {
@@ -433,6 +454,18 @@ impl Shell {
             if top.item_ix + ROWS_BELOW <= count {
                 self.list_wanted.set(None);
             }
+        }
+    }
+
+    /// The shortcuts need the focus back when the search field of a playlist goes away:
+    /// with its page, or scrolled out of the window.
+    fn sync_list_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.vm.read(cx).list_search();
+        let field = field.map(|f| f.read(cx).focus_handle(cx));
+        let gone = self.list_field != field || self.list_state.logical_scroll_top().item_ix > 0;
+        let old = std::mem::replace(&mut self.list_field, field);
+        if gone && old.is_some_and(|f| f.is_focused(window)) {
+            self.focus.focus(window, cx);
         }
     }
 
@@ -687,6 +720,7 @@ impl Render for Shell {
             }
         }
         self.name_field = name_field;
+        self.sync_list_field(window, cx);
         let marked = self.vm.read(cx).setup_marked();
         if marked != self.setup_scrolled {
             self.setup_scrolled = marked;
@@ -844,6 +878,7 @@ impl Render for Shell {
                 let mixes = |list: &[duckify_domain::Playlist]| -> Vec<MixCard> {
                     list.iter().map(MixCard::from).collect()
                 };
+                let releases = state.library.new_releases.iter();
                 home::render(
                     &greeting,
                     &home::Picks {
@@ -851,6 +886,7 @@ impl Render for Shell {
                         current: state.playback.track.clone(),
                         made_for_you: mixes(&state.library.shelves.made_for_you),
                         top_mixes: mixes(&state.library.shelves.top_mixes),
+                        new_releases: releases.map(crate::vm::album_card).collect(),
                         artists,
                     },
                     &hero,
@@ -871,6 +907,7 @@ impl Render for Shell {
                 .into_any_element(),
             Route::Settings | Route::SettingsEqualizer | Route::SettingsCrossfade => {
                 let lang_open = self.vm.read(cx).lang_menu_open();
+                let theme_open = self.vm.read(cx).theme_menu_open();
                 let palette_open = self.vm.read(cx).palette_menu_open();
                 let normalization_open = self.vm.read(cx).normalization_menu_open();
                 let sleep_open = self.vm.read(cx).sleep_menu_open();
@@ -906,10 +943,11 @@ impl Render for Shell {
                     window.request_animation_frame();
                 }
                 settings::render(
-                    &SettingsVm::from_state(state, t.appearance, t.accent_palette),
+                    &SettingsVm::from_state(state, crate::appearance::mode(cx), t.accent_palette),
                     &self.vm,
                     &t,
                     lang_open,
+                    theme_open,
                     palette_open,
                     normalization_open,
                     sleep_open,
@@ -1013,8 +1051,9 @@ impl Render for Shell {
         if self.lyrics_glide.is_some() || self.vm.read(cx).volume_animating() {
             window.request_animation_frame();
         }
+        let view = self.vm.read(cx).list_view(cx);
         let list = if is_song_list(&route) {
-            self.track_list(state, &route, liked)
+            self.track_list(state, &route, liked, &view)
         } else {
             self.list_route = None;
             None
@@ -1024,7 +1063,8 @@ impl Render for Shell {
             (Some(view), _) => view,
             // Lista pesama ima svoj (virtuelni) skrol.
             (None, Some(list_vm)) => {
-                self.sync_list_state(&route, track_list::item_count(&list_vm), m.row_height);
+                let count = track_list::item_count(&list_vm);
+                self.sync_list_state(&route, &view, count, m.row_height);
                 div()
                     .flex_1()
                     .min_w(Pixels::ZERO)
@@ -1033,6 +1073,7 @@ impl Render for Shell {
                         list_vm,
                         &self.list_state,
                         &self.vm,
+                        &self.focus,
                         &t,
                         window,
                         cx,

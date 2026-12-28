@@ -4,9 +4,9 @@ use super::section_label;
 use crate::shell_vm::ShellVm;
 use crate::vm::Route;
 use crate::vm::{AccountAction, SettingsVm};
-use duckify_components::{Icon, IconName, PillButton, PillStyle, Spinner, Switch};
+use duckify_components::{Icon, IconName, PillButton, PillStyle, Spinner};
 use duckify_i18n::{t as t_, Lang};
-use duckify_theme::{AccentPalette, Appearance, Theme};
+use duckify_theme::{AccentPalette, AppearanceMode, Theme};
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, Animation, AnimationExt, App, BoxShadow,
     Context, Div, Entity, FontWeight, MouseButton, Pixels, SharedString, Stateful, Window,
@@ -297,6 +297,7 @@ pub fn render(
     shell: &Entity<ShellVm>,
     t: &Theme,
     lang_menu_open: bool,
+    theme_menu_open: bool,
     palette_menu_open: bool,
     normalization_menu_open: bool,
     sleep_menu_open: bool,
@@ -330,19 +331,38 @@ pub fn render(
 
     let account_action = account_action(&vm.action, shell, t);
 
-    let theme_switch = {
-        let shell = shell.clone();
-        Switch::new("theme-switch", vm.appearance == Appearance::Dark).on_toggle(
-            move |dark, _, cx| {
-                let ap = if dark {
-                    Appearance::Dark
-                } else {
-                    Appearance::Light
-                };
-                shell.update(cx, |s, cx| s.set_appearance(ap, cx))
-            },
-        )
+    let themes = [
+        AppearanceMode::System,
+        AppearanceMode::Dark,
+        AppearanceMode::Light,
+    ];
+    let theme_label = |mode| {
+        t_(match mode {
+            AppearanceMode::System => "settings.theme_system",
+            AppearanceMode::Dark => "settings.theme_dark",
+            AppearanceMode::Light => "settings.theme_light",
+        })
     };
+    let selected_theme = themes
+        .iter()
+        .position(|mode| *mode == vm.appearance)
+        .unwrap_or_default();
+    let theme_toggle = shell.clone();
+    let theme_pick = shell.clone();
+    let theme_select = settings_dropdown(
+        "theme",
+        theme_label(vm.appearance),
+        themes.iter().map(|mode| theme_label(*mode)).collect(),
+        selected_theme,
+        theme_menu_open,
+        t,
+        move |open, _, cx| theme_toggle.update(cx, |s, cx| s.set_theme_menu(open, cx)),
+        move |index, _, cx| {
+            if let Some(mode) = themes.get(index) {
+                theme_pick.update(cx, |s, cx| s.set_appearance(*mode, cx));
+            }
+        },
+    );
 
     let palettes = [
         AccentPalette::Cover,
@@ -439,8 +459,8 @@ pub fn render(
         .children(autostart.map(|a| super::autostart::entry(&a, t)))
         .child(super::shortcuts::entry(shell, t));
     let appearance = rows(t)
-        .child(row(t, &t_("settings.color_palette"), palette_select))
-        .child(row(t, &t_("settings.dark_mode"), theme_switch));
+        .child(row(t, &t_("settings.theme"), theme_select))
+        .child(row(t, &t_("settings.color_palette"), palette_select));
     let playback = rows(t)
         .child(row(
             t,

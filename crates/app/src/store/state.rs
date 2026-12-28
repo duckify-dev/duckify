@@ -66,6 +66,7 @@ impl AppState {
         saved
             .chain(open)
             .chain(of_artist.flat_map(|a| a.iter()))
+            .chain(l.new_releases.iter())
             .chain(found)
             .find(|a| a.id == *id)
     }
@@ -352,6 +353,9 @@ pub struct CachedList {
     /// or total + newest track for liked songs). Same version = no refetch.
     #[serde(default)]
     pub version: Option<String>,
+    /// Its songs say when they were added. Those saved by older versions do not.
+    #[serde(default)]
+    pub dated: bool,
 }
 
 /// The playlist list as saved on disk.
@@ -412,6 +416,8 @@ pub struct LibraryState {
     /// Most played first; empty until known.
     pub top_songs: Arc<Vec<Track>>,
     pub shelves: Arc<HomeShelves>,
+    /// Of the artists the user follows, newest first; empty until known.
+    pub new_releases: Arc<Vec<Album>>,
     /// Albums in the library, saved last first.
     pub saved_albums: Loadable<Arc<Vec<Album>>>,
     /// Artists the user follows, by name.

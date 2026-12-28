@@ -711,3 +711,27 @@ fn taking_back_the_pause_after_track_plays_on() {
     p.send(PlayerCommand::StayAwake);
     started(&rx, "b");
 }
+
+#[test]
+fn a_new_list_goes_on_from_the_song_that_plays() {
+    let g = Gated::new();
+    let go_on_with = |ids: &[&str]| {
+        g.player.send(PlayerCommand::GoOnWith {
+            tracks: items(ids),
+            context: PlayContext::None,
+        })
+    };
+    // Nothing plays yet: as with any other list.
+    go_on_with(&["a", "b"]);
+    assert_eq!(g.next_opened(), "a");
+    // Still opening: not opened again.
+    go_on_with(&["a", "c"]);
+    g.outcomes.send(Ok(())).unwrap();
+    g.wait_position("a");
+    g.player.send(PlayerCommand::Pause);
+    g.wait_paused();
+    go_on_with(&["a", "d"]);
+    g.wait_position("a");
+    g.player.send(PlayerCommand::Next);
+    assert_eq!(g.next_opened(), "d");
+}

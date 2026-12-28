@@ -5,8 +5,9 @@ use crate::cover_colors::CoverColors;
 use crate::ui::selection::{ListId, Pick, TrackSelection};
 use crate::vm::{
     AuthAction, AuthDialog, AuthDialogVm, DragOver, EqMatch, EqNameProblem, EqProfiles, History,
-    LibraryLayout, LibraryTab, PlayerChoiceVm, PlaylistDrag, PlaylistPlace, Route, SetupAction,
-    SetupDialogVm, ShareLink, SoloistSetup, UpdateAction, UpdateDialogVm, UpdatePrompt,
+    LibraryLayout, LibraryTab, ListView, PlayerChoiceVm, PlaylistDrag, PlaylistPlace, Route,
+    SetupAction, SetupDialogVm, ShareLink, SoloistSetup, Sort, UpdateAction, UpdateDialogVm,
+    UpdatePrompt,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
@@ -16,7 +17,7 @@ use duckify_app::{
 use duckify_components::{TextField, TextFieldEvent};
 use duckify_domain::ports::OutputSelector;
 use duckify_domain::{AlbumId, ArtistId, AuthError, PlaylistId, Track, TrackId};
-use duckify_theme::{AccentPalette, Appearance, Theme};
+use duckify_theme::{AccentPalette, Appearance, AppearanceMode, Theme};
 use gpui::{
     AppContext, ClipboardItem, Context, Entity, Focusable, Pixels, Point, Subscription, Task,
     Window,
@@ -40,12 +41,17 @@ pub struct ShellVm {
     queue_drag: crate::ui::queue_drag::QueueDrag,
     /// The song that is being moved in the open playlist.
     track_drag: crate::ui::track_drag::TrackDrag,
+    /// Search field of the open playlist, new for every page.
+    list_search: Option<(Entity<TextField>, Subscription)>,
+    /// How the user sorted playlists since the start.
+    list_sorts: std::collections::HashMap<Route, Sort>,
     /// Songs selected in the list on screen.
     selection: TrackSelection,
     /// Side panels covered by the currently open panel, newest last.
     side_panel_stack: Vec<SidePanel>,
     /// Language dropdown in Settings is open.
     lang_menu_open: bool,
+    theme_menu_open: bool,
     palette_menu_open: bool,
     normalization_menu_open: bool,
     sleep_menu_open: bool,
@@ -152,6 +158,8 @@ pub enum MenuKind {
     /// A playlist outside the library: only sharing.
     Share(ShareLink),
     Folder(u64),
+    /// Order of the open playlist.
+    SortList,
     /// One of the user's equalizer profiles, by name.
     EqProfile(String),
     /// "Delete profile?" asked in place of its menu.
@@ -376,9 +384,12 @@ impl ShellVm {
             queue_scroll: Default::default(),
             queue_drag: Default::default(),
             track_drag: Default::default(),
+            list_search: None,
+            list_sorts: Default::default(),
             selection: Default::default(),
             side_panel_stack: Vec::new(),
             lang_menu_open: false,
+            theme_menu_open: false,
             palette_menu_open: false,
             normalization_menu_open: false,
             sleep_menu_open: false,
@@ -439,6 +450,7 @@ impl ShellVm {
         self.ensure_lyrics(cx);
         self.sync_cover_colors(cx);
         self.try_pending_play();
+        self.load_rest(cx);
     }
 
     // --- login and logout ---
@@ -728,7 +740,12 @@ impl ShellVm {
             return;
         }
         self.play_when_loaded = None;
-        self.play_from_start(&open.tracks, context);
+        // In the order its page shows.
+        let view = ListView {
+            query: String::new(),
+            sort: self.list_sorts.get(&route).copied(),
+        };
+        self.play_from_start(&view.apply(&open.tracks), context);
     }
 
     // --- čitanje ---
@@ -768,6 +785,57 @@ impl ShellVm {
 
     pub fn track_drag(&self) -> &crate::ui::track_drag::TrackDrag {
         &self.track_drag
+    }
+
+    // --- search and order of the open playlist ---
+
+    /// `None` = the open page is not a playlist.
+    pub fn list_search(&self) -> Option<&Entity<TextField>> {
+        self.list_search.as_ref().map(|(field, _)| field)
+    }
+
+    pub fn list_view(&self, cx: &gpui::App) -> ListView {
+        let query = self.list_search().map(|f| f.read(cx).text().to_string());
+        ListView {
+            query: query.unwrap_or_default(),
+            sort: self.list_sorts.get(self.route()).copied(),
+        }
+    }
+
+    pub fn sort_list(&mut self, sort: Option<Sort>, cx: &mut Context<Self>) {
+        let route = self.route().clone();
+        match sort {
+            Some(sort) => self.list_sorts.insert(route, sort),
+            None => self.list_sorts.remove(&route),
+        };
+        self.load_rest(cx);
+        cx.notify();
+    }
+
+    fn new_list_search(&mut self, cx: &mut Context<Self>) {
+        self.list_search = matches!(self.route(), Route::Saved | Route::Playlist(_)).then(|| {
+            let field = cx.new(|cx| TextField::new(cx, duckify_i18n::t("list.search")));
+            let changed = cx.observe(&field, |vm, _, cx| {
+                vm.load_rest(cx);
+                cx.notify();
+            });
+            (field, changed)
+        });
+    }
+
+    /// Long lists load while they are scrolled, but a search or a sort needs all songs.
+    fn load_rest(&self, cx: &gpui::App) {
+        let Some(open) = self.state.library.open.as_ref() else {
+            return;
+        };
+        let shown = match self.route() {
+            Route::Saved => duckify_app::ListSource::Saved,
+            Route::Playlist(id) => duckify_app::ListSource::Playlist(id.clone()),
+            _ => return,
+        };
+        if open.source == shown && !open.complete && !self.list_view(cx).is_plain() {
+            self.app.load_whole(shown);
+        }
     }
 
     // --- navigacija ---
@@ -1114,6 +1182,7 @@ impl ShellVm {
         self.selection.forget();
         self.retry_lyrics();
         self.ensure_lyrics(cx);
+        self.new_list_search(cx);
         match self.history.current() {
             Route::Saved => self.app.open_saved_tracks(),
             Route::Playlist(id) => self.app.open_playlist(id.clone()),
@@ -1917,6 +1986,17 @@ impl ShellVm {
         }
     }
 
+    pub fn theme_menu_open(&self) -> bool {
+        self.theme_menu_open
+    }
+
+    pub fn set_theme_menu(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.theme_menu_open != open {
+            self.theme_menu_open = open;
+            cx.notify();
+        }
+    }
+
     pub fn palette_menu_open(&self) -> bool {
         self.palette_menu_open
     }
@@ -1995,7 +2075,20 @@ impl ShellVm {
         self.search(query, cx);
     }
 
-    pub fn set_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
+    /// The user's choice in Settings.
+    pub fn set_appearance(&mut self, mode: AppearanceMode, cx: &mut Context<Self>) {
+        self.theme_menu_open = false;
+        let appearance = crate::appearance::set_mode(mode, cx);
+        self.show_appearance(appearance, cx);
+        if let Some(save) = cx
+            .try_global::<crate::Hooks>()
+            .and_then(|h| h.save_appearance.clone())
+        {
+            save(mode);
+        }
+    }
+
+    pub(crate) fn show_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
         self.cover_colors.stop_fade();
         Theme::set_appearance(cx, appearance);
         cx.notify();
