@@ -807,7 +807,6 @@ impl Render for Shell {
                     list.iter().map(MixCard::from).collect()
                 };
                 home::render(
-                    &sidebar_vm,
                     &greeting,
                     &home::Picks {
                         songs: state.library.top_songs.clone(),
@@ -817,11 +816,9 @@ impl Render for Shell {
                         artists,
                     },
                     &hero,
-                    rename,
                     &self.vm,
                     &t,
                     window.viewport_size().width - m.sidebar_width - side_panel_width,
-                    cx,
                 )
                 .into_any_element()
             }

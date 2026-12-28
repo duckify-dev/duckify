@@ -175,6 +175,19 @@ impl SessionManager {
         self.live().map(|s| s.username())
     }
 
+    /// The name on the user's Spotify profile, if it comes within `wait`.
+    pub(crate) async fn display_name(&self, wait: Duration) -> Option<String> {
+        let session = self.live()?;
+        let username = session.username();
+        let ask = session.spclient().get_user_profile(&username, None, None);
+        let profile = tokio::time::timeout(wait, ask).await.ok()?;
+        let profile = profile
+            .map_err(|e| tracing::debug!(error = %e, "profile name not read"))
+            .ok()?;
+        let profile: serde_json::Value = serde_json::from_slice(&profile).ok()?;
+        Some(profile.get("name")?.as_str()?.to_owned())
+    }
+
     /// Tip naloga iz `ProductInfo` paketa. Paket stiže posle `connect`, pa se čeka
     /// najviše `wait`. `None` = još nije stigao.
     pub(crate) async fn account_type(&self, wait: Duration) -> Option<String> {

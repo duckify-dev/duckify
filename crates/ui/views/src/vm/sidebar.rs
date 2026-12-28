@@ -48,8 +48,6 @@ pub struct PlaylistEntry {
     /// "Playlist · owner".
     pub subtitle: String,
     pub selected: bool,
-    /// Number of tracks (as Spotify reports it).
-    pub tracks: u32,
     pub cover_url: Option<String>,
     pub cover_url_large: Option<String>,
     /// Folder holding it (`None` = top level).
@@ -74,7 +72,7 @@ pub enum LibraryEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SidebarVm {
     pub nav: Vec<NavEntry>,
-    /// Every playlist in Spotify's order (home screen, menus).
+    /// Every playlist in Spotify's order.
     pub playlists: Vec<PlaylistEntry>,
     /// Liked Songs, folders, then top-level playlists.
     pub library: Vec<LibraryEntry>,
@@ -126,7 +124,6 @@ impl SidebarVm {
                             )],
                         ),
                         folder: layout.folder_of(&p.id),
-                        tracks: p.total_tracks,
                         selected: matches!(route, Route::Playlist(id) if *id == p.id),
                         cover_url: super::image_url(&p.images, super::COVER_SMALL),
                         cover_url_large: super::image_url(&p.images, super::COVER_MEDIUM),

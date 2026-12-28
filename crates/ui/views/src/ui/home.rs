@@ -1,7 +1,8 @@
 //! Home: a greeting, the most played songs, a large hero card (what plays now, or
-//! Liked Songs), the playlists Spotify makes for the user, a row of large playlist cards, and the library as a horizontal strip (Liked Songs,
-//! folders, playlists). Playlists drag to another place or onto folders; right
-//! click opens menus.
+//! Liked Songs), the playlists Spotify makes for the user, and their top artists.
+//!
+//! The library page: Liked Songs, folders and playlists as cards. Playlists drag to
+//! another place or onto folders; right click opens menus.
 
 use super::{links, load_failed, loading_indicator};
 use crate::shell_vm::{MenuKind, ShellVm};
@@ -24,15 +25,13 @@ use std::sync::Arc;
 
 /// Height of the hero card.
 const HERO: Pixels = px(280.);
-/// Side of a "for you" card.
-const FEATURE: Pixels = px(210.);
-/// How many playlists the "for you" row shows.
-const FEATURE_COUNT: usize = 10;
-/// Cover of a library strip card.
+/// Cover of a card.
 pub(super) const TILE: Pixels = px(148.);
 
-/// Cover of a most played song, and how many rows of them there are.
-const SONG_COVER: Pixels = px(56.);
+/// Cover of a most played song, the space around it in its card, and how many rows
+/// of them there are.
+const SONG_COVER: Pixels = px(44.);
+const SONG_INSET: Pixels = px(6.);
 const SONG_ROWS: usize = 2;
 
 /// Size of a dragged card: smaller, so that the gap shows around it.
@@ -121,27 +120,6 @@ pub(super) fn section_title(text: impl Into<SharedString>, t: &Theme) -> Div {
             .text_color(c.text)
             .child(text.into()),
     )
-}
-
-/// White play button laid over a cover.
-fn play_button(id: impl Into<gpui::ElementId>, size: Pixels, t: &Theme) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(size)
-        .rounded(t.metrics.control_radius(size))
-        .bg(gpui::white())
-        .cursor_pointer()
-        .shadow_md()
-        .hover(|s| s.opacity(0.9))
-        .child(
-            Icon::new(IconName::Play)
-                .size(size * 0.45)
-                .color(gpui::black()),
-        )
 }
 
 fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -> AnyElement {
@@ -345,135 +323,6 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
                 .when(compact_art, |d| d.mt(m.space_4))
                 .child(artwork),
         )
-        .into_any_element()
-}
-
-/// Large square card: cover, name on top, track count and a play button below.
-fn feature_card(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
-    let (c, m) = (t.colors, t.metrics.clone());
-    let (open, play, menu) = (shell.clone(), shell.clone(), shell.clone());
-    let (id, id2, id3) = (p.id.clone(), p.id.clone(), p.id.clone());
-    let radius = m.radius_inner;
-    div()
-        .id(SharedString::from(format!("feat-{}", p.id)))
-        .relative()
-        .flex_none()
-        .size(FEATURE)
-        .rounded(radius)
-        .overflow_hidden()
-        .cursor_pointer()
-        .bg(c.card_hover)
-        .child(
-            Cover::new(p.id.to_string(), FEATURE)
-                .url(p.cover_url_large.clone())
-                .radius(radius),
-        )
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(FEATURE * 0.32)
-                .rounded_t(radius)
-                .bg(linear_gradient(
-                    180.,
-                    linear_color_stop(
-                        Hsla {
-                            a: 0.88,
-                            ..c.header_tint
-                        },
-                        0.,
-                    ),
-                    linear_color_stop(
-                        Hsla {
-                            a: 0.,
-                            ..c.header_tint
-                        },
-                        1.,
-                    ),
-                )),
-        )
-        .child(
-            div()
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .h(FEATURE * 0.32)
-                .rounded_b(radius)
-                .bg(linear_gradient(
-                    180.,
-                    linear_color_stop(
-                        Hsla {
-                            a: 0.,
-                            ..c.header_tint
-                        },
-                        0.,
-                    ),
-                    linear_color_stop(
-                        Hsla {
-                            a: 0.92,
-                            ..c.header_tint
-                        },
-                        1.,
-                    ),
-                )),
-        )
-        .child(
-            div()
-                .absolute()
-                .top(m.space_4)
-                .left(m.space_4)
-                .right(m.space_4)
-                .line_clamp(2)
-                .text_size(m.text_base + px(2.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(gpui::white())
-                .child(p.name.clone()),
-        )
-        .child(
-            div()
-                .absolute()
-                .bottom(m.space_4)
-                .left(m.space_4)
-                .right(m.space_4)
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(m.text_small)
-                        .text_color(Hsla {
-                            a: 0.85,
-                            ..gpui::white()
-                        })
-                        .child(duckify_i18n::tn("list.tracks", u64::from(p.tracks))),
-                )
-                .child(
-                    play_button(
-                        SharedString::from(format!("feat-play-{}", p.id)),
-                        px(40.),
-                        t,
-                    )
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        play.update(cx, |s, cx| {
-                            s.open_and_play(Route::Playlist(id2.clone()), cx)
-                        })
-                    }),
-                ),
-        )
-        .hover(|s| s.opacity(0.95))
-        .on_click(move |_, _, cx| {
-            open.update(cx, |s, cx| s.navigate(Route::Playlist(id.clone()), cx))
-        })
-        .on_mouse_down(MouseButton::Right, move |e, _, cx| {
-            let pos = e.position;
-            menu.update(cx, |s, cx| {
-                s.open_menu(MenuKind::Playlist(id3.clone()), pos, cx)
-            });
-        })
         .into_any_element()
 }
 
@@ -731,6 +580,7 @@ fn artist_tile(a: &ArtistCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement
         false,
         t,
     )
+    .text_center()
     .on_click(move |_, _, cx| open.update(cx, |s, cx| s.navigate(Route::Artist(id.clone()), cx)))
     .into_any_element()
 }
@@ -792,6 +642,7 @@ fn song_card(picks: &Picks, index: usize, shell: &Entity<ShellVm>, t: &Theme) ->
         .flex()
         .items_center()
         .gap(m.space_3)
+        .p(SONG_INSET)
         .pr(m.space_3)
         .rounded(m.radius_lg)
         .overflow_hidden()
@@ -801,7 +652,7 @@ fn song_card(picks: &Picks, index: usize, shell: &Entity<ShellVm>, t: &Theme) ->
         .child(
             Cover::new(seed.unwrap_or_else(|| song.id.to_string()), SONG_COVER)
                 .url(track_cover(song, COVER_SMALL))
-                .radius(m.radius_lg),
+                .radius(m.radius_lg - SONG_INSET),
         )
         .child(
             div()
@@ -876,7 +727,6 @@ fn folder_tiles(
     open: bool,
     children: &[PlaylistEntry],
     rename: Option<&Entity<TextField>>,
-    wrap: bool,
     playlists: &mut Playlists,
     shell: &Entity<ShellVm>,
     t: &Theme,
@@ -964,8 +814,9 @@ fn folder_tiles(
         .flex()
         .flex_none()
         .items_start()
-        // In the full library grid an open folder takes a whole row and wraps.
-        .when(wrap, |d| d.w_full().flex_wrap())
+        // An open folder takes a whole row and wraps.
+        .w_full()
+        .flex_wrap()
         .rounded(m.radius_inner)
         .bg(if takes_it { c.selected } else { c.hover })
         .child(card)
@@ -991,48 +842,20 @@ fn folder_tiles(
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn render(
-    vm: &SidebarVm,
     greeting: &str,
     picks: &Picks,
     hero_vm: &Hero,
-    rename: Option<(u64, &Entity<TextField>)>,
     shell: &Entity<ShellVm>,
     t: &Theme,
     available_width: Pixels,
-    cx: &App,
 ) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
-
-    let status = |d: Div| -> Div {
-        if vm.loading {
-            d.child(loading_indicator(t, "home-playlists-loading"))
-        } else if vm.error.is_some() {
-            // The error itself shows as a toast at the bottom.
-            d.child(load_failed(t).px(m.space_6))
-        } else {
-            d
-        }
-    };
-
-    let ready = !vm.loading && vm.error.is_none();
-
-    let for_you = HorizontalList::new("home-for-you")
-        .gap(m.space_4)
-        .padding(m.space_6)
-        .children(
-            vm.playlists
-                .iter()
-                .take(FEATURE_COUNT)
-                .map(|p| feature_card(p, shell, t)),
-        );
 
     // The arrows sit in the middle of the covers, not of the whole tiles.
     let tile_arrows = m.space_3 + TILE / 2.;
     let top_artists = HorizontalList::new("home-artists")
         .gap(m.space_2)
-        .padding(m.space_4)
         .arrow_center(tile_arrows)
         .children(picks.artists.iter().map(|a| artist_tile(a, shell, t)));
 
@@ -1046,28 +869,6 @@ pub fn render(
     };
     let made_for_you = mixes("home-made", "home.made_for_you", &picks.made_for_you);
     let top_mixes = mixes("home-mixes", "home.top_mixes", &picks.top_mixes);
-
-    let strip = HorizontalList::new("home-library")
-        .gap(m.space_2)
-        .padding(m.space_4)
-        .arrow_center(tile_arrows)
-        .card_drag(shell.read(cx).playlist_drag().is_some())
-        .children(library_items(vm, rename, false, shell, t, cx));
-
-    let all = shell.clone();
-    let library_title = library_header(vm, None, shell, t).child(
-        div()
-            .id("library-show-all")
-            .px(m.space_3)
-            .py(m.space_2)
-            .rounded(m.radius_lg)
-            .cursor_pointer()
-            .text_size(m.text_small)
-            .text_color(c.text_muted)
-            .hover(|s| s.opacity(0.8))
-            .child(duckify_i18n::t("home.show_all"))
-            .on_click(move |_, _, cx| all.update(cx, |s, cx| s.navigate(Route::Library, cx))),
-    );
 
     div()
         .flex()
@@ -1089,33 +890,23 @@ pub fn render(
         .child(hero(hero_vm, shell, t, available_width))
         .children(made_for_you)
         .children(top_mixes)
-        .when(ready && !vm.playlists.is_empty(), |d| {
-            d.child(section(
-                section_title(duckify_i18n::t("home.for_you"), t),
-                for_you,
-                t,
-            ))
-        })
         .when(!picks.artists.is_empty(), |d| {
-            d.child(section(
-                section_title(duckify_i18n::t("home.artists"), t),
-                top_artists,
-                t,
-            ))
+            // Without a panel, unlike the playlists.
+            d.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(m.space_3)
+                    .child(section_title(duckify_i18n::t("home.artists"), t).px(m.space_2))
+                    .child(top_artists),
+            )
         })
-        .child(library_section(
-            library_title,
-            status(div()).child(strip),
-            shell,
-            t,
-        ))
 }
 
 /// Liked Songs, folders and top-level playlists as cards.
 fn library_items(
     vm: &SidebarVm,
     rename: Option<(u64, &Entity<TextField>)>,
-    wrap: bool,
     shell: &Entity<ShellVm>,
     t: &Theme,
     cx: &App,
@@ -1137,7 +928,6 @@ fn library_items(
                 *open,
                 children,
                 rename.filter(|(r, _)| r == id).map(|(_, f)| f),
-                wrap,
                 &mut playlists,
                 shell,
                 t,
@@ -1153,13 +943,7 @@ fn library_items(
 }
 
 /// "Library (n)" with the create button.
-fn library_header(
-    vm: &SidebarVm,
-    // `None` leaves out the create button (home shows only "Show all").
-    create_id: Option<&'static str>,
-    shell: &Entity<ShellVm>,
-    t: &Theme,
-) -> Div {
+fn library_header(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let create = shell.clone();
     section_title(duckify_i18n::t("home.library"), t)
@@ -1170,18 +954,16 @@ fn library_header(
                 .child(format!("({})", vm.playlists.len() + 1)),
         )
         .child(div().flex_1())
-        .when_some(create_id, |d, create_id| {
-            d.child(
-                IconButton::new(create_id, IconName::Plus)
-                    .size(m.icon_button + px(4.))
-                    .icon_size(m.icon_md)
-                    .color(c.text)
-                    .on_click(move |w, cx| {
-                        let pos = w.mouse_position();
-                        create.update(cx, |s, cx| s.open_menu(MenuKind::Create, pos, cx));
-                    }),
-            )
-        })
+        .child(
+            IconButton::new("library-page-create", IconName::Plus)
+                .size(m.icon_button + px(4.))
+                .icon_size(m.icon_md)
+                .color(c.text)
+                .on_click(move |w, cx| {
+                    let pos = w.mouse_position();
+                    create.update(cx, |s, cx| s.open_menu(MenuKind::Create, pos, cx));
+                }),
+        )
 }
 
 /// The full library page: everything as a wrapping grid of cards.
@@ -1199,7 +981,7 @@ pub fn render_library(
         .items_start()
         .gap(m.space_2)
         .px(m.space_4)
-        .children(library_items(vm, rename, true, shell, t, cx));
+        .children(library_items(vm, rename, shell, t, cx));
     let body = if vm.loading {
         div().child(loading_indicator(t, "library-loading"))
     } else if vm.error.is_some() {
@@ -1214,7 +996,7 @@ pub fn render_library(
         .px(m.space_6)
         .pt(m.space_3)
         .child(library_section(
-            library_header(vm, Some("library-page-create"), shell, t),
+            library_header(vm, shell, t),
             body,
             shell,
             t,
