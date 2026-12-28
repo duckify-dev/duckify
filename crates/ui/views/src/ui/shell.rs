@@ -2,6 +2,8 @@
 
 use super::fading::Fading;
 use super::greeting::DayPart;
+use super::lyrics_scroll::LyricsScroll;
+use super::side_panel::{SideKind, SideSlide};
 use super::{
     artist, auth, devices, home, lyrics, menu, mini_player, notices, player_bar, player_choice,
     queue, search, settings, sidebar, soloist_setup, track_list, update,
@@ -9,8 +11,7 @@ use super::{
 use crate::last_page::{LastPage, PageScroll};
 use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{
-    ArtistCard, ArtistVm, ListView, MixCard, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm,
-    SidebarVm, TrackListVm,
+    ArtistVm, ListView, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm, TrackListVm,
 };
 use duckify_app::{AppHandle, AppState};
 use duckify_components::{
@@ -231,16 +232,8 @@ pub struct Shell {
     name_field: Option<FocusHandle>,
     /// The proxy screen, while it is open.
     proxy_form: Option<Entity<super::proxy::ProxyForm>>,
-    /// Scroll of the lyrics view and the line it last scrolled to.
-    lyrics_scroll: gpui::ScrollHandle,
-    /// Song, line and full-window state the lyrics last scrolled for.
-    lyrics_line: Option<(TrackId, usize, bool)>,
-    /// Smooth scroll to the sung line under way.
-    lyrics_glide: Option<LyricsGlide>,
-    /// Right panel shown now, the one before it, and when that changed (slide in/out).
-    side_shown: Option<SideKind>,
-    side_prev: Option<SideKind>,
-    side_changed: std::time::Instant,
+    lyrics_scroll: LyricsScroll,
+    side: SideSlide,
     /// Devices panel as last shown, drawn while it slides out.
     side_last_devices: Option<crate::shell_vm::DevicesMenu>,
     /// Menu as last shown, and when it closed (it fades out).
@@ -321,12 +314,8 @@ impl Shell {
             _rename_sub: None,
             name_field: None,
             proxy_form: None,
-            lyrics_scroll: gpui::ScrollHandle::new(),
-            lyrics_line: None,
-            lyrics_glide: None,
-            side_shown: None,
-            side_prev: None,
-            side_changed: std::time::Instant::now(),
+            lyrics_scroll: LyricsScroll::default(),
+            side: SideSlide::new(),
             side_last_devices: None,
             last_menu: Fading::default(),
             last_auth: Fading::default(),
@@ -672,6 +661,55 @@ impl Shell {
         self.vm.update(cx, |s, cx| s.navigate(route, cx));
     }
 
+    fn home_page(&self, s: &AppState, playing: bool, width: Pixels, t: &Theme) -> AnyElement {
+        let name = match &s.session {
+            duckify_app::SessionStatus::LoggedIn(u) => u.display_name.as_deref(),
+            _ => None,
+        };
+        home::render(
+            &self.day_part.greeting(name),
+            &home::Picks::from_state(s),
+            &home::Hero::from_state(s, playing),
+            &self.vm,
+            t,
+            width,
+        )
+        .into_any_element()
+    }
+
+    fn lyrics_page(&mut self, vm: &ShellVm, t: &Theme, cx: &App) -> AnyElement {
+        let playback = &vm.state().playback;
+        let (found, full) = (vm.current_lyrics(), vm.lyrics_full());
+        if let (Some(id), Some(LyricsState::Ready(l))) = (&playback.track, found) {
+            // Before the first line, and for lyrics without times: the top.
+            let ix = l.line_at(playback.position).unwrap_or(0);
+            self.lyrics_scroll
+                .follow(id.clone(), ix, full, !cx.reduce_motion());
+        }
+        self.lyrics_scroll.step();
+        let song = playback.track.as_ref();
+        let body_key = format!(
+            "{}-{}",
+            song.map_or_else(String::new, |t| t.to_string()),
+            match found {
+                None | Some(LyricsState::Loading) => "loading",
+                Some(LyricsState::Ready(_)) => "ready",
+                _ => "other",
+            }
+        );
+        lyrics::render(
+            vm.state().current_track().map(lyrics::LyricsHeader::from),
+            found,
+            body_key,
+            playback.position,
+            full,
+            self.lyrics_scroll.handle(),
+            &self.vm,
+            t,
+        )
+        .into_any_element()
+    }
+
     fn settings_page(&self, vm: &ShellVm, t: &Theme, window: &Window, cx: &App) -> AnyElement {
         let engine_mark = soloist_setup::Mark {
             strength: vm.setup_marked().map_or(0., soloist_setup::mark_strength),
@@ -813,56 +851,13 @@ impl Render for Shell {
 
         let content = match &route {
             Route::Home => {
-                let name = match &state.session {
-                    duckify_app::SessionStatus::LoggedIn(u) => u.display_name.clone(),
-                    _ => None,
-                };
-                let greeting = self.day_part.greeting(name.as_deref());
                 let side_panel_width = if queue_open || devices_panel.is_some() {
                     m.queue_width
                 } else {
                     Pixels::ZERO
                 };
-                let hero = match state.current_track() {
-                    Some(tr) => home::Hero::NowPlaying {
-                        title: tr.name.clone(),
-                        artists: tr.artists.clone(),
-                        seed: tr
-                            .album
-                            .as_ref()
-                            .map_or_else(|| tr.id.to_string(), |a| a.id.to_string()),
-                        cover_url: crate::vm::track_cover(tr, crate::vm::COVER_LARGE),
-                        playing: now.playing,
-                        album: crate::vm::album_route(tr),
-                    },
-                    None => home::Hero::Saved,
-                };
-                let artists: Vec<ArtistCard> = state
-                    .library
-                    .top_artists
-                    .iter()
-                    .map(ArtistCard::from)
-                    .collect();
-                let mixes = |list: &[duckify_domain::Playlist]| -> Vec<MixCard> {
-                    list.iter().map(MixCard::from).collect()
-                };
-                let releases = state.library.new_releases.iter();
-                home::render(
-                    &greeting,
-                    &home::Picks {
-                        songs: state.library.top_songs.clone(),
-                        current: state.playback.track.clone(),
-                        made_for_you: mixes(&state.library.shelves.made_for_you),
-                        top_mixes: mixes(&state.library.shelves.top_mixes),
-                        new_releases: releases.map(crate::vm::album_card).collect(),
-                        artists,
-                    },
-                    &hero,
-                    &self.vm,
-                    &t,
-                    window.viewport_size().width - m.sidebar_width - side_panel_width,
-                )
-                .into_any_element()
+                let width = window.viewport_size().width - m.sidebar_width - side_panel_width;
+                self.home_page(state, now.playing, width, &t)
             }
             Route::Library => {
                 home::render_library(&sidebar_vm, rename, &self.vm, &t, cx).into_any_element()
@@ -890,81 +885,8 @@ impl Render for Shell {
         };
         let lyrics_on = vm.lyrics_visible();
         let lyrics_full = vm.lyrics_full();
-        let lyrics_view = lyrics_on.then(|| {
-            let header = state.current_track().map(|tr| lyrics::LyricsHeader {
-                title: tr.name.clone(),
-                artist: tr.artist_names(),
-                cover_seed: tr
-                    .album
-                    .as_ref()
-                    .map_or_else(|| tr.id.to_string(), |a| a.id.to_string()),
-                cover_url: crate::vm::track_cover(tr, crate::vm::COVER_SMALL),
-            });
-            let lyr = vm.current_lyrics();
-            let pos = state.playback.position;
-            // The sung line glides to a third of the way down (a bit lower in
-            // the full window); a new song or layout jumps there at once.
-            if let (Some(id), Some(LyricsState::Ready(l))) = (state.playback.track.clone(), lyr) {
-                // Before the first line, and for lyrics without times: the top.
-                let ix = l.line_at(pos).unwrap_or(0);
-                let key = (id, ix, lyrics_full);
-                if self.lyrics_line.as_ref() != Some(&key) {
-                    let same = self
-                        .lyrics_line
-                        .as_ref()
-                        .is_some_and(|(t, _, f)| *t == key.0 && *f == lyrics_full);
-                    self.lyrics_line = Some(key);
-                    self.lyrics_glide = None;
-                    match lyrics_target(&self.lyrics_scroll, ix, lyrics_full) {
-                        Some(to) if same && !cx.reduce_motion() => {
-                            self.lyrics_glide = Some(LyricsGlide {
-                                from: self.lyrics_scroll.offset().y,
-                                to,
-                                start: std::time::Instant::now(),
-                            })
-                        }
-                        _ => self
-                            .lyrics_scroll
-                            .scroll_to_top_of_item(ix.saturating_sub(3)),
-                    }
-                }
-            }
-            if let Some(g) = &self.lyrics_glide {
-                let t = (g.start.elapsed().as_secs_f32() / LYRICS_GLIDE_SECS).min(1.);
-                let e = 1. - (1. - t).powi(3);
-                let y = g.from + (g.to - g.from) * e;
-                let x = self.lyrics_scroll.offset().x;
-                self.lyrics_scroll.set_offset(gpui::point(x, y));
-                if t >= 1. {
-                    self.lyrics_glide = None;
-                }
-            }
-            let body_key = format!(
-                "{}-{}",
-                state
-                    .playback
-                    .track
-                    .as_ref()
-                    .map_or_else(String::new, |t| t.to_string()),
-                match lyr {
-                    None | Some(LyricsState::Loading) => "loading",
-                    Some(LyricsState::Ready(_)) => "ready",
-                    _ => "other",
-                }
-            );
-            lyrics::render(
-                header,
-                lyr,
-                body_key,
-                pos,
-                lyrics_full,
-                &self.lyrics_scroll,
-                &self.vm,
-                &t,
-            )
-            .into_any_element()
-        });
-        if self.lyrics_glide.is_some() || self.vm.read(cx).volume_animating() {
+        let lyrics_view = lyrics_on.then(|| self.lyrics_page(vm, &t, cx));
+        if self.lyrics_scroll.is_gliding() || self.vm.read(cx).volume_animating() {
             window.request_animation_frame();
         }
         let view = self.vm.read(cx).list_view(cx);
@@ -1033,39 +955,22 @@ impl Render for Shell {
         } else {
             page.into_any_element()
         };
-        // Right panel: slides in from the right (its width grows, so the page
-        // makes room smoothly) and slides back out when closed.
         let current = match (&devices_panel, &queue_vm) {
             _ if lyrics_full => None,
             (Some(_), _) => Some(SideKind::Devices),
             (None, Some(_)) => Some(SideKind::Queue),
             (None, None) => None,
         };
-        if current != self.side_shown {
-            self.side_prev = self.side_shown;
-            self.side_shown = current;
-            self.side_changed = std::time::Instant::now();
-        }
+        self.side.follow(current);
         if let Some(d) = &devices_panel {
             self.side_last_devices = Some(d.clone());
         }
-        let p = if motion {
-            (self.side_changed.elapsed().as_secs_f32() / SIDE_SECS).min(1.)
-        } else {
-            1.
-        };
-        let e = 1. - (1. - p).powi(3);
-        let (kind, width, shown) = match (current, self.side_prev) {
-            (Some(k), None) => (Some(k), e, e),
-            (Some(k), Some(_)) => (Some(k), 1., e),
-            (None, Some(k)) if p < 1. => (Some(k), 1. - e, 1. - e),
-            _ => (None, 0., 0.),
-        };
-        if p < 1. && kind.is_some() {
+        let side = self.side.frame(motion);
+        if side.is_some_and(|f| f.moving) {
             window.request_animation_frame();
         }
-        let side_panel = kind.and_then(|k| {
-            let panel = match k {
+        let side_panel = side.and_then(|frame| {
+            let panel = match frame.kind {
                 SideKind::Queue => queue::render(
                     &queue_vm
                         .clone()
@@ -1082,22 +987,7 @@ impl Render for Shell {
                     devices::render(&menu, &self.vm, &t).into_any_element()
                 }
             };
-            Some(
-                div()
-                    .flex_none()
-                    .h_full()
-                    .w(m.queue_width * width)
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .relative()
-                            .w(m.queue_width)
-                            .h_full()
-                            .opacity(shown)
-                            .left(px(56. * (1. - shown)))
-                            .child(panel),
-                    ),
-            )
+            Some(frame.render(panel, &t))
         });
         let body = div()
             .flex()
@@ -1254,36 +1144,4 @@ mod key_tests {
     fn all_bindings_parse() {
         assert_eq!(super::key_bindings().len(), 13);
     }
-}
-
-/// The right panel shown beside the page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SideKind {
-    Queue,
-    Devices,
-}
-
-/// How long the right panel takes to slide in or out.
-const SIDE_SECS: f32 = 0.3;
-
-/// How long the lyrics take to glide to the next line.
-const LYRICS_GLIDE_SECS: f32 = 0.45;
-
-struct LyricsGlide {
-    from: Pixels,
-    to: Pixels,
-    start: std::time::Instant,
-}
-
-/// Scroll offset that puts line `ix` a third of the way down the lyrics view
-/// (40% in the full window); `None` before the lines have been laid out.
-fn lyrics_target(h: &gpui::ScrollHandle, ix: usize, full: bool) -> Option<Pixels> {
-    let item = h.bounds_for_item(ix)?;
-    let view = h.bounds();
-    if view.size.height <= Pixels::ZERO {
-        return None;
-    }
-    let anchor = view.size.height * if full { 0.4 } else { 0.3 };
-    let y = view.top() + anchor - item.top();
-    Some(y.clamp(-h.max_offset().y, Pixels::ZERO))
 }

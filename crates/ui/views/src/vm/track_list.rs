@@ -49,11 +49,7 @@ pub fn track_row(
 ) -> TrackRowData {
     TrackRowData {
         number,
-        cover_seed: t
-            .album
-            .as_ref()
-            .map_or_else(|| t.id.to_string(), |a| a.id.to_string())
-            .into(),
+        cover_seed: super::cover_seed(t).into(),
         cover_url: super::track_cover(t, super::COVER_SMALL).map(Into::into),
         title: t.name.clone().into(),
         artist: t.artist_names().into(),

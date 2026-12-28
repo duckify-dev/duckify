@@ -61,12 +61,7 @@ impl NowPlayingVm {
             _ => 0.0,
         };
         let (title, cover_seed) = match (meta, &p.track) {
-            (Some(t), _) => (
-                t.name.clone(),
-                t.album
-                    .as_ref()
-                    .map_or_else(|| t.id.to_string(), |a| a.id.to_string()),
-            ),
+            (Some(t), _) => (t.name.clone(), super::cover_seed(t)),
             // Metadata not here yet: an empty title instead of a bare track ID.
             (None, Some(id)) => (String::new(), id.to_string()),
             (None, None) => (

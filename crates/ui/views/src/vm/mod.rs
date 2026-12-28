@@ -61,6 +61,13 @@ pub fn album_route(t: &Track) -> Option<Route> {
     (!id.as_str().is_empty()).then(|| Route::Album(id.clone()))
 }
 
+/// What the drawn cover of a song is made from: its album, so that all its songs share one.
+pub fn cover_seed(t: &Track) -> String {
+    t.album
+        .as_ref()
+        .map_or_else(|| t.id.to_string(), |a| a.id.to_string())
+}
+
 /// URL omota albuma pesme.
 pub fn track_cover(t: &Track, min_width: u32) -> Option<String> {
     t.album

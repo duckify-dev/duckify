@@ -2,7 +2,9 @@
 //! A click on a line seeks there. Fills the main view, or the whole window.
 
 use crate::shell_vm::{LyricsState, ShellVm};
+use crate::vm::{cover_seed, track_cover, COVER_SMALL};
 use duckify_components::{Cover, IconButton, IconName};
+use duckify_domain::Track;
 use duckify_lyrics::Lyrics;
 use duckify_theme::Theme;
 use gpui::{
@@ -30,6 +32,17 @@ pub struct LyricsHeader {
     pub artist: String,
     pub cover_seed: String,
     pub cover_url: Option<String>,
+}
+
+impl From<&Track> for LyricsHeader {
+    fn from(t: &Track) -> Self {
+        Self {
+            title: t.name.clone(),
+            artist: t.artist_names(),
+            cover_seed: cover_seed(t),
+            cover_url: track_cover(t, COVER_SMALL),
+        }
+    }
 }
 
 fn message(text: String, full: bool, t: &Theme) -> AnyElement {
