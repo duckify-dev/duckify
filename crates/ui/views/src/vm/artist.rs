@@ -91,7 +91,7 @@ pub enum PartStatus {
 }
 
 impl PartStatus {
-    fn of<T>(l: &Loadable<T>) -> Self {
+    pub(super) fn of<T>(l: &Loadable<T>) -> Self {
         match l {
             Loadable::NotLoaded | Loadable::Loading => Self::Loading,
             Loadable::Loaded(_) => Self::Ready,
@@ -106,6 +106,8 @@ pub struct ArtistVm {
     /// Empty until known.
     pub name: String,
     pub image_url: Option<String>,
+    /// `None` until the artist is known.
+    pub followed: Option<bool>,
     pub songs: PartStatus,
     pub rows: Vec<TrackRowData>,
     pub tracks: Arc<Vec<Track>>,
@@ -135,6 +137,7 @@ impl ArtistVm {
             id: id.clone(),
             name: artist.map(|a| a.name.clone()).unwrap_or_default(),
             image_url: artist.and_then(|a| image_url(&a.images, COVER_LARGE)),
+            followed: artist.map(|_| s.library.follows(id)),
             songs: page.map_or(PartStatus::Loading, |p| PartStatus::of(&p.songs)),
             rows: tracks
                 .iter()
@@ -183,12 +186,14 @@ mod tests {
         s.playback.track = Some("t1".into());
         let ready = vm(&s, &route).unwrap();
         assert_eq!(ready.name, "Prvi");
+        assert_eq!(ready.followed, Some(false));
         assert_eq!((ready.songs, ready.rows.len()), (PartStatus::Ready, 1));
         assert!(ready.rows[0].active);
         assert_eq!(ready.albums, PartStatus::Failed);
 
         let other = vm(&s, &Route::Artist("ar2".into())).unwrap();
         assert!(other.name.is_empty() && other.rows.is_empty());
+        assert_eq!(other.followed, None);
     }
 
     #[test]

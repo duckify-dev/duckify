@@ -1,7 +1,7 @@
 //! Prijava i odjava.
 
 use crate::bus::EventBus;
-use crate::store::{Action, SessionStatus};
+use crate::store::{Action, FollowAccess, SessionStatus};
 use duckify_domain::ports::{AuthEvent, AuthProvider};
 use duckify_domain::AuthError;
 use std::sync::Arc;
@@ -15,6 +15,10 @@ pub enum SessionRequest {
     /// Opens the login page again while the login waits for it.
     ReopenBrowser,
     Logout,
+    /// Asks in the browser to also allow following artists.
+    AllowFollowing,
+    /// The user does not want that; stops the question if it is in the browser.
+    RefuseFollowing,
 }
 
 /// Clears caches the app can't see. After a logout it runs before the state changes.
@@ -56,6 +60,10 @@ impl<A: AuthProvider + 'static> SessionService<A> {
                 req = self.inbox.recv() => match req {
                     Some(SessionRequest::Login) => self.login().await,
                     Some(SessionRequest::Logout) => self.logout().await,
+                    Some(SessionRequest::AllowFollowing) => self.allow_following().await,
+                    Some(SessionRequest::RefuseFollowing) => {
+                        self.follow_access(FollowAccess::Needed)
+                    }
                     // The login ended just before the click.
                     Some(SessionRequest::CancelLogin | SessionRequest::ReopenBrowser) => {}
                     None => break,
@@ -103,7 +111,11 @@ impl<A: AuthProvider + 'static> SessionService<A> {
                     AuthEvent::Expired => {}
                 },
                 req = self.inbox.recv() => match req {
-                    Some(SessionRequest::Login) => {}
+                    Some(
+                        SessionRequest::Login
+                        | SessionRequest::AllowFollowing
+                        | SessionRequest::RefuseFollowing,
+                    ) => {}
                     Some(SessionRequest::ReopenBrowser) => self.auth.reopen_browser(),
                     Some(r @ (SessionRequest::CancelLogin | SessionRequest::Logout)) => {
                         break Err(r)
@@ -123,6 +135,57 @@ impl<A: AuthProvider + 'static> SessionService<A> {
             Ok(Err(e)) => self.status(SessionStatus::Failed(e)),
             Err(SessionRequest::Logout) => self.logout().await,
             Err(_) => self.status(SessionStatus::LoggedOut),
+        }
+    }
+
+    fn follow_access(&self, a: FollowAccess) {
+        self.bus.publish(Action::FollowAccess(a));
+    }
+
+    /// The login goes on as it was, whatever comes of this.
+    async fn allow_following(&mut self) {
+        if !self.logged_in {
+            return;
+        }
+        self.follow_access(FollowAccess::Waiting(None));
+        let auth = self.auth.clone();
+        let mut asking = Box::pin(auth.allow_following());
+        let logout = loop {
+            tokio::select! {
+                r = &mut asking => {
+                    self.follow_access(match r {
+                        Ok(()) => FollowAccess::Allowed,
+                        Err(AuthError::Cancelled) => FollowAccess::Needed,
+                        Err(e) => FollowAccess::Failed(e),
+                    });
+                    break false;
+                }
+                Some(e) = self.events.recv() => match e {
+                    AuthEvent::Browser(p) => self.follow_access(FollowAccess::Waiting(Some(p))),
+                    AuthEvent::BrowserDone => self.follow_access(FollowAccess::Waiting(None)),
+                    AuthEvent::NotSaved => self.not_saved(),
+                    AuthEvent::Expired => {
+                        self.follow_access(FollowAccess::Needed);
+                        self.outside_login(AuthEvent::Expired);
+                        break false;
+                    }
+                },
+                req = self.inbox.recv() => match req {
+                    Some(SessionRequest::Login | SessionRequest::AllowFollowing) => {}
+                    Some(SessionRequest::ReopenBrowser) => self.auth.reopen_browser(),
+                    Some(SessionRequest::RefuseFollowing | SessionRequest::CancelLogin) => {
+                        self.follow_access(FollowAccess::Needed);
+                        break false;
+                    }
+                    Some(SessionRequest::Logout) => break true,
+                    None => return,
+                },
+            }
+        };
+        // Dropping it frees the local port.
+        drop(asking);
+        if logout {
+            self.logout().await;
         }
     }
 

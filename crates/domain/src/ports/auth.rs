@@ -76,6 +76,13 @@ pub trait AuthProvider: Send + Sync {
     /// Dropping the future cancels the login.
     fn login(&self) -> impl Future<Output = Result<UserProfile, AuthError>> + Send;
 
+    /// Asks the signed-in user in the browser to also allow following artists. A login
+    /// saved before Duckify could do that does not, and goes on without it. Reports
+    /// [`AuthEvent::Browser`]. Dropping the future cancels it; the login stays either way.
+    fn allow_following(&self) -> impl Future<Output = Result<(), AuthError>> + Send {
+        std::future::ready(Ok(()))
+    }
+
     /// Odjava i brisanje sačuvanih kredencijala.
     fn logout(&self) -> impl Future<Output = Result<(), AuthError>> + Send;
 
@@ -99,6 +106,10 @@ impl<T: AuthProvider> AuthProvider for Arc<T> {
 
     fn login(&self) -> impl Future<Output = Result<UserProfile, AuthError>> + Send {
         (**self).login()
+    }
+
+    fn allow_following(&self) -> impl Future<Output = Result<(), AuthError>> + Send {
+        (**self).allow_following()
     }
 
     fn logout(&self) -> impl Future<Output = Result<(), AuthError>> + Send {

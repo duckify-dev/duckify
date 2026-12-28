@@ -3,9 +3,12 @@
 //! Sve metode su neblokirajuće i mogu da se zovu iz bilo koje niti (i iz GPUI-ja).
 
 use crate::bus::EventBus;
-use crate::services::{ArtistRequest, ClearHook, LibraryRequest, RecentRequest, SessionRequest};
+use crate::services::{
+    ArtistRequest, Change, ClearHook, CollectionRequest, LibraryRequest, RecentRequest,
+    SessionRequest,
+};
 use crate::store::{Action, AppState, KeptPage, RecentSearch, SleepTimer};
-use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
+use duckify_domain::{Album, AlbumId, Artist, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
     PlayContext, PlayerCommand, QueueItem, QueueLocation, QueueSlot, RepeatMode, ShuffleMode,
 };
@@ -20,6 +23,7 @@ pub struct AppHandle {
     pub(crate) recent: mpsc::UnboundedSender<RecentRequest>,
     pub(crate) library: mpsc::UnboundedSender<LibraryRequest>,
     pub(crate) artist: mpsc::UnboundedSender<ArtistRequest>,
+    pub(crate) collection: mpsc::UnboundedSender<CollectionRequest>,
     pub(crate) session: mpsc::UnboundedSender<SessionRequest>,
     pub(crate) sleep: mpsc::UnboundedSender<Option<SleepTimer>>,
     pub(crate) state: watch::Receiver<AppState>,
@@ -330,6 +334,7 @@ impl AppHandle {
     pub fn clear_list_cache(&self) {
         self.lib(LibraryRequest::ClearCache);
         let _ = self.artist.send(ArtistRequest::ClearCache);
+        let _ = self.collection.send(CollectionRequest::ClearCache);
     }
 
     /// For when no window is open: lets go of everything that was only shown, except the
@@ -355,6 +360,24 @@ impl AppHandle {
 
     pub fn unsave_tracks(&self, ids: Vec<TrackId>) {
         self.lib(LibraryRequest::Unsave(ids));
+    }
+
+    /// Reads the saved albums and followed artists, unless that was done a moment ago.
+    pub fn load_collection(&self) {
+        let _ = self.collection.send(CollectionRequest::Load);
+    }
+
+    /// Saves the album in the library or takes it out.
+    pub fn save_album(&self, album: Album, save: bool) {
+        let change = Change::Album(album, save);
+        let _ = self.collection.send(CollectionRequest::Change(change));
+    }
+
+    /// Follows the artist or stops. If the login does not allow it yet, the user is
+    /// asked first ([`crate::FollowAccess::Asking`]).
+    pub fn follow_artist(&self, artist: Artist, follow: bool) {
+        let change = Change::Artist(artist, follow);
+        let _ = self.collection.send(CollectionRequest::Change(change));
     }
 
     pub fn add_to_playlist(&self, playlist: PlaylistId, tracks: Vec<TrackId>) {
@@ -388,6 +411,17 @@ impl AppHandle {
     /// Opens the login page again while the login waits for it.
     pub fn reopen_browser(&self) {
         let _ = self.session.send(SessionRequest::ReopenBrowser);
+    }
+
+    /// Asks Spotify in the browser to let Duckify follow artists.
+    pub fn allow_following(&self) {
+        let _ = self.session.send(SessionRequest::AllowFollowing);
+    }
+
+    /// The user does not want that, or not now. Also stops the question in the browser.
+    pub fn refuse_following(&self) {
+        let _ = self.collection.send(CollectionRequest::RefuseFollowing);
+        let _ = self.session.send(SessionRequest::RefuseFollowing);
     }
 
     /// Also stops playback and forgets the account's lists and queue.

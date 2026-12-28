@@ -4,11 +4,12 @@
 //! The library page: Liked Songs, folders and playlists as cards. Playlists drag to
 //! another place or onto folders; right click opens menus.
 
+use super::collection::{self, artist_tile};
 use super::{links, load_failed, loading_indicator};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{
-    track_cover, ArtistCard, DragOver, LibraryEntry, MixCard, PlaylistDrag, PlaylistEntry,
-    PlaylistPlace, Route, SidebarVm, COVER_SMALL,
+    track_cover, ArtistCard, DragOver, LibraryEntry, LibraryTab, MixCard, PlaylistDrag,
+    PlaylistEntry, PlaylistPlace, Route, SidebarVm, COVER_SMALL,
 };
 use duckify_app::PlayContext;
 use duckify_components::{
@@ -568,23 +569,6 @@ impl<'a> Playlists<'a> {
     }
 }
 
-fn artist_tile(a: &ArtistCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
-    let (open, id) = (shell.clone(), a.id.clone());
-    tile(
-        SharedString::from(format!("home-artist-{}", a.id)),
-        Cover::new(a.id.to_string(), TILE)
-            .url(a.image_url.clone())
-            .radius(TILE / 2.),
-        tile_title(a.name.clone(), t),
-        duckify_i18n::t("artist.kind"),
-        false,
-        t,
-    )
-    .text_center()
-    .on_click(move |_, _, cx| open.update(cx, |s, cx| s.navigate(Route::Artist(id.clone()), cx)))
-    .into_any_element()
-}
-
 /// `list`: a mix can be in two rows at once.
 fn mix_tile(list: &str, p: &MixCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
     let (open, id) = (shell.clone(), p.id.clone());
@@ -857,7 +841,10 @@ pub fn render(
     let top_artists = HorizontalList::new("home-artists")
         .gap(m.space_2)
         .arrow_center(tile_arrows)
-        .children(picks.artists.iter().map(|a| artist_tile(a, shell, t)));
+        .children({
+            let artists = picks.artists.iter();
+            artists.map(|a| artist_tile("home-artist", a, shell, t))
+        });
 
     let mixes = |id: &'static str, title: &str, cards: &[MixCard]| {
         let list = HorizontalList::new(id)
@@ -942,17 +929,12 @@ fn library_items(
     out
 }
 
-/// "Library (n)" with the create button.
+/// "Library (n)", the tabs and the create button.
 fn library_header(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let create = shell.clone();
-    section_title(duckify_i18n::t("home.library"), t)
-        .child(
-            div()
-                .text_size(m.text_title)
-                .text_color(c.text_muted)
-                .child(format!("({})", vm.playlists.len() + 1)),
-        )
+    let count = Some(vm.playlists.len() + 1);
+    collection::library_header(count, LibraryTab::Playlists, shell, t)
         .child(div().flex_1())
         .child(
             IconButton::new("library-page-create", IconName::Plus)
@@ -966,7 +948,7 @@ fn library_header(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
         )
 }
 
-/// The full library page: everything as a wrapping grid of cards.
+/// The library page: one of its tabs as a wrapping grid of cards.
 pub fn render_library(
     vm: &SidebarVm,
     rename: Option<(u64, &Entity<TextField>)>,
@@ -975,6 +957,15 @@ pub fn render_library(
     cx: &App,
 ) -> impl IntoElement {
     let m = t.metrics.clone();
+    let tab = shell.read(cx).library_tab();
+    if tab != LibraryTab::Playlists {
+        let (count, body) = collection::tab(tab, shell, t, cx);
+        let header = collection::library_header(count, tab, shell, t);
+        return div()
+            .px(m.space_6)
+            .pt(m.space_3)
+            .child(section(header, body, t));
+    }
     let grid = div()
         .flex()
         .flex_wrap()
