@@ -9,8 +9,8 @@ use duckify_domain::ports::{
     RemoteCommand, RemoteEvent, RemotePlayer, RemoteStatus,
 };
 use duckify_domain::testing::{
-    fake_device, fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeRecommendations, FakeSink,
-    FakeTrackSource,
+    fake_device, fake_playlist, fake_track, FakeAuth, FakeCatalog, FakePersonalPlaylists,
+    FakeRecommendations, FakeSink, FakeTrackSource,
 };
 use duckify_domain::{AudioFormat, AuthError, CatalogError, SourceError, TrackId, UserProfile};
 use std::sync::atomic::Ordering::SeqCst;
@@ -1387,6 +1387,59 @@ mod artists {
         until(&h, |s| s.library.top_artists.is_empty()).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(!store.0.lock().unwrap().contains_key("top-artists"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn home_shows_top_songs_and_mixes_and_forgets_them_after_logout() {
+        let store = Arc::new(MemKv::default());
+        let app = |catalog: Arc<FakeCatalog>, mixes: FakePersonalPlaylists| {
+            App::builder(
+                FakeTrackSource::new(),
+                FakeSink::new(AudioFormat::CD),
+                catalog,
+                Arc::new(FakeAuth::default()),
+            )
+            .store(store.clone())
+            .personal_playlists(Arc::new(mixes))
+            .build()
+            .unwrap()
+        };
+        let whole = |s: &AppState| {
+            let shelves = &s.library.shelves;
+            s.library.top_songs.len() == 3
+                && shelves.made_for_you.len() == 1
+                && shelves.top_mixes.len() == 1
+        };
+        {
+            let mixes = FakePersonalPlaylists {
+                playlists: vec![fake_playlist("mix", "Daily Mix 1")],
+                songs: vec![fake_track("m1", "Iz miksa", "ar1", "al1")],
+            };
+            let app = app(catalog(1), mixes);
+            let h = app.handle();
+            h.login();
+            until(&h, whole).await;
+            // The catalog does not know this playlist.
+            h.open_playlist("mix".into());
+            let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+            let open = s.library.open.unwrap();
+            assert_eq!(open.title.as_deref(), Some("Daily Mix 1"));
+            assert_eq!(open.tracks[0].id.as_str(), "m1");
+        }
+        // At the next start from disk, and without a request while it is fresh.
+        let app = app(Arc::default(), FakePersonalPlaylists::default());
+        let h = app.handle();
+        until(&h, whole).await;
+        h.login();
+        until(&h, |s| matches!(s.session, SessionStatus::LoggedIn(_))).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(whole(&h.state()));
+
+        h.logout();
+        until(&h, |s| s.library.top_songs.is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(h.state().library.shelves.iter().count(), 0);
+        assert!(!store.0.lock().unwrap().contains_key("home"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

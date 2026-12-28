@@ -6,4 +6,6 @@ pub enum LibrespotError {
     NoRuntime,
     #[error("cache unavailable: {0}")]
     Cache(String),
+    #[error("cannot make an HTTP client: {0}")]
+    Http(String),
 }

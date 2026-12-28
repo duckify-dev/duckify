@@ -4,14 +4,14 @@ use crate::bus::EventBus;
 use crate::error::AppError;
 use crate::handle::AppHandle;
 use crate::services::{
-    ArtistService, AutoplayService, ClearHook, LibraryService, ListCache, PlayerService,
-    SearchService, SessionService, SleepService,
+    ArtistService, AutoplayService, ClearHook, HomeService, LibraryService, ListCache,
+    PlayerService, SearchService, SessionService, SleepService,
 };
 use crate::store::spawn_store;
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, AudioCapture, AudioSink, AuthProvider, CatalogSearch,
-    ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter, Recommendations, RemotePlayer,
-    SavedTracks, TopArtists, TrackReader, TrackSource,
+    ConnectDevices, KeyValueStore, PersonalPlaylists, PlaylistReader, PlaylistWriter,
+    Recommendations, RemotePlayer, SavedTracks, TopItems, TrackReader, TrackSource,
 };
 use duckify_player::{Player, PlayerConfig};
 use std::sync::Arc;
@@ -28,7 +28,7 @@ pub trait Catalog:
     + PlaylistReader
     + PlaylistWriter
     + SavedTracks
-    + TopArtists
+    + TopItems
     + ConnectDevices
     + 'static
 {
@@ -42,7 +42,7 @@ impl<T> Catalog for T where
         + PlaylistReader
         + PlaylistWriter
         + SavedTracks
-        + TopArtists
+        + TopItems
         + ConnectDevices
         + 'static
 {
@@ -58,6 +58,7 @@ pub struct AppBuilder<S, O, C, A> {
     store: Option<Arc<dyn KeyValueStore>>,
     remote: Option<Remote>,
     recommendations: Option<Arc<dyn Recommendations>>,
+    personal: Option<Arc<dyn PersonalPlaylists>>,
     clear_api_cache: Option<ClearHook>,
 }
 
@@ -111,6 +112,12 @@ where
     /// Where suggested songs come from; without it nothing is suggested.
     pub fn recommendations(mut self, source: Arc<dyn Recommendations>) -> Self {
         self.recommendations = Some(source);
+        self
+    }
+
+    /// Where the playlists Spotify makes for the user come from; without it Home has none.
+    pub fn personal_playlists(mut self, source: Arc<dyn PersonalPlaylists>) -> Self {
+        self.personal = Some(source);
         self
     }
 
@@ -179,12 +186,22 @@ where
                     ListCache::new(self.store.clone()),
                 )
                 .own_device(own_device)
+                .personal_playlists(self.personal.clone())
                 .run(),
             ),
             tokio::spawn(
                 ArtistService::new(
                     artist_rx,
                     self.catalog.clone(),
+                    bus.clone(),
+                    self.store.clone(),
+                )
+                .run(),
+            ),
+            tokio::spawn(
+                HomeService::new(
+                    self.catalog.clone(),
+                    self.personal,
                     bus.clone(),
                     self.store.clone(),
                 )
@@ -246,6 +263,7 @@ impl App {
             store: None,
             remote: None,
             recommendations: None,
+            personal: None,
             clear_api_cache: None,
         }
     }

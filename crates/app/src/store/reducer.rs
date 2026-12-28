@@ -74,6 +74,8 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.library = LibraryState {
                 // These already belong to the account that logged in.
                 top_artists: std::mem::take(&mut state.library.top_artists),
+                top_songs: std::mem::take(&mut state.library.top_songs),
+                shelves: std::mem::take(&mut state.library.shelves),
                 ..LibraryState::default()
             }
         }
@@ -161,6 +163,11 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.library.artist = Some(page);
         }
         Action::TopArtists(artists) => state.library.top_artists = artists,
+        Action::TopSongs(songs) => {
+            remember_tracks(state, songs.iter().cloned());
+            state.library.top_songs = songs;
+        }
+        Action::HomeShelves(shelves) => state.library.shelves = shelves,
         Action::ListPage {
             source,
             first,

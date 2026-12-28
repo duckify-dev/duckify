@@ -82,14 +82,14 @@ impl Recommendations for LibrespotRecommendations {
     }
 }
 
-fn session_error(e: SourceError) -> CatalogError {
+pub(crate) fn session_error(e: SourceError) -> CatalogError {
     match e {
         SourceError::NotAuthenticated => CatalogError::Unauthorized,
         other => CatalogError::Network(other.to_string()),
     }
 }
 
-fn spotify_error(e: librespot_core::Error) -> CatalogError {
+pub(crate) fn spotify_error(e: librespot_core::Error) -> CatalogError {
     CatalogError::Other(e.to_string())
 }
 
@@ -146,6 +146,26 @@ fn radio_playlist(answer: &[u8]) -> Option<String> {
     let json: serde_json::Value = serde_json::from_slice(answer).ok()?;
     let uri = json.get("mediaItems")?.get(0)?.get("uri")?.as_str()?;
     uri.starts_with("spotify:playlist:").then(|| uri.to_owned())
+}
+
+/// The songs of any page of Spotify (a playlist, for example), at most about `limit`.
+pub(crate) async fn songs_of_context(
+    session: &Session,
+    uri: &str,
+    limit: usize,
+) -> Result<Vec<TrackId>, CatalogError> {
+    let context = session
+        .spclient()
+        .get_context(uri)
+        .await
+        .map_err(spotify_error)?;
+    let everything = RecommendationRequest {
+        source: RecommendationSource::Tracks,
+        seeds: Vec::new(),
+        exclude: HashSet::new(),
+        limit,
+    };
+    context_tracks(session, context, &everything).await
 }
 
 async fn context_tracks(
@@ -245,7 +265,10 @@ fn context_uri(request: &RecommendationRequest, username: &str) -> Option<String
 }
 
 /// Names and covers of all songs in one request, in the order of `ids`.
-async fn metadata(session: &Session, ids: &[TrackId]) -> Result<Vec<Track>, CatalogError> {
+pub(crate) async fn metadata(
+    session: &Session,
+    ids: &[TrackId],
+) -> Result<Vec<Track>, CatalogError> {
     let ask = BatchedEntityRequest {
         entity_request: ids
             .iter()

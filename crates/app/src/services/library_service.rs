@@ -3,8 +3,8 @@
 use crate::bus::EventBus;
 use crate::store::{Action, CachedList, CachedPlaylists, ListSource, SessionStatus};
 use duckify_domain::ports::{
-    AlbumReader, ConnectCommand, ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter,
-    SavedTracks,
+    AlbumReader, ConnectCommand, ConnectDevices, KeyValueStore, PersonalPlaylists, PlaylistReader,
+    PlaylistWriter, SavedTracks,
 };
 use duckify_domain::{
     Album, AlbumId, CatalogError, ConnectDevice, Page, PageReq, Playlist, PlaylistId, Track,
@@ -329,6 +329,9 @@ pub struct LibraryService<C> {
     /// Account of the current login.
     account: Option<UserId>,
     playlist_names: HashMap<PlaylistId, String>,
+    /// Playlists Spotify makes for the user, which the Web API does not open.
+    mixes: HashMap<PlaylistId, String>,
+    personal: Option<Arc<dyn PersonalPlaylists>>,
     own_device: Option<String>,
     /// Track on another device, as last reported by the player.
     elsewhere: Option<TrackId>,
@@ -364,6 +367,8 @@ where
             playlists_again: None,
             account: None,
             playlist_names: HashMap::new(),
+            mixes: HashMap::new(),
+            personal: None,
             own_device: None,
             elsewhere: None,
             devices_task: None,
@@ -373,6 +378,11 @@ where
     /// Connect name of the player on this computer, marked in the device list.
     pub(crate) fn own_device(mut self, name: Option<String>) -> Self {
         self.own_device = name;
+        self
+    }
+
+    pub(crate) fn personal_playlists(mut self, source: Option<Arc<dyn PersonalPlaylists>>) -> Self {
+        self.personal = source;
         self
     }
 
@@ -424,6 +434,7 @@ where
                     Ok(Action::Player(duckify_player::PlayerEvent::ControlElsewhere(c))) => {
                         let _ = control.send(c);
                     }
+                    Ok(Action::HomeShelves(shelves)) => self.mixes = names(shelves.iter()),
                     Ok(Action::PlaylistsLoaded(result)) => self.playlists_loaded(result),
                     // Odgovor za prethodni nalog ne sme da stigne posle odjave.
                     Ok(Action::Session(SessionStatus::LoggedOut)) => {
@@ -450,7 +461,7 @@ where
     fn show_saved(&mut self) {
         if let Some(saved) = self.cache.playlists() {
             // Names only: an old `snapshot_id` would make an old track list look current.
-            self.playlist_names = names(&saved.list);
+            self.playlist_names = names(saved.list.iter());
             self.bus
                 .publish(Action::PlaylistsCached(saved.list.clone()));
             self.playlists = Some(saved);
@@ -480,6 +491,7 @@ where
         self.cache.clear();
         self.snapshots.clear();
         self.playlist_names.clear();
+        self.mixes.clear();
         self.playlists = None;
         self.playlists_at = None;
         self.playlists_again = None;
@@ -531,7 +543,7 @@ where
                     .iter()
                     .filter_map(|p| Some((p.id.clone(), p.snapshot_id.clone()?)))
                     .collect();
-                self.playlist_names = names(&list);
+                self.playlist_names = names(list.iter());
                 let saved = CachedPlaylists {
                     owner: self.account.clone(),
                     list,
@@ -559,6 +571,11 @@ where
     async fn handle(&mut self, req: LibraryRequest) {
         match req {
             LibraryRequest::LoadPlaylists => self.load_playlists(),
+            LibraryRequest::OpenPlaylist(id)
+                if self.personal.is_some() && self.mixes.contains_key(&id) =>
+            {
+                self.open_mix(id);
+            }
             LibraryRequest::OpenPlaylist(id) => {
                 let (c, c2) = (self.catalog.clone(), self.catalog.clone());
                 let (pid, tid) = (id.clone(), id.clone());
@@ -737,6 +754,32 @@ where
                 self.report(r, "notice.action_delete_playlist")
             }
         }
+    }
+
+    /// These come whole, not in pages.
+    fn open_mix(&mut self, id: PlaylistId) {
+        let Some(personal) = self.personal.clone() else {
+            return;
+        };
+        let name = self.mixes.get(&id).cloned();
+        self.open(
+            ListSource::Playlist(id.clone()),
+            name,
+            None::<std::future::Ready<Option<Header>>>,
+            Probe::Known(None),
+            move |p| {
+                let (personal, id) = (personal.clone(), id.clone());
+                async move {
+                    let items = personal.songs(id).await?;
+                    Ok(Page {
+                        offset: 0,
+                        limit: p.limit,
+                        total: items.len() as u32,
+                        items,
+                    })
+                }
+            },
+        );
     }
 
     /// Omiljene: prikaz se menja odmah, a ako server odbije, vraća se nazad.
@@ -1109,10 +1152,8 @@ impl Cursor {
     }
 }
 
-fn names(list: &[Playlist]) -> HashMap<PlaylistId, String> {
-    list.iter()
-        .map(|p| (p.id.clone(), p.name.clone()))
-        .collect()
+fn names<'a>(list: impl Iterator<Item = &'a Playlist>) -> HashMap<PlaylistId, String> {
+    list.map(|p| (p.id.clone(), p.name.clone())).collect()
 }
 
 /// What a page fetch needs from the service.

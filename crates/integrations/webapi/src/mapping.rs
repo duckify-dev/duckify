@@ -518,6 +518,11 @@ pub(crate) fn artist_page(body: &str, req: PageReq) -> Result<Page<Artist>, Cata
     Ok(map_page(dto, req, |a| Some(map_artist(a))))
 }
 
+pub(crate) fn track_page(body: &str, req: PageReq) -> Result<Page<Track>, CatalogError> {
+    let dto: PagingDto<TrackDto> = parse(body)?;
+    Ok(map_page(dto, req, |t| map_track(t, None)))
+}
+
 pub(crate) fn album_page(body: &str, req: PageReq) -> Result<Page<Album>, CatalogError> {
     let dto: PagingDto<AlbumDto> = parse(body)?;
     Ok(map_page(dto, req, |a| Some(map_album(a))))

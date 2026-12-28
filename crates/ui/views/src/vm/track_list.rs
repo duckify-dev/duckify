@@ -80,9 +80,7 @@ impl TrackListVm {
             Route::Playlist(id) => {
                 let name = s
                     .library
-                    .playlists
-                    .loaded()
-                    .and_then(|ps| ps.iter().find(|p| &p.id == id))
+                    .playlist(id)
                     .map(|p| p.name.clone())
                     .unwrap_or_default();
                 (
@@ -145,9 +143,7 @@ impl TrackListVm {
             cover_url: match route {
                 Route::Playlist(id) => s
                     .library
-                    .playlists
-                    .loaded()
-                    .and_then(|ps| ps.iter().find(|p| &p.id == id))
+                    .playlist(id)
                     .and_then(|p| super::image_url(&p.images, super::COVER_LARGE)),
                 Route::Album(_) => list
                     .tracks
