@@ -1,4 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6E6BF5"/><stop offset="1" stop-color="#4644C4"/></linearGradient></defs><rect width="1024" height="1024" rx="230" fill="url(#a)"/>
-<path fill="#FFB52E" d="M690 236 C740 330 800 338 872 372 C916 394 906 446 858 456 C780 472 700 462 630 440 Z"/>
-<path fill="#fff" d="M176 560 C168 528 202 508 228 532 C262 562 306 566 352 548 C400 528 446 520 486 528 L486 324 A130 130 0 0 1 746 324 C746 384 712 424 662 446 L662 652 C662 780 540 866 402 866 C258 866 160 780 166 664 C168 626 184 596 176 560 Z"/>
-<circle cx="630" cy="312" r="36" fill="#3A38A8"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs>
+<linearGradient id="g0" gradientUnits="userSpaceOnUse" x1="0" y1="422" x2="0" y2="602"><stop offset="0" stop-color="#A5A3FF"/><stop offset="1" stop-color="#5E5CE6"/></linearGradient>
+<linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="0" y1="292" x2="0" y2="732"><stop offset="0" stop-color="#FF6961"/><stop offset="1" stop-color="#5E5CE6"/></linearGradient>
+<linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="0" y1="212" x2="0" y2="812"><stop offset="0" stop-color="#FB923C"/><stop offset="1" stop-color="#FF6961"/></linearGradient>
+<linearGradient id="g3" gradientUnits="userSpaceOnUse" x1="0" y1="412" x2="0" y2="612"><stop offset="0" stop-color="#2DD4BF"/><stop offset="1" stop-color="#5E5CE6"/></linearGradient>
+<linearGradient id="g4" gradientUnits="userSpaceOnUse" x1="0" y1="342" x2="0" y2="682"><stop offset="0" stop-color="#4ADE80"/><stop offset="1" stop-color="#2DD4BF"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" rx="230" fill="#1C1A17"/>
+<rect x="212" y="422" width="88" height="180" rx="44" fill="url(#g0)"/>
+<rect x="340" y="292" width="88" height="440" rx="44" fill="url(#g1)"/>
+<rect x="468" y="212" width="88" height="600" rx="44" fill="url(#g2)"/>
+<rect x="596" y="412" width="88" height="200" rx="44" fill="url(#g3)"/>
+<rect x="724" y="342" width="88" height="340" rx="44" fill="url(#g4)"/>
+</svg>
