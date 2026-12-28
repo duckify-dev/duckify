@@ -142,9 +142,8 @@ impl TrackListVm {
                 more: None,
             });
         };
-        let total: Duration = list.tracks.iter().map(|t| t.duration).sum();
         let count = list.total.max(list.tracks.len() as u32);
-        let mut subtitle = format!("{} · {}", pesme(count), format_total(total));
+        let mut subtitle = format!("{} · {}", pesme(count), length(list));
         let tracks = view.apply(&list.tracks);
         let unfinished = !list.complete && !list.tracks.is_empty() && list.error.is_none();
         let album = list.album.as_ref();
@@ -193,6 +192,15 @@ impl TrackListVm {
             more: (unfinished && view.is_plain()).then(|| list.source.clone()),
         })
     }
+}
+
+/// How long the whole list lasts; a dash until all of its songs are here.
+fn length(list: &TrackList) -> String {
+    if !list.complete || list.error.is_some() {
+        return "–".into();
+    }
+    let total: Duration = list.tracks.iter().map(|t| t.duration).sum();
+    format_total(total)
 }
 
 /// „3 songs“ / „3 pesme“ (množina po jeziku).
@@ -267,8 +275,8 @@ mod tests {
         assert_eq!((vm.rows.len(), vm.tracks.len()), (1, 1));
         assert_eq!(
             vm.subtitle,
-            format!("{} · 6 min", pesme(9)),
-            "of the whole list"
+            format!("{} · –", pesme(9)),
+            "the length is not known before all songs are here"
         );
         assert_eq!((vm.waits, vm.more), (Some((2, 9)), None));
 
@@ -277,7 +285,24 @@ mod tests {
             vm.findable && vm.rows.is_empty(),
             "the search stays on screen"
         );
+        assert_eq!(
+            vm.subtitle,
+            format!("{} · 6 min", pesme(9)),
+            "of the whole list, not of what the search found"
+        );
         assert!(show("", None, false).more.is_some());
+    }
+
+    #[test]
+    fn length_is_a_dash_when_the_list_could_not_be_loaded() {
+        let mut s = state_with_list();
+        let open = s.library.open.as_mut().unwrap();
+        open.tracks = Arc::default();
+        open.total = 0;
+        open.error = Some("offline".into());
+        let route = Route::Playlist(PlaylistId::new("p1"));
+        let vm = TrackListVm::from_state(&s, &route, &HashSet::new(), &ListView::default());
+        assert_eq!(vm.unwrap().subtitle, format!("{} · –", pesme(0)));
     }
 
     #[test]
