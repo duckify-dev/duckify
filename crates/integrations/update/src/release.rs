@@ -6,13 +6,54 @@ use serde::Deserialize;
 
 const LATEST: &str = "https://api.github.com/repos/nikola04/duckify/releases/latest";
 const RELEASES: &str = "https://github.com/nikola04/duckify/releases";
-/// Hashes of the packages, and the signature of that list. The names must not change:
-/// installed versions look for them in every newer release.
-const MANIFEST: &str = "SHASUMS256.txt";
-const SIGNATURE: &str = "SHASUMS256.txt.sig";
 const MAX_ANSWER: usize = 2 * 1024 * 1024;
 const MAX_MANIFEST: usize = 64 * 1024;
 const MAX_PACKAGE: usize = 300 * 1024 * 1024;
+
+/// What a release has for one kind of computer. The names must not change: installed
+/// versions look for them in every newer release.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Package {
+    /// End of the file's name.
+    end: &'static str,
+    /// Hashes of the packages. Its signature is next to it, with `.sig` added.
+    manifest: &'static str,
+}
+
+#[cfg(any(not(windows), test))]
+const MACOS: Package = Package {
+    end: "macos.dmg",
+    manifest: "SHASUMS256.txt",
+};
+#[cfg(any(windows, test))]
+const WINDOWS_X64: Package = Package {
+    end: "windows-x64.zip",
+    manifest: "SHASUMS256.txt",
+};
+/// Built and added to the release on its own, so that it never holds up the others.
+const WINDOWS_ARM64: Package = Package {
+    end: "windows-arm64.zip",
+    manifest: "SHASUMS256-windows-arm64.txt",
+};
+
+/// The packages that this computer can use, the best one first.
+fn usable() -> &'static [Package] {
+    #[cfg(windows)]
+    return for_windows(cfg!(target_arch = "aarch64"), crate::machine::is_arm64());
+    #[cfg(not(windows))]
+    &[MACOS]
+}
+
+/// Windows on ARM also runs x64 programs, but slower. Whoever has that one moves to the
+/// native one; nobody moves back.
+#[cfg(any(windows, test))]
+fn for_windows(arm64_build: bool, arm64_machine: bool) -> &'static [Package] {
+    match (arm64_build, arm64_machine) {
+        (true, _) => &[WINDOWS_ARM64],
+        (false, true) => &[WINDOWS_ARM64, WINDOWS_X64],
+        (false, false) => &[WINDOWS_X64],
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Release {
@@ -76,40 +117,63 @@ impl Release {
     }
 
     /// The name carries the version, so a signed manifest is good for one release only.
-    pub fn package_name(&self) -> String {
-        let end = if cfg!(windows) {
-            "windows-x64.zip"
-        } else {
-            "macos.dmg"
-        };
-        format!("Duckify-{}-{end}", self.tag)
+    pub fn file_name(&self, package: Package) -> String {
+        format!("Duckify-{}-{}", self.tag, package.end)
     }
 
-    /// Has everything that is needed to verify and install it.
-    pub fn installable(&self) -> bool {
-        let names = [
-            self.package_name(),
-            MANIFEST.to_owned(),
-            SIGNATURE.to_owned(),
-        ];
-        names.iter().all(|n| self.files.contains(n))
+    /// The package to install, with everything that is needed to verify it.
+    pub fn package(&self) -> Option<Package> {
+        self.best_of(usable())
     }
 
-    pub async fn manifest(&self, client: &reqwest::Client) -> Result<Vec<u8>, UpdateError> {
-        self.file(client, MANIFEST, MAX_MANIFEST, |_| ()).await
+    fn best_of(&self, packages: &[Package]) -> Option<Package> {
+        packages.iter().copied().find(|p| {
+            [
+                self.file_name(*p),
+                p.manifest.to_owned(),
+                format!("{}.sig", p.manifest),
+            ]
+            .iter()
+            .all(|n| self.files.contains(n))
+        })
     }
 
-    pub async fn signature(&self, client: &reqwest::Client) -> Result<Vec<u8>, UpdateError> {
-        self.file(client, SIGNATURE, MAX_MANIFEST, |_| ()).await
+    /// The package for Windows on ARM comes later than the others, or not at all if its
+    /// build failed. Until then there is nothing to tell a user who has that one.
+    pub fn still_without_package(&self) -> bool {
+        self.lacks_arm64(usable())
+    }
+
+    fn lacks_arm64(&self, packages: &[Package]) -> bool {
+        packages == [WINDOWS_ARM64] && !self.files.contains(&self.file_name(WINDOWS_ARM64))
+    }
+
+    pub async fn manifest(
+        &self,
+        client: &reqwest::Client,
+        package: Package,
+    ) -> Result<Vec<u8>, UpdateError> {
+        self.file(client, package.manifest, MAX_MANIFEST, |_| ())
+            .await
+    }
+
+    pub async fn signature(
+        &self,
+        client: &reqwest::Client,
+        package: Package,
+    ) -> Result<Vec<u8>, UpdateError> {
+        let name = format!("{}.sig", package.manifest);
+        self.file(client, &name, MAX_MANIFEST, |_| ()).await
     }
 
     /// `progress` gets 0..=100.
-    pub async fn package(
+    pub async fn download(
         &self,
         client: &reqwest::Client,
+        package: Package,
         progress: impl Fn(u8),
     ) -> Result<Vec<u8>, UpdateError> {
-        self.file(client, &self.package_name(), MAX_PACKAGE, progress)
+        self.file(client, &self.file_name(package), MAX_PACKAGE, progress)
             .await
     }
 
@@ -175,10 +239,37 @@ mod tests {
 
     #[test]
     fn needs_the_signature_to_be_installable() {
-        let mut r = Release::for_test("v1.2.3", &[]);
-        r.files = vec![r.package_name(), "SHASUMS256.txt".into()];
-        assert!(!r.installable());
+        let mut r = Release::for_test("v1.2.3", &["Duckify-v1.2.3-macos.dmg", "SHASUMS256.txt"]);
+        assert_eq!(r.best_of(&[MACOS]), None);
         r.files.push("SHASUMS256.txt.sig".into());
-        assert!(r.installable());
+        assert_eq!(r.best_of(&[MACOS]), Some(MACOS));
+    }
+
+    #[test]
+    fn picks_the_package_for_the_computer() {
+        let x64 = [
+            "Duckify-v1.2.3-windows-x64.zip",
+            "SHASUMS256.txt",
+            "SHASUMS256.txt.sig",
+        ];
+        let arm64 = [
+            "Duckify-v1.2.3-windows-arm64.zip",
+            "SHASUMS256-windows-arm64.txt",
+            "SHASUMS256-windows-arm64.txt.sig",
+        ];
+        let first = Release::for_test("v1.2.3", &x64);
+        let full = Release::for_test("v1.2.3", &[x64, arm64].concat());
+        let pick = |r: &Release, build, machine| r.best_of(for_windows(build, machine));
+
+        assert_eq!(pick(&full, false, false), Some(WINDOWS_X64));
+        assert_eq!(pick(&full, false, true), Some(WINDOWS_ARM64));
+        assert_eq!(pick(&full, true, true), Some(WINDOWS_ARM64));
+
+        // The ARM64 package is not there yet.
+        assert_eq!(pick(&first, false, true), Some(WINDOWS_X64));
+        assert_eq!(pick(&first, true, true), None);
+        assert!(first.lacks_arm64(for_windows(true, true)));
+        assert!(!first.lacks_arm64(for_windows(false, true)));
+        assert!(!full.lacks_arm64(for_windows(true, true)));
     }
 }

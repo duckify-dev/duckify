@@ -12,6 +12,8 @@
 
 mod install;
 #[cfg(windows)]
+mod machine;
+#[cfg(windows)]
 mod registry;
 mod release;
 mod verify;
@@ -274,7 +276,12 @@ impl Updater {
         if !release.newer_than(self.0.config.current)? {
             return Ok(None);
         }
-        let automatic = self.0.config.key.is_some() && release.installable() && install::possible();
+        if release.still_without_package() {
+            tracing::info!(version = %release.version, "no package for this computer yet");
+            return Ok(None);
+        }
+        let automatic =
+            self.0.config.key.is_some() && release.package().is_some() && install::possible();
         let available = Available {
             version: release.version.to_string(),
             page: release.page(),
@@ -304,11 +311,15 @@ impl Updater {
     async fn download_and_install(&self, release: &Release) -> Result<(), UpdateError> {
         let client = self.client()?;
         let key = self.0.config.key.ok_or(UpdateError::Signature)?;
-        let manifest = release.manifest(&client).await?;
-        let signature = release.signature(&client).await?;
-        let hash = verify::signed_hash(key, &manifest, &signature, &release.package_name())?;
+        let wanted = release
+            .package()
+            .ok_or_else(|| UpdateError::Answer("no package for this computer".into()))?;
+        let name = release.file_name(wanted);
+        let manifest = release.manifest(&client, wanted).await?;
+        let signature = release.signature(&client, wanted).await?;
+        let hash = verify::signed_hash(key, &manifest, &signature, &name)?;
         let package = release
-            .package(&client, |percent| self.progress(percent))
+            .download(&client, wanted, |percent| self.progress(percent))
             .await?;
         if !verify::matches(&package, &hash) {
             return Err(UpdateError::Hash);
@@ -321,7 +332,7 @@ impl Updater {
             state.status = Status::Installing(a.clone());
         }
         self.changed();
-        let (dir, name) = (self.0.config.dir.clone(), release.package_name());
+        let dir = self.0.config.dir.clone();
         let version = release.version.to_string();
         let this = self.clone();
         tokio::task::spawn_blocking(move || {

@@ -1,0 +1,145 @@
+name: Windows check
+
+# Builds the Windows packages, installs them and starts the app, on x64 and on ARM64.
+# Only for changes to the packaging, because it takes long. Publishes nothing.
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/desktop-release.yml
+      - .github/workflows/windows-*.yml
+      - packaging/windows/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    uses: ./.github/workflows/windows-package.yml
+    with:
+      arch: ${{ matrix.arch }}
+      tag: v0.0.0-check
+
+  install:
+    name: Install on ${{ matrix.arch }}
+    needs: package
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}-assets
+          path: assets
+
+      - name: Install
+        run: |
+          $setup = Get-ChildItem assets -Filter *-setup.exe
+          $p = Start-Process $setup.FullName '/VERYSILENT', '/SUPPRESSMSGBOXES', '/LOG=setup.log' -PassThru
+          $p.WaitForExit()
+          Get-Content setup.log
+          if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode)" }
+
+      - name: Check what the program was built for
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          $bytes = [IO.File]::ReadAllBytes("$env:LOCALAPPDATA\Programs\Duckify\Duckify.exe")
+          $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4)
+          $expected = @{ x64 = 0x8664; arm64 = 0xAA64 }[$env:ARCH]
+          if ($machine -ne $expected) { throw ('Built for machine {0:X}' -f $machine) }
+
+      - name: Start the app
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Duckify\Duckify.exe"
+          $p = Start-Process $app '--demo', '--verbose' -PassThru -RedirectStandardOutput out.log -RedirectStandardError err.log
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $image = [Drawing.Bitmap]::new($area.Width, $area.Height)
+          try {
+            [Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+            $image.Save("$pwd\screen.png")
+          } catch { Write-Host "No screenshot: $_" }
+          $p.Refresh()
+          Get-Content out.log, err.log
+          if ($p.HasExited) { throw "Duckify stopped with exit code $($p.ExitCode)" }
+          Write-Host "Window: '$($p.MainWindowTitle)' $($p.MainWindowHandle)"
+          if ($p.MainWindowHandle -eq 0) { throw 'Duckify has no window' }
+          Stop-Process $p
+
+      - name: Upload the screenshot
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshot-${{ matrix.arch }}
+          path: screen.png
+
+      # Spotify has it only for x64; Windows on ARM has to run it through emulation.
+      - name: Start Soloist
+        if: ${{ !cancelled() }}
+        run: |
+          Invoke-WebRequest https://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip -OutFile soloist.zip
+          Expand-Archive soloist.zip soloist
+          $program = Get-ChildItem soloist -Recurse -Filter soloist.exe
+          & $program.FullName --version
+          if ($LASTEXITCODE -ne 0) { throw "Soloist failed with exit code $LASTEXITCODE" }
+
+      - name: Uninstall
+        if: ${{ !cancelled() }}
+        run: |
+          $folder = "$env:LOCALAPPDATA\Programs\Duckify"
+          $p = Start-Process "$folder\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru
+          $p.WaitForExit()
+          Start-Sleep 5
+          if (Test-Path "$folder\Duckify.exe") { throw 'Duckify.exe is still there' }
+
+  updater:
+    name: Updater tests on ${{ matrix.runner }}, ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          # The x64 build on an ARM64 computer, where it has to find the ARM64 package.
+          - runner: windows-11-arm
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Run tests
+        run: cargo test -p duckify-update --target ${{ matrix.target }}
