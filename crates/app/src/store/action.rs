@@ -1,7 +1,8 @@
 //! Akcije: jedini način da se promeni `AppState`.
 
 use super::state::{
-    ArtistPage, CachedList, HomeShelves, KeptPage, ListSource, SessionStatus, Sleep,
+    ArtistPage, CachedList, FollowAccess, HomeShelves, KeptPage, ListSource, Loadable,
+    SessionStatus, Sleep,
 };
 use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track};
 use duckify_player::PlayerEvent;
@@ -63,6 +64,9 @@ pub enum Action {
     },
     /// The artist page as it stands now (opened, or another part of it arrived).
     ArtistPage(ArtistPage),
+    SavedAlbums(Loadable<Arc<Vec<Album>>>),
+    FollowedArtists(Loadable<Arc<Vec<Artist>>>),
+    FollowAccess(FollowAccess),
     /// The artists the user listens to the most.
     TopArtists(Arc<Vec<Artist>>),
     /// The songs the user plays the most.

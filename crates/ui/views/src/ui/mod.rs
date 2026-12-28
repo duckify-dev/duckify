@@ -4,6 +4,7 @@ pub mod about;
 pub mod artist;
 pub mod auth;
 mod autostart;
+mod collection;
 pub mod crossfade;
 mod devices;
 mod dialog;

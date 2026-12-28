@@ -1,12 +1,12 @@
 //! Ekran pretrage: pesme, albumi i plejliste, izvođači.
 
 use super::{loading_indicator, message, section_label, track_list};
-use crate::shell_vm::ShellVm;
+use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{Route, SearchItem, SearchVm};
 use duckify_app::PlayContext;
 use duckify_components::Cover;
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, px, Entity, FontWeight, Pixels, SharedString};
+use gpui::{div, prelude::*, px, Entity, FontWeight, MouseButton, Pixels, SharedString};
 
 /// Height of an artist chip.
 const ARTIST_CHIP: Pixels = px(34.);
@@ -71,9 +71,19 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                                 cover_url.clone(),
                             ),
                         };
-                        let shell = shell.clone();
+                        let (shell, menu) = (shell.clone(), shell.clone());
+                        let kind = match item {
+                            SearchItem::Album { id, .. } => Some(MenuKind::Album(id.clone())),
+                            SearchItem::Playlist { .. } => None,
+                        };
                         div()
                             .id(SharedString::from(format!("res-{key}")))
+                            .when_some(kind, |d, kind| {
+                                d.on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                                    let (kind, pos) = (kind.clone(), e.position);
+                                    menu.update(cx, |s, cx| s.open_menu(kind, pos, cx));
+                                })
+                            })
                             .flex()
                             .items_center()
                             .gap(m.space_3)
@@ -119,8 +129,13 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                     .gap(m.space_3)
                     .children(vm.artists.iter().map(|a| {
                         let (shell, id, hover) = (shell.clone(), a.id.clone(), c.card_hover);
+                        let (menu, kind) = (shell.clone(), MenuKind::Artist(a.id.clone()));
                         div()
                             .id(SharedString::from(format!("res-artist-{}", a.id)))
+                            .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                                let (kind, pos) = (kind.clone(), e.position);
+                                menu.update(cx, |s, cx| s.open_menu(kind, pos, cx));
+                            })
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
                             .on_click(move |_, _, cx| {

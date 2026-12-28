@@ -104,6 +104,9 @@ pub enum AuthError {
     /// Spotify no longer accepts the login that was in use.
     #[error("the login has expired")]
     Expired,
+    /// The browser gave access to another account than the signed-in one.
+    #[error("another account is signed in in the browser")]
+    OtherAccount,
     #[error("invalid or expired credentials")]
     InvalidCredentials,
     #[error("a Premium account is required")]
