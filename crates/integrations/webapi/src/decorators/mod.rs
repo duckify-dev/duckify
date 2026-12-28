@@ -113,6 +113,23 @@ macro_rules! delegate_ports {
                 })
                 .await
             }
+
+            async fn places(
+                &self,
+                id: &duckify_domain::PlaylistId,
+                offset: u32,
+                count: u32,
+            ) -> Result<Vec<Option<duckify_domain::TrackId>>, duckify_domain::CatalogError> {
+                self.run(true, || self.inner.places(id, offset, count))
+                    .await
+            }
+
+            async fn snapshot(
+                &self,
+                id: &duckify_domain::PlaylistId,
+            ) -> Result<Option<String>, duckify_domain::CatalogError> {
+                self.run(true, || self.inner.snapshot(id)).await
+            }
         }
 
         impl<T: duckify_domain::ports::PlaylistWriter> duckify_domain::ports::PlaylistWriter
@@ -141,6 +158,26 @@ macro_rules! delegate_ports {
                 tracks: &[duckify_domain::TrackId],
             ) -> Result<(), duckify_domain::CatalogError> {
                 self.run(true, || self.inner.remove(id, tracks)).await
+            }
+
+            async fn rename(
+                &self,
+                id: &duckify_domain::PlaylistId,
+                name: &str,
+            ) -> Result<(), duckify_domain::CatalogError> {
+                self.run(true, || self.inner.rename(id, name)).await
+            }
+
+            /// Not idempotent: a repeated move would take the song now at that place.
+            async fn reorder(
+                &self,
+                id: &duckify_domain::PlaylistId,
+                from: u32,
+                before: u32,
+                snapshot: Option<&str>,
+            ) -> Result<Option<String>, duckify_domain::CatalogError> {
+                self.run(false, || self.inner.reorder(id, from, before, snapshot))
+                    .await
             }
 
             async fn unfollow(

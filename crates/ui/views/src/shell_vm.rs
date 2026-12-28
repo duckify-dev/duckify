@@ -34,6 +34,8 @@ pub struct ShellVm {
     queue_scroll: crate::ui::queue_scroll::QueueScroll,
     /// The song that is being moved in the queue.
     queue_drag: crate::ui::queue_drag::QueueDrag,
+    /// The song that is being moved in the open playlist.
+    track_drag: crate::ui::track_drag::TrackDrag,
     /// Side panels covered by the currently open panel, newest last.
     side_panel_stack: Vec<SidePanel>,
     /// Language dropdown in Settings is open.
@@ -129,6 +131,8 @@ pub enum MenuKind {
     /// "+" in the library: new playlist or folder.
     Create,
     Playlist(PlaylistId),
+    /// The playlist gets another name, typed in place of its menu.
+    RenamePlaylist(PlaylistId, Entity<TextField>),
     /// "Delete playlist?" asked in place of the playlist menu.
     DeletePlaylist(PlaylistId),
     Folder(u64),
@@ -334,6 +338,7 @@ impl ShellVm {
             queue_open: true,
             queue_scroll: Default::default(),
             queue_drag: Default::default(),
+            track_drag: Default::default(),
             side_panel_stack: Vec::new(),
             lang_menu_open: false,
             palette_menu_open: false,
@@ -696,6 +701,10 @@ impl ShellVm {
 
     pub fn queue_drag(&self) -> &crate::ui::queue_drag::QueueDrag {
         &self.queue_drag
+    }
+
+    pub fn track_drag(&self) -> &crate::ui::track_drag::TrackDrag {
+        &self.track_drag
     }
 
     // --- navigacija ---
@@ -1500,6 +1509,74 @@ impl ShellVm {
         playlists
             .and_then(|all| all.iter().find(|p| &p.id == id))
             .is_some_and(|p| p.collaborative || p.owner.id == me.id)
+    }
+
+    /// Whether the playlist is the user's own, so they may rename it.
+    pub fn owns(&self, id: &PlaylistId) -> bool {
+        let SessionStatus::LoggedIn(me) = &self.state().session else {
+            return false;
+        };
+        let playlists = self.state().library.playlists.loaded();
+        playlists
+            .and_then(|all| all.iter().find(|p| &p.id == id))
+            .is_some_and(|p| p.owner.id == me.id)
+    }
+
+    /// Asks for another name of the playlist, in place of its menu or at `at`.
+    pub fn ask_playlist_name(
+        &mut self,
+        id: PlaylistId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = self.state.library.playlist(&id).map(|p| p.name.clone()) else {
+            return;
+        };
+        let field = cx.new(|cx| {
+            TextField::new(cx, duckify_i18n::t("menu.playlist_name"))
+                .without_icon()
+                .with_text(name)
+                .selected()
+        });
+        cx.subscribe(&field, |vm, _, e: &TextFieldEvent, cx| {
+            if let TextFieldEvent::Submitted(_) = e {
+                vm.finish_playlist_name(cx);
+            }
+        })
+        .detach();
+        field.read(cx).focus_handle(cx).focus(window, cx);
+        let position = self.menu.as_ref().map_or(at, |m| m.position);
+        self.open_menu(MenuKind::RenamePlaylist(id, field), position, cx);
+    }
+
+    /// Saves the typed name; an empty one is no name, so the field stays then.
+    pub fn finish_playlist_name(&mut self, cx: &mut Context<Self>) {
+        let Some(MenuKind::RenamePlaylist(id, field)) = self.menu.as_ref().map(|m| &m.kind) else {
+            return;
+        };
+        let name = field.read(cx).text().trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        if self
+            .state
+            .library
+            .playlist(id)
+            .is_some_and(|p| p.name != name)
+        {
+            self.app.rename_playlist(id.clone(), name);
+        }
+        self.close_menu(cx);
+    }
+
+    /// The held song was let go: it moves to where its silhouette is.
+    pub fn drop_in_playlist(&mut self, cx: &mut Context<Self>) {
+        let song = self.track_drag.release();
+        if let (Some(song), Route::Playlist(id)) = (song, self.route()) {
+            self.app.move_in_playlist(id.clone(), song);
+        }
+        cx.notify();
     }
 
     /// Turns the open playlist menu into the "Delete playlist?" question.

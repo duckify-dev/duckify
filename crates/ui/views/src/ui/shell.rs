@@ -215,8 +215,8 @@ pub struct Shell {
     /// Name field of the folder being renamed in the sidebar.
     rename_field: Option<(u64, Entity<TextField>)>,
     _rename_sub: Option<Subscription>,
-    /// Focus of the name field of an equalizer profile, while it is open.
-    eq_naming: Option<FocusHandle>,
+    /// Focus of the open name field of an equalizer profile or a playlist.
+    name_field: Option<FocusHandle>,
     /// The proxy screen, while it is open.
     proxy_form: Option<Entity<super::proxy::ProxyForm>>,
     /// Scroll of the lyrics view and the line it last scrolled to.
@@ -304,7 +304,7 @@ impl Shell {
             list_cache: None,
             rename_field: None,
             _rename_sub: None,
-            eq_naming: None,
+            name_field: None,
             proxy_form: None,
             lyrics_scroll: gpui::ScrollHandle::new(),
             lyrics_line: None,
@@ -640,15 +640,21 @@ impl Render for Shell {
             // Enter and Escape belong to the dialog, not to the search field.
             self.focus.focus(window, cx);
         }
-        let eq_naming = self.vm.read(cx).eq_naming();
-        let eq_naming = eq_naming.map(|n| n.field.read(cx).focus_handle(cx));
-        if let Some(closed) = self.eq_naming.take().filter(|_| eq_naming.is_none()) {
+        let name_field = self.vm.read(cx).eq_naming();
+        let name_field = name_field.map(|n| n.field.read(cx).focus_handle(cx));
+        let name_field = name_field.or_else(|| match &self.vm.read(cx).menu()?.kind {
+            crate::shell_vm::MenuKind::RenamePlaylist(_, field) => {
+                Some(field.read(cx).focus_handle(cx))
+            }
+            _ => None,
+        });
+        if let Some(closed) = self.name_field.take().filter(|_| name_field.is_none()) {
             // The shortcuts need the focus back, unless something else has it already.
             if closed.is_focused(window) {
                 self.focus.focus(window, cx);
             }
         }
-        self.eq_naming = eq_naming;
+        self.name_field = name_field;
         let marked = self.vm.read(cx).setup_marked();
         if marked != self.setup_scrolled {
             self.setup_scrolled = marked;
@@ -992,7 +998,14 @@ impl Render for Shell {
                     .flex_1()
                     .min_w(Pixels::ZERO)
                     .h_full()
-                    .child(track_list::render(list_vm, &self.list_state, &self.vm, &t))
+                    .child(track_list::render(
+                        list_vm,
+                        &self.list_state,
+                        &self.vm,
+                        &t,
+                        window,
+                        cx,
+                    ))
                     .into_any_element()
             }
             (None, None) => div()

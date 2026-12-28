@@ -17,6 +17,20 @@ pub trait PlaylistReader: Send + Sync {
         id: &PlaylistId,
         page: PageReq,
     ) -> impl Future<Output = Result<Page<Track>, CatalogError>> + Send;
+    /// What stands at `count` places from `offset` on, as the service counts them.
+    /// `None` is an item that [`tracks`](Self::tracks) leaves out (an episode); fewer
+    /// than `count` come back at the end of the playlist.
+    fn places(
+        &self,
+        id: &PlaylistId,
+        offset: u32,
+        count: u32,
+    ) -> impl Future<Output = Result<Vec<Option<TrackId>>, CatalogError>> + Send;
+    /// The current version of the playlist.
+    fn snapshot(
+        &self,
+        id: &PlaylistId,
+    ) -> impl Future<Output = Result<Option<String>, CatalogError>> + Send;
 }
 
 pub trait PlaylistWriter: Send + Sync {
@@ -32,6 +46,21 @@ pub trait PlaylistWriter: Send + Sync {
         id: &PlaylistId,
         tracks: &[TrackId],
     ) -> impl Future<Output = Result<(), CatalogError>> + Send;
+    fn rename(
+        &self,
+        id: &PlaylistId,
+        name: &str,
+    ) -> impl Future<Output = Result<(), CatalogError>> + Send;
+    /// Moves the item at `from` in front of the one at `before` (the number of items =
+    /// to the end). Both count from 0 over all items of version `snapshot`, also those
+    /// that are not songs. Gives the new version.
+    fn reorder(
+        &self,
+        id: &PlaylistId,
+        from: u32,
+        before: u32,
+        snapshot: Option<&str>,
+    ) -> impl Future<Output = Result<Option<String>, CatalogError>> + Send;
     /// Takes the playlist out of the user's library (Spotify's "delete": the
     /// owner unfollows it; the server keeps it for its other followers).
     fn unfollow(&self, id: &PlaylistId) -> impl Future<Output = Result<(), CatalogError>> + Send;

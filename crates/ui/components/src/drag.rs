@@ -10,13 +10,16 @@
 use crate::Cover;
 use duckify_theme::ActiveTheme;
 use gpui::{
-    canvas, div, prelude::*, px, App, Axis, Context, ElementId, FontWeight, Hitbox, HitboxBehavior,
-    Pixels, Point, ScrollHandle, SharedString, Window,
+    canvas, div, prelude::*, px, App, Axis, Bounds, Context, ElementId, FontWeight, Hitbox,
+    HitboxBehavior, ListState, Pixels, Point, ScrollHandle, SharedString, Window,
 };
 use std::time::{Duration, Instant};
 
 /// How solid the floating item is.
 const PREVIEW_OPACITY: f32 = 0.6;
+
+/// The part of the floating item, from its left, in which the pointer may hold it.
+const HELD_WITHIN: f32 = 0.8;
 
 /// Part of the accent color that fills a slot.
 const SLOT_FILL: f32 = 0.14;
@@ -97,6 +100,9 @@ impl DragPreview {
         self.width *= scale;
         self.cover_size *= scale;
         self.margin = held_at.map(|at| at * (1. - scale));
+        // Held far to the right in a row much wider than this.
+        let farthest = self.width * HELD_WITHIN;
+        self.margin.x = self.margin.x.max(held_at.x - farthest);
         self
     }
 
@@ -236,22 +242,76 @@ pub fn drag_hover(f: impl Fn(bool, &mut Window, &mut App) + 'static) -> impl Int
     .inset_0()
 }
 
+/// What a list keeps its scroll in.
+#[derive(Clone)]
+pub enum Scrolled {
+    Page(ScrollHandle),
+    /// A list that draws only the rows in view; it goes up and down.
+    Rows(ListState),
+}
+
+impl From<&ScrollHandle> for Scrolled {
+    fn from(handle: &ScrollHandle) -> Self {
+        Self::Page(handle.clone())
+    }
+}
+
+impl From<&ListState> for Scrolled {
+    fn from(state: &ListState) -> Self {
+        Self::Rows(state.clone())
+    }
+}
+
+impl Scrolled {
+    fn bounds(&self) -> Bounds<Pixels> {
+        match self {
+            Self::Page(handle) => handle.bounds(),
+            Self::Rows(state) => state.viewport_bounds(),
+        }
+    }
+
+    /// Goes on by `by` along `axis`. `false` = it is at its end already.
+    fn scroll(&self, by: Pixels, axis: Axis) -> bool {
+        match self {
+            Self::Page(handle) => {
+                let (old, max) = (handle.offset(), handle.max_offset());
+                let mut new = old;
+                match axis {
+                    Axis::Horizontal => new.x = (old.x - by).clamp(-max.x, Pixels::ZERO),
+                    Axis::Vertical => new.y = (old.y - by).clamp(-max.y, Pixels::ZERO),
+                }
+                handle.set_offset(new);
+                new != old
+            }
+            Self::Rows(state) => {
+                let at = || {
+                    let top = state.logical_scroll_top();
+                    (top.item_ix, top.offset_in_item)
+                };
+                let old = at();
+                state.scroll_by(by);
+                at() != old
+            }
+        }
+    }
+}
+
 /// Scrolls a list while an item is dragged near its edges. Lies over the list,
 /// next to it in a `relative` parent. Show it only during the list's own drag.
 #[derive(IntoElement)]
 pub struct DragScroll {
     id: ElementId,
-    handle: ScrollHandle,
+    list: Scrolled,
     axis: Axis,
     end_inset: Pixels,
 }
 
 impl DragScroll {
-    /// `handle` is the one the list tracks its scroll with.
-    pub fn new(id: impl Into<ElementId>, handle: &ScrollHandle, axis: Axis) -> Self {
+    /// `list` is what the list tracks its scroll with.
+    pub fn new(id: impl Into<ElementId>, list: impl Into<Scrolled>, axis: Axis) -> Self {
         Self {
             id: id.into(),
-            handle: handle.clone(),
+            list: list.into(),
             axis,
             end_inset: Pixels::ZERO,
         }
@@ -267,9 +327,9 @@ impl DragScroll {
 impl RenderOnce for DragScroll {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let last_step = window.use_keyed_state(self.id, cx, |_, _| None::<Instant>);
-        let (handle, axis, end_inset) = (self.handle, self.axis, self.end_inset);
+        let (list, axis, end_inset) = (self.list, self.axis, self.end_inset);
         drag_hover(move |over, window, _| {
-            let (pointer, bounds) = (window.mouse_position(), handle.bounds());
+            let (pointer, bounds) = (window.mouse_position(), list.bounds());
             let (at, start, end) = match axis {
                 Axis::Horizontal => (pointer.x, bounds.left(), bounds.right()),
                 Axis::Vertical => (pointer.y, bounds.top(), bounds.bottom()),
@@ -278,7 +338,7 @@ impl RenderOnce for DragScroll {
             if !over || speed == 0. {
                 return;
             }
-            let (handle, last_step) = (handle.clone(), last_step.clone());
+            let (list, last_step) = (list.clone(), last_step.clone());
             window.on_next_frame(move |window, cx| {
                 let now = Instant::now();
                 let passed = last_step
@@ -287,14 +347,7 @@ impl RenderOnce for DragScroll {
                     .filter(|passed| *passed < STEP_PAUSE)
                     .unwrap_or(Duration::from_millis(16));
                 let by = px(speed * passed.as_secs_f32());
-                let (old, max) = (handle.offset(), handle.max_offset());
-                let mut new = old;
-                match axis {
-                    Axis::Horizontal => new.x = (old.x - by).clamp(-max.x, Pixels::ZERO),
-                    Axis::Vertical => new.y = (old.y - by).clamp(-max.y, Pixels::ZERO),
-                }
-                if new != old {
-                    handle.set_offset(new);
+                if list.scroll(by, axis) {
                     window.refresh();
                 }
             });

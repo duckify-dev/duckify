@@ -101,6 +101,8 @@ remove_confirm = "Ukloniti „{name}“ iz biblioteke?"
 delete = "Obriši"
 remove = "Ukloni"
 cancel = "Otkaži"
+save = "Sačuvaj"
+playlist_name = "Ime plejliste"
 
 [queue]
 title = "Red čekanja"
@@ -328,6 +330,9 @@ added_to_playlist = "Dodato u {name}"
 playlist_created = "Napravljena plejlista {name}"
 playlist_deleted = "Plejlista {name} je uklonjena iz biblioteke"
 action_delete_playlist = "Brisanje plejliste"
+action_rename_playlist = "Promena imena plejliste"
+action_reorder_playlist = "Promena redosleda"
+playlist_changed = "Plejlista je u međuvremenu promenjena, pa pesma nije premeštena. Probaj ponovo."
 liked = "Dodato u omiljene pesme"
 unliked = "Uklonjeno iz omiljenih pesama"
 

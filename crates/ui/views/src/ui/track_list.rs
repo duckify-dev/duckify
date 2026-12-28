@@ -1,15 +1,20 @@
 //! Ekran liste pesama: zaglavlje sa omotom i dugmićima, zatim redovi.
 
+use super::track_drag::{song_in_row, DraggedTrack};
 use super::{links, loading_indicator, message};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::TrackListVm;
 use duckify_app::PlayContext;
 use duckify_components::{
-    columns, Cover, IconButton, IconName, PillButton, PillStyle, TrackRow, TrackRowData,
+    columns, Cover, DragPreview, DragScroll, DropSlot, IconButton, IconName, PillButton, PillStyle,
+    TrackRow, TrackRowData,
 };
 use duckify_domain::Track;
 use duckify_theme::Theme;
-use gpui::{div, list, prelude::*, px, AnyElement, Div, Entity, FontWeight, ListState, Pixels};
+use gpui::{
+    div, list, prelude::*, px, AnyElement, App, Axis, Div, Entity, FontWeight, ListState,
+    MouseButton, Pixels, Window,
+};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -125,7 +130,7 @@ pub fn rows(
 }
 
 /// Gornji deo ekrana: veliki omot, naslov, Pusti / Nasumično.
-fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
+fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
 
     let (s_play, s_shuffle) = (shell.clone(), shell.clone());
@@ -135,7 +140,8 @@ fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
         PlayContext::Playlist(p) => Some(p.clone()),
         _ => None,
     };
-    let s_menu = shell.clone();
+    let own = playlist.clone().filter(|id| shell.read(cx).owns(id));
+    let (s_menu, s_name) = (shell.clone(), shell.clone());
     let cover_radius = m.radius_inner;
     let cover: gpui::AnyElement = if vm.context == PlayContext::SavedTracks {
         div()
@@ -212,10 +218,19 @@ fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
                 )
                 .child(
                     div()
+                        .id("list-title")
                         .text_size(m.text_display)
                         .font_weight(FontWeight::BOLD)
                         .text_color(c.text)
                         .truncate()
+                        .when_some(own, |d, id| {
+                            d.cursor_pointer().on_click(move |e, w, cx| {
+                                // The window would take the focus from the name field.
+                                cx.stop_propagation();
+                                let (id, at) = (id.clone(), e.position());
+                                s_name.update(cx, |s, cx| s.ask_playlist_name(id, at, w, cx));
+                            })
+                        })
                         .child(vm.title.clone()),
                 )
                 .when(!vm.artists.is_empty(), |d| {
@@ -291,10 +306,18 @@ pub fn render(
     state: &ListState,
     shell: &Entity<ShellVm>,
     t: &Theme,
+    window: &mut Window,
+    cx: &App,
 ) -> impl IntoElement {
     let m = t.metrics.clone();
     let (shell, t) = (shell.clone(), t.clone());
-    list(state.clone(), move |i, _, cx| {
+    let drag = shell.read(cx).track_drag().clone();
+    let held = drag.update(&vm, state, m.bar_clearance(), window, cx);
+    // Places in an older copy of the list say nothing about the playlist.
+    let movable = !vm.refreshing
+        && matches!(&vm.context, PlayContext::Playlist(id) if shell.read(cx).can_edit(id));
+    let (drop_shell, drop_out_shell) = (shell.clone(), shell.clone());
+    let rows = list(state.clone(), move |i, _, cx| {
         let m = &t.metrics;
         if i == 0 {
             let below = if vm.error.is_some() {
@@ -314,7 +337,7 @@ pub fn render(
             // Blok (ne flex) kao i omotač reda: deca se rastežu do pune širine.
             return div()
                 .w_full()
-                .child(hero(&vm, &shell, &t).w_full())
+                .child(hero(&vm, &shell, &t, cx).w_full())
                 .child(
                     // Top of the rounded card that holds the rows.
                     div().w_full().px(m.space_6).pt(m.space_4).child(
@@ -341,32 +364,85 @@ pub fn render(
         {
             shell.read(cx).app().load_more(src.clone());
         }
-        match vm.rows.get(row) {
-            Some(data) => {
-                let last = row + 1 == vm.rows.len();
+        if row >= vm.rows.len() {
+            return div().into_any_element();
+        }
+        let last = row + 1 == vm.rows.len();
+        let content = match song_in_row(row, held.as_ref()) {
+            Some(i) => {
+                let Some(data) = vm.rows.get(i) else {
+                    return div().into_any_element();
+                };
+                // Songs count from where they stand now.
+                let mut data = data.clone();
+                data.number = row + 1;
+                let line = track_row("track", i, &data, &vm.tracks, &vm.context, &shell);
+                if movable {
+                    grabbed(i, line, &data, &vm, &shell, &t).into_any_element()
+                } else {
+                    line.into_any_element()
+                }
+            }
+            None => DropSlot::new(None, Some(m.row_height), m.radius_lg).into_any_element(),
+        };
+        div()
+            .w_full()
+            .px(m.space_6)
+            .child(
                 div()
                     .w_full()
-                    .px(m.space_6)
-                    .child(
-                        div()
-                            .w_full()
-                            .px(m.space_4)
-                            .bg(t.colors.card)
-                            .when(last, |d| d.rounded_b(m.radius_xl).pb(m.space_4))
-                            .child(track_row(
-                                "track",
-                                row,
-                                data,
-                                &vm.tracks,
-                                &vm.context,
-                                &shell,
-                            )),
-                    )
-                    .into_any_element()
-            }
-            None => div().into_any_element(),
-        }
+                    .px(m.space_4)
+                    .bg(t.colors.card)
+                    .when(last, |d| d.rounded_b(m.radius_xl).pb(m.space_4))
+                    .child(content),
+            )
+            .into_any_element()
     })
     .size_full()
-    .pb(m.bar_clearance())
+    .pb(m.bar_clearance());
+    div()
+        .relative()
+        .size_full()
+        // Let go anywhere: the song lands where the silhouette is.
+        .capture_any_mouse_up(move |e, _, cx| {
+            if e.button == MouseButton::Left && held.is_some() {
+                drop_shell.update(cx, |s, cx| s.drop_in_playlist(cx));
+            }
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+            if held.is_some() {
+                drop_out_shell.update(cx, |s, cx| s.drop_in_playlist(cx));
+            }
+        })
+        .child(rows)
+        .when(held.is_some_and(|h| !h.dropped), |d| {
+            d.child(
+                DragScroll::new("track-drag-scroll", state, Axis::Vertical)
+                    .end_inset(m.bar_clearance()),
+            )
+        })
+}
+
+/// The whole row can be grabbed, also by its cover or title.
+fn grabbed(
+    index: usize,
+    row: TrackRow,
+    data: &TrackRowData,
+    vm: &Rc<TrackListVm>,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> impl IntoElement {
+    let (shell, vm, data) = (shell.clone(), vm.clone(), data.clone());
+    let (width, cover) = (t.metrics.queue_width, t.metrics.row_cover);
+    div()
+        .id(("track-grab", index))
+        .on_drag(DraggedTrack, move |_, held_at, _, cx| {
+            shell.read(cx).track_drag().grab(index, &vm);
+            let preview = DragPreview::row(data.title.clone(), width, cover)
+                .cover(data.cover_seed.clone(), data.cover_url.clone())
+                .subtitle(data.artist.clone())
+                .scaled(0.8, held_at);
+            cx.new(|_| preview)
+        })
+        .child(row)
 }

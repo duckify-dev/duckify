@@ -289,6 +289,12 @@ struct PagingDto<T> {
 }
 
 #[derive(Deserialize)]
+struct SnapshotDto {
+    #[serde(default)]
+    snapshot_id: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct PlaylistItemDto {
     /// Nova polja (feb 2026): `item`; staro: `track`.
     #[serde(default)]
@@ -543,6 +549,20 @@ pub(crate) fn playlist_items(body: &str, req: PageReq) -> Result<Page<Track>, Ca
     Ok(map_page(dto, req, |i| {
         i.item.or(i.track).and_then(|t| map_track(t, None))
     }))
+}
+
+/// `GET /playlists/{id}/items`, with a place for every item.
+pub(crate) fn playlist_places(body: &str) -> Result<Vec<Option<TrackId>>, CatalogError> {
+    let dto: PagingDto<PlaylistItemDto> = parse(body)?;
+    let song = |i: PlaylistItemDto| i.item.or(i.track).and_then(|t| map_track(t, None));
+    let places = dto.items.into_iter();
+    Ok(places.map(|i| i.and_then(song).map(|t| t.id)).collect())
+}
+
+/// `snapshot_id`, which also comes back after every change of a playlist.
+pub(crate) fn snapshot(body: &str) -> Result<Option<String>, CatalogError> {
+    let dto: SnapshotDto = parse(body)?;
+    Ok(dto.snapshot_id)
 }
 
 /// `GET /me/tracks`.

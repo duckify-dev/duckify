@@ -3,7 +3,7 @@
 //! Sve metode su neblokirajuće i mogu da se zovu iz bilo koje niti (i iz GPUI-ja).
 
 use crate::bus::EventBus;
-use crate::services::{ArtistRequest, ClearHook, LibraryRequest, SessionRequest};
+use crate::services::{ArtistRequest, ClearHook, LibraryRequest, PlaylistMove, SessionRequest};
 use crate::store::{Action, AppState, KeptPage, SleepTimer};
 use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
@@ -354,6 +354,15 @@ impl AppHandle {
 
     pub fn delete_playlist(&self, playlist: PlaylistId) {
         self.lib(LibraryRequest::DeletePlaylist(playlist));
+    }
+
+    pub fn rename_playlist(&self, playlist: PlaylistId, name: String) {
+        self.lib(LibraryRequest::RenamePlaylist { playlist, name });
+    }
+
+    /// Moves a song of the open playlist to another place in it.
+    pub fn move_in_playlist(&self, playlist: PlaylistId, song: PlaylistMove) {
+        self.lib(LibraryRequest::MoveInPlaylist { playlist, song });
     }
 
     pub fn remove_from_playlist(&self, playlist: PlaylistId, tracks: Vec<TrackId>) {

@@ -281,6 +281,40 @@ async fn playlist_writes_are_chunked_with_correct_bodies() {
 }
 
 #[tokio::test]
+async fn playlist_is_renamed_and_reordered() {
+    let id = PlaylistId::new("3cEYpjA9oz9GiPac4AsH4n");
+    let path = format!("playlists/{id}");
+    let items = format!("{path}/items");
+    let http = FakeHttp::default()
+        .route(Method::Put, &path, ok(""))
+        .route(Method::Get, &path, ok(r#"{"snapshot_id":"s1"}"#))
+        .route(Method::Get, &items, ok(fixture("playlist_items.json")))
+        .route(Method::Put, &items, ok(r#"{"snapshot_id":"s2"}"#));
+    let api = catalog(&http);
+
+    api.rename(&id, "Novo \"ime\"").await.unwrap();
+    assert_eq!(api.snapshot(&id).await.unwrap().as_deref(), Some("s1"));
+    let places = api.places(&id, 40, 5).await.unwrap();
+    let new = api.reorder(&id, 7, 3, Some("s1")).await.unwrap();
+    assert_eq!(new.as_deref(), Some("s2"));
+
+    let reqs = http.requests();
+    let body = |i: usize| -> serde_json::Value {
+        serde_json::from_str(reqs[i].body.as_ref().unwrap()).unwrap()
+    };
+    assert_eq!(body(0), serde_json::json!({ "name": "Novo \"ime\"" }));
+    assert_eq!(query_of(&reqs[1])["fields"], "snapshot_id");
+    let query = query_of(&reqs[2]);
+    assert_eq!((&*query["offset"], &*query["limit"]), ("40", "5"));
+    assert_eq!(places.len(), 5, "every item keeps its place");
+    assert_eq!(places.iter().flatten().count(), 3, "null and an episode");
+    let expected = serde_json::json!({
+        "range_start": 7, "insert_before": 3, "range_length": 1, "snapshot_id": "s1"
+    });
+    assert_eq!(body(3), expected);
+}
+
+#[tokio::test]
 async fn saved_tracks_use_library_endpoints() {
     let http = FakeHttp::default()
         .route(Method::Get, "me/tracks", ok(fixture("saved_tracks.json")))

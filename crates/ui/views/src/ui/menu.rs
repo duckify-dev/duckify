@@ -4,7 +4,7 @@
 use crate::shell_vm::{Menu, MenuKind, ShellVm};
 use crate::vm::Route;
 use duckify_app::QueueLocation;
-use duckify_components::{Icon, IconName};
+use duckify_components::{Icon, IconName, TextField};
 use duckify_theme::Theme;
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, Anchor, Animation, AnimationExt, AnyElement,
@@ -64,6 +64,7 @@ enum Entry {
     Item(Item),
     Separator,
     Note(String),
+    Field(Entity<TextField>),
 }
 
 fn t(key: &str) -> String {
@@ -155,7 +156,18 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             }
             {
                 let (s, id) = (s.clone(), id.clone());
-                let own = owns_playlist(vm, &id);
+                let own = vm.owns(&id);
+                if own {
+                    let (s, id) = (s.clone(), id.clone());
+                    out.push(Entry::Item(
+                        Item::new(t("sidebar.rename"), move |w, cx| {
+                            let at = w.mouse_position();
+                            s.update(cx, |s, cx| s.ask_playlist_name(id.clone(), at, w, cx))
+                        })
+                        .icon(IconName::Pencil)
+                        .keep(),
+                    ));
+                }
                 out.push(Entry::Item(
                     Item::new(
                         t(if own {
@@ -172,6 +184,22 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             }
             out
         }
+        MenuKind::RenamePlaylist(_, field) => {
+            let s2 = s.clone();
+            vec![
+                Entry::Field(field.clone()),
+                Entry::Item(
+                    Item::new(t("menu.save"), move |_, cx| {
+                        s.update(cx, |s, cx| s.finish_playlist_name(cx))
+                    })
+                    .icon(IconName::Pencil)
+                    .keep(),
+                ),
+                Entry::Item(Item::new(t("menu.cancel"), move |_, cx| {
+                    s2.update(cx, |s, cx| s.close_menu(cx))
+                })),
+            ]
+        }
         MenuKind::DeletePlaylist(id) => {
             let name = vm
                 .state()
@@ -180,7 +208,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                 .loaded()
                 .and_then(|ps| ps.iter().find(|p| &p.id == id))
                 .map_or_else(|| id.to_string(), |p| p.name.clone());
-            let own = owns_playlist(vm, id);
+            let own = vm.owns(id);
             let question = if own {
                 duckify_i18n::tf("menu.delete_confirm", &[("name", &name)])
             } else {
@@ -437,18 +465,6 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
 }
 
 /// Whether the signed-in user owns the playlist (Delete vs Remove from library).
-fn owns_playlist(vm: &ShellVm, id: &duckify_domain::PlaylistId) -> bool {
-    let duckify_app::SessionStatus::LoggedIn(u) = &vm.state().session else {
-        return false;
-    };
-    vm.state()
-        .library
-        .playlists
-        .loaded()
-        .and_then(|ps| ps.iter().find(|p| &p.id == id))
-        .is_some_and(|p| p.owner.id == u.id)
-}
-
 /// The open menu, drawn above everything at the click position.
 /// `closing`: `None` while open (it pops in once), or how far the fade-out
 /// after closing has gone, 0..=1.
@@ -478,6 +494,21 @@ pub fn render(
                 .text_color(c.text_muted)
                 .child(text)
                 .into_any_element(),
+            Entry::Field(field) => {
+                let close = shell.clone();
+                div()
+                    .w(px(300.))
+                    .p(m.space_1)
+                    // The field itself would only clear the text.
+                    .capture_key_down(move |e, _, cx| {
+                        if e.keystroke.key == "escape" {
+                            cx.stop_propagation();
+                            close.update(cx, |s, cx| s.close_menu(cx));
+                        }
+                    })
+                    .child(field)
+                    .into_any_element()
+            }
             Entry::Item(item) => {
                 let pick = item.pick.clone();
                 let keep = item.keep;

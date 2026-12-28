@@ -21,6 +21,7 @@ pub use app::{App, AppBuilder, Catalog};
 pub use bus::EventBus;
 pub use error::AppError;
 pub use handle::AppHandle;
+pub use services::PlaylistMove;
 pub use store::{
     reduce, Action, AppState, ArtistPage, KeptPage, ListSource, Loadable, Notice, PlaybackState,
     PlaybackStatus, Refusal, SearchState, SessionStatus, Sleep, SleepTimer, TrackList,

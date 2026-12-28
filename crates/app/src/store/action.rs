@@ -41,6 +41,15 @@ pub enum Action {
         source: ListSource,
         tracks: Vec<duckify_domain::TrackId>,
     },
+    /// Songs of a list stand in another order (the open list takes it over).
+    TracksReordered {
+        source: ListSource,
+        tracks: std::sync::Arc<Vec<Track>>,
+    },
+    PlaylistRenamed {
+        id: duckify_domain::PlaylistId,
+        name: String,
+    },
     /// A playlist the user just created (shown at the top of the library).
     PlaylistCreated(Playlist),
     /// A playlist taken out of the library (gone from the sidebar and Home).

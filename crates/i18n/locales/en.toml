@@ -100,6 +100,8 @@ remove_confirm = "Remove “{name}” from your library?"
 delete = "Delete"
 remove = "Remove"
 cancel = "Cancel"
+save = "Save"
+playlist_name = "Playlist name"
 
 [queue]
 title = "Queue"
@@ -327,6 +329,9 @@ added_to_playlist = "Added to {name}"
 playlist_created = "Created {name}"
 playlist_deleted = "Removed {name} from your library"
 action_delete_playlist = "Deleting the playlist"
+action_rename_playlist = "Renaming the playlist"
+action_reorder_playlist = "Changing the order"
+playlist_changed = "The playlist changed in the meantime, so the song was not moved. Try again."
 liked = "Added to Liked Songs"
 unliked = "Removed from Liked Songs"
 

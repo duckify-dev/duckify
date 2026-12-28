@@ -23,6 +23,8 @@ pub struct TrackListVm {
     pub tracks: Arc<Vec<Track>>,
     pub context: PlayContext,
     pub loading: bool,
+    /// An older copy is shown until the list arrives.
+    pub refreshing: bool,
     pub error: Option<String>,
     /// More pages on the server: the next one loads when the user scrolls near the end.
     pub more: Option<ListSource>,
@@ -116,6 +118,7 @@ impl TrackListVm {
                 tracks: Arc::default(),
                 context,
                 loading: true,
+                refreshing: false,
                 error: None,
                 more: None,
             });
@@ -161,6 +164,7 @@ impl TrackListVm {
             tracks: list.tracks.clone(),
             context,
             loading: !list.complete && list.tracks.is_empty(),
+            refreshing: list.refreshing,
             error: list.error.clone(),
             more: (!list.complete && !list.tracks.is_empty() && list.error.is_none())
                 .then(|| list.source.clone()),
