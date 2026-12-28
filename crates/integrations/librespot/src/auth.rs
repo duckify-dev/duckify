@@ -6,6 +6,7 @@ use crate::session::SessionManager;
 use crate::token::{to_access_token, TokenManager};
 use duckify_domain::ports::{AccessToken, AuthObserver, AuthProvider, AuthState};
 use duckify_domain::{AuthError, UserId, UserProfile};
+use librespot_oauth::OAuthToken;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -152,6 +153,15 @@ impl LibrespotAuth {
         self.tokens.clear().await.and(web)
     }
 
+    /// The login that Web API requests go through.
+    async fn web_api_tokens(&self) -> Result<&Arc<TokenManager>, AuthError> {
+        let access = decided(&self.web_access).await?;
+        Ok(match &self.web_tokens {
+            Some(web) if access == WebAccess::OwnApp => web,
+            _ => &self.tokens,
+        })
+    }
+
     fn set(&self, s: AuthState) {
         if let Ok(mut g) = self.state.lock() {
             *g = s;
@@ -239,6 +249,17 @@ impl AuthProvider for LibrespotAuth {
         result
     }
 
+    async fn allow_following(&self) -> Result<(), AuthError> {
+        let AuthState::LoggedIn(user) = self.state() else {
+            return Err(AuthError::Expired);
+        };
+        let tokens = self.web_api_tokens().await?;
+        let check = |token: OAuthToken| async move {
+            same_account(probe(&token.access_token, tokens.proxy()).await, &user.id)
+        };
+        tokens.ask_again(check).await
+    }
+
     async fn logout(&self) -> Result<(), AuthError> {
         self.sessions.shutdown();
         self.web_access.send_replace(WebAccess::Closed);
@@ -247,11 +268,7 @@ impl AuthProvider for LibrespotAuth {
     }
 
     async fn access_token(&self) -> Result<AccessToken, AuthError> {
-        let access = decided(&self.web_access).await?;
-        let tokens = match &self.web_tokens {
-            Some(web) if access == WebAccess::OwnApp => web,
-            _ => &self.tokens,
-        };
+        let tokens = self.web_api_tokens().await?;
         tokens.valid().await.map(|t| to_access_token(&t))
     }
 }
@@ -270,6 +287,17 @@ fn account(body: &[u8]) -> Option<Account> {
         id: text("id")?,
         name: text("display_name"),
     })
+}
+
+/// Whether a login just given in the browser is the signed-in user's. One that cannot
+/// be checked is not taken: it would replace the saved login, maybe with a stranger's.
+fn same_account(probed: Option<(u16, Option<Account>)>, user: &UserId) -> Result<(), AuthError> {
+    match probed {
+        Some((_, Some(account))) if account.id == user.as_str() => Ok(()),
+        Some((_, Some(_))) => Err(AuthError::OtherAccount),
+        Some((status, None)) => Err(AuthError::Other(format!("Spotify answered {status}"))),
+        None => Err(AuthError::Network("no answer from Spotify".into())),
+    }
 }
 
 /// HTTP status and, when available, the account from `GET /v1/me`.
@@ -310,6 +338,19 @@ mod tests {
         let nameless = account(br#"{"id":"u1","display_name":null}"#).unwrap();
         assert_eq!(nameless.name, None);
         assert_eq!(account(b"{}"), None);
+    }
+
+    #[test]
+    fn only_a_checked_login_of_the_same_user_is_taken() {
+        let me = UserId::new("me");
+        let of = |id: &str| {
+            let (id, name) = (id.to_owned(), None);
+            Some((200, Some(Account { id, name })))
+        };
+        assert_eq!(same_account(of("me"), &me), Ok(()));
+        assert_eq!(same_account(of("you"), &me), Err(AuthError::OtherAccount));
+        assert!(same_account(Some((429, None)), &me).is_err());
+        assert!(same_account(None, &me).is_err());
     }
 
     /// Regression: the first request at startup went out with the shared playback

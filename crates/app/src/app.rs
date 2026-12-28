@@ -4,12 +4,12 @@ use crate::bus::EventBus;
 use crate::error::AppError;
 use crate::handle::AppHandle;
 use crate::services::{
-    ArtistService, AutoplayService, ClearHook, HomeService, LibraryService, ListCache,
-    PlayerService, SearchService, SessionService, SleepService,
+    ArtistService, AutoplayService, ClearHook, CollectionService, HomeService, LibraryService,
+    ListCache, PlayerService, SearchService, SessionService, SleepService,
 };
 use crate::store::spawn_store;
 use duckify_domain::ports::{
-    AlbumReader, ArtistReader, AudioCapture, AudioSink, AuthProvider, CatalogSearch,
+    AlbumReader, ArtistReader, AudioCapture, AudioSink, AuthProvider, CatalogSearch, Collection,
     ConnectDevices, KeyValueStore, PersonalPlaylists, PlaylistReader, PlaylistWriter,
     Recommendations, RemotePlayer, SavedTracks, TopItems, TrackReader, TrackSource,
 };
@@ -28,6 +28,7 @@ pub trait Catalog:
     + PlaylistReader
     + PlaylistWriter
     + SavedTracks
+    + Collection
     + TopItems
     + ConnectDevices
     + 'static
@@ -42,6 +43,7 @@ impl<T> Catalog for T where
         + PlaylistReader
         + PlaylistWriter
         + SavedTracks
+        + Collection
         + TopItems
         + ConnectDevices
         + 'static
@@ -143,6 +145,7 @@ where
         let (search_tx, search_rx) = mpsc::unbounded_channel();
         let (library_tx, library_rx) = mpsc::unbounded_channel();
         let (artist_tx, artist_rx) = mpsc::unbounded_channel();
+        let (collection_tx, collection_rx) = mpsc::unbounded_channel();
         let (session_tx, session_rx) = mpsc::unbounded_channel();
         let (sleep_tx, sleep_rx) = mpsc::unbounded_channel();
 
@@ -199,6 +202,15 @@ where
                 .run(),
             ),
             tokio::spawn(
+                CollectionService::new(
+                    collection_rx,
+                    self.catalog.clone(),
+                    bus.clone(),
+                    self.store.clone(),
+                )
+                .run(),
+            ),
+            tokio::spawn(
                 HomeService::new(
                     self.catalog.clone(),
                     self.personal,
@@ -223,6 +235,7 @@ where
             search: search_tx,
             library: library_tx,
             artist: artist_tx,
+            collection: collection_tx,
             session: session_tx,
             sleep: sleep_tx,
             state,

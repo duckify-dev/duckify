@@ -160,6 +160,8 @@ struct ListKey {
     title: Option<String>,
     /// The album's artists, year and kind are known.
     album: bool,
+    /// The album is in the library.
+    saved: bool,
     /// Ime i omot plejliste iz biblioteke.
     playlist: Option<(String, Option<String>)>,
     current: Option<TrackId>,
@@ -186,6 +188,7 @@ impl ListKey {
             refreshing: open.is_some_and(|l| l.refreshing),
             title: open.and_then(|l| l.title.clone()),
             album: open.is_some_and(|l| l.album.is_some()),
+            saved: matches!(route, Route::Album(id) if s.library.has_album(id)),
             playlist,
             current: s.playback.track.clone(),
         }

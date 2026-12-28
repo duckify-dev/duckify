@@ -1,6 +1,6 @@
 //! Login and logout dialogs: which one is due and what it says.
 
-use duckify_app::{AppState, SessionStatus};
+use duckify_app::{AppState, FollowAccess, SessionStatus};
 use duckify_domain::AuthError;
 use duckify_i18n::{t, tf};
 
@@ -38,6 +38,9 @@ pub enum AuthAction {
     CopyLink(String),
     Logout,
     Close,
+    /// Opens the browser, so that the user can allow following artists.
+    AllowFollowing,
+    RefuseFollowing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +63,56 @@ pub struct AuthDialogVm {
 }
 
 impl AuthDialogVm {
+    /// The question about following artists, for a login that does not allow it yet.
+    pub fn for_following(access: &FollowAccess, link_copied: bool) -> Option<Self> {
+        let refuse = |label| (t(label), AuthAction::RefuseFollowing);
+        Some(match access {
+            FollowAccess::Unknown | FollowAccess::Allowed | FollowAccess::Needed => return None,
+            FollowAccess::Asking => Self {
+                tone: AuthTone::Question,
+                title: t("follow.ask"),
+                text: t("follow.ask_hint"),
+                cancel: refuse("follow.not_now"),
+                extra: None,
+                primary: (t("follow.allow"), AuthAction::AllowFollowing),
+            },
+            FollowAccess::Waiting(prompt) => {
+                let failed = prompt.as_ref().is_some_and(|p| p.open_failed);
+                let (tone, title, text) = if failed {
+                    (AuthTone::Warning, "auth.no_browser", "auth.no_browser_hint")
+                } else {
+                    (AuthTone::Waiting, "follow.browser", "follow.browser_hint")
+                };
+                Self {
+                    tone,
+                    title: t(title),
+                    text: t(text),
+                    cancel: refuse("auth.cancel"),
+                    extra: prompt.as_ref().map(|p| copy_link(&p.url, link_copied)),
+                    primary: (
+                        t(if failed {
+                            "auth.retry"
+                        } else {
+                            "auth.open_again"
+                        }),
+                        AuthAction::ReopenBrowser,
+                    ),
+                }
+            }
+            FollowAccess::Failed(e) => Self {
+                tone: AuthTone::Warning,
+                title: t("follow.failed"),
+                text: match e {
+                    AuthError::Denied => t("follow.denied_hint"),
+                    e => failure_text(e),
+                },
+                cancel: refuse("auth.close"),
+                extra: None,
+                primary: (t("auth.retry"), AuthAction::AllowFollowing),
+            },
+        })
+    }
+
     /// `None` when the session has moved on from what `dialog` is about.
     pub fn from_state(dialog: AuthDialog, s: &AppState, link_copied: bool) -> Option<Self> {
         Some(match (dialog, &s.session) {
@@ -76,14 +129,7 @@ impl AuthDialogVm {
                     title: t(title),
                     text: t(text),
                     cancel: (t("auth.cancel"), AuthAction::CancelLogin),
-                    extra: Some((
-                        t(if link_copied {
-                            "auth.link_copied"
-                        } else {
-                            "auth.copy_link"
-                        }),
-                        AuthAction::CopyLink(p.url.clone()),
-                    )),
+                    extra: Some(copy_link(&p.url, link_copied)),
                     primary: (
                         t(if p.open_failed {
                             "auth.retry"
@@ -127,6 +173,15 @@ impl AuthDialogVm {
     }
 }
 
+fn copy_link(url: &str, copied: bool) -> (String, AuthAction) {
+    let label = if copied {
+        "auth.link_copied"
+    } else {
+        "auth.copy_link"
+    };
+    (t(label), AuthAction::CopyLink(url.to_owned()))
+}
+
 /// One line about a failed login (dialog title and the account row in Settings).
 pub fn failure_title(e: &AuthError) -> String {
     t(match e {
@@ -136,7 +191,10 @@ pub fn failure_title(e: &AuthError) -> String {
         AuthError::Expired => "auth.expired",
         AuthError::PremiumRequired => "auth.premium",
         AuthError::Network(_) => "auth.offline",
-        AuthError::Cancelled | AuthError::InvalidCredentials | AuthError::Other(_) => "auth.failed",
+        AuthError::Cancelled
+        | AuthError::OtherAccount
+        | AuthError::InvalidCredentials
+        | AuthError::Other(_) => "auth.failed",
     })
 }
 
@@ -148,6 +206,7 @@ fn failure_text(e: &AuthError) -> String {
         AuthError::Expired => t("auth.expired_hint"),
         AuthError::PremiumRequired => t("auth.premium_hint"),
         AuthError::Network(_) => t("auth.offline_hint"),
+        AuthError::OtherAccount => t("follow.other_account_hint"),
         AuthError::Cancelled | AuthError::InvalidCredentials => t("auth.rejected_hint"),
         AuthError::Other(e) => tf("auth.failed_hint", &[("error", e)]),
     }
@@ -189,6 +248,7 @@ mod tests {
             AuthError::PortBusy(8898),
             AuthError::Expired,
             AuthError::InvalidCredentials,
+            AuthError::OtherAccount,
             AuthError::PremiumRequired,
             AuthError::Network("dns".into()),
             AuthError::Other("odd".into()),
@@ -219,6 +279,32 @@ mod tests {
         assert_eq!(v.primary.1, AuthAction::ReopenBrowser);
         assert_eq!(v.extra.unwrap().1, AuthAction::CopyLink("http://x".into()));
         assert_eq!(prompt(true).tone, AuthTone::Warning);
+    }
+
+    #[test]
+    fn following_is_asked_for_and_can_be_refused_at_any_step() {
+        let prompt = BrowserPrompt {
+            url: "http://x".into(),
+            open_failed: false,
+            second_step: false,
+        };
+        let steps = [
+            FollowAccess::Asking,
+            FollowAccess::Waiting(None),
+            FollowAccess::Waiting(Some(prompt)),
+            FollowAccess::Failed(AuthError::Denied),
+            FollowAccess::Failed(AuthError::OtherAccount),
+        ];
+        for step in steps {
+            let v = AuthDialogVm::for_following(&step, false).expect("has a dialog");
+            assert_eq!(v.cancel.1, AuthAction::RefuseFollowing);
+            for s in [&v.title, &v.text, &v.primary.0, &v.cancel.0] {
+                assert!(!s.starts_with("auth.") && !s.starts_with("follow."), "{s}");
+            }
+        }
+        for quiet in [FollowAccess::Unknown, FollowAccess::Needed] {
+            assert!(AuthDialogVm::for_following(&quiet, false).is_none());
+        }
     }
 
     #[test]

@@ -119,7 +119,7 @@ domain/src/
 │  ├─ playback.rs   # TrackSource, PcmStream
 │  ├─ output.rs     # AudioSink, DeviceWatcher
 │  ├─ catalog.rs    # CatalogSearch, AlbumReader, ArtistReader
-│  ├─ library.rs    # PlaylistReader, PlaylistWriter, SavedTracks
+│  ├─ library.rs    # PlaylistReader, PlaylistWriter, SavedTracks, Collection
 │  ├─ auth.rs       # AuthProvider
 │  ├─ system.rs     # MediaControls, Notifier
 │  └─ storage.rs    # KeyValueStore, SecretStore
@@ -360,6 +360,7 @@ A second player, in case Spotify refuses the audio keys that librespot requests.
 app/src/
 ├─ services/
 │  ├─ artist_service.rs   # actor: artist page, top artists
+│  ├─ collection_service.rs # actor: saved albums, followed artists
 │  ├─ player_service.rs   # actor: PlayerCommand → Player
 │  ├─ autoplay_service.rs # actor: adds similar tracks when the queue runs low
 │  ├─ library_service.rs  # actor: library, playlists
