@@ -4,14 +4,13 @@
 //! it, so it costs no request), the `Recommendations` port, and more from the same
 //! artists. Repeating the whole context never runs low, so nothing is added then.
 
+use super::support::{source_of, wait_until};
 use crate::bus::EventBus;
 use crate::store::{Action, AppState};
-use duckify_domain::ports::{
-    ArtistReader, RecommendationRequest, RecommendationSource, Recommendations,
-};
+use duckify_domain::ports::{ArtistReader, RecommendationRequest, Recommendations};
 use duckify_domain::{ArtistId, PageReq, Track, TrackId};
 use duckify_player::{
-    PlayContext, PlayerCommand, PlayerEvent, PlayerState, QueueItem, QueueSnapshot, RepeatMode,
+    PlayerCommand, PlayerEvent, PlayerState, QueueEdit, QueueItem, QueueSnapshot, RepeatMode,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -105,12 +104,7 @@ impl<C: ArtistReader + 'static> AutoplayService<C> {
                         self.found(found);
                     }
                 }
-                () = async {
-                    match search_at {
-                        Some(at) => tokio::time::sleep_until(at).await,
-                        None => std::future::pending().await,
-                    }
-                } => self.start_search(),
+                () = wait_until(search_at) => self.start_search(),
             }
         }
     }
@@ -214,10 +208,11 @@ impl<C: ArtistReader + 'static> AutoplayService<C> {
         self.queue
             .suggested
             .extend(tracks.iter().map(|t| t.id.clone()));
-        let _ = self.player.send(PlayerCommand::Suggest {
+        let suggest = QueueEdit::Suggest {
             context_id: self.queue.context_id,
             tracks,
-        });
+        };
+        let _ = self.player.send(suggest.into());
         if self.just_ended() {
             let _ = self.player.send(PlayerCommand::Next);
         }
@@ -259,13 +254,7 @@ impl<C: ArtistReader + 'static> AutoplayService<C> {
             artists
         };
         let request = RecommendationRequest {
-            source: match &self.queue.context {
-                PlayContext::None => RecommendationSource::Tracks,
-                PlayContext::Album(id) => RecommendationSource::Album(id.clone()),
-                PlayContext::Playlist(id) => RecommendationSource::Playlist(id.clone()),
-                PlayContext::Artist(id) => RecommendationSource::Artist(id.clone()),
-                PlayContext::SavedTracks => RecommendationSource::SavedTracks,
-            },
+            source: source_of(&self.queue.context),
             seeds,
             exclude: self.used.clone(),
             limit: BATCH,
@@ -404,7 +393,7 @@ mod tests {
 
         async fn suggested(&mut self) -> (u64, Vec<String>) {
             match self.next().await {
-                Some(PlayerCommand::Suggest { context_id, tracks }) => (
+                Some(PlayerCommand::Queue(QueueEdit::Suggest { context_id, tracks })) => (
                     context_id,
                     tracks.iter().map(|t| t.id.to_string()).collect(),
                 ),

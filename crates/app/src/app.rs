@@ -4,9 +4,9 @@ use crate::bus::EventBus;
 use crate::error::AppError;
 use crate::handle::AppHandle;
 use crate::services::{
-    ArtistService, AutoplayService, ClearHook, CollectionService, HomeService, LibraryService,
-    ListCache, PlayerService, RadioService, RecentSearchesService, SearchService, SessionService,
-    SleepService,
+    ArtistService, AutoplayService, ClearHook, CollectionService, ConnectService, HomeService,
+    LibraryService, ListCache, PlayerService, RadioService, RecentSearchesService, SearchService,
+    SessionService, SleepService,
 };
 use crate::store::spawn_store;
 use duckify_domain::ports::{
@@ -154,6 +154,7 @@ where
         let (radio_tx, radio_rx) = mpsc::unbounded_channel();
         let (recent_tx, recent_rx) = mpsc::unbounded_channel();
         let (library_tx, library_rx) = mpsc::unbounded_channel();
+        let (connect_tx, connect_rx) = mpsc::unbounded_channel();
         let (artist_tx, artist_rx) = mpsc::unbounded_channel();
         let (collection_tx, collection_rx) = mpsc::unbounded_channel();
         let (session_tx, session_rx) = mpsc::unbounded_channel();
@@ -210,9 +211,12 @@ where
                     bus.clone(),
                     ListCache::new(self.store.clone()),
                 )
-                .own_device(own_device)
                 .personal_playlists(self.personal.clone())
                 .run(),
+            ),
+            tokio::spawn(
+                ConnectService::new(connect_rx, self.catalog.clone(), bus.clone(), own_device)
+                    .run(),
             ),
             tokio::spawn(
                 ArtistService::new(
@@ -259,6 +263,7 @@ where
             radio: radio_tx,
             recent: recent_tx,
             library: library_tx,
+            connect: connect_tx,
             artist: artist_tx,
             collection: collection_tx,
             session: session_tx,

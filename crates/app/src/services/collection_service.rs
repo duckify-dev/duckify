@@ -7,7 +7,8 @@
 //! Following needs a permission that logins saved by older versions do not have. The
 //! user is asked for it only when they follow someone, and the change is made after.
 
-use super::library_service::LIST_CACHE_TTL;
+use super::disk::Disk;
+use super::support::failed;
 use crate::bus::EventBus;
 use crate::store::{Action, FollowAccess, Loadable, SessionStatus};
 use duckify_domain::ports::{Collection, KeyValueStore};
@@ -70,14 +71,14 @@ impl Change {
         duckify_i18n::tf(key, &[("name", name)])
     }
 
-    fn failed_text(&self, e: &CatalogError) -> String {
-        let action = duckify_i18n::t(match self {
+    fn failed(&self, e: &CatalogError) -> Action {
+        let action = match self {
             Self::Album(_, true) => "notice.action_save_album",
             Self::Album(_, false) => "notice.action_remove_album",
             Self::Artist(_, true) => "notice.action_follow",
             Self::Artist(_, false) => "notice.action_unfollow",
-        });
-        duckify_i18n::tf("notice.failed", &[("action", &action), ("error", e)])
+        };
+        failed(action, e)
     }
 }
 
@@ -136,7 +137,7 @@ pub struct CollectionService<C> {
     catalog: Arc<C>,
     bus: EventBus,
     events: broadcast::Receiver<Action>,
-    disk: Option<Arc<dyn KeyValueStore>>,
+    disk: Disk,
     lists: Lists,
     /// Somebody is logged in, so requests can be sent.
     logged_in: bool,
@@ -174,7 +175,7 @@ impl<C: Collection + 'static> CollectionService<C> {
             catalog,
             events: bus.subscribe(),
             bus,
-            disk,
+            disk: disk.into(),
             lists: Lists::default(),
             logged_in: false,
             wanted: false,
@@ -193,7 +194,7 @@ impl<C: Collection + 'static> CollectionService<C> {
     }
 
     pub async fn run(mut self) {
-        self.lists = self.read().unwrap_or_default();
+        self.lists = self.disk.read::<Lists>(KEY).unwrap_or_default();
         self.show();
         loop {
             tokio::select! {
@@ -204,7 +205,7 @@ impl<C: Collection + 'static> CollectionService<C> {
                     Some(CollectionRequest::ClearCache) => {
                         self.albums_at = None;
                         self.artists_at = None;
-                        self.delete();
+                        self.disk.delete(KEY);
                     }
                     None => break,
                 },
@@ -216,41 +217,13 @@ impl<C: Collection + 'static> CollectionService<C> {
                         self.stop();
                         self.logged_in = false;
                         self.lists = Lists::default();
-                        self.delete();
+                        self.disk.delete(KEY);
                     }
                     Ok(Action::FollowAccess(FollowAccess::Allowed)) => self.allowed(),
                     Err(broadcast::error::RecvError::Closed) => break,
                     _ => {}
                 },
             }
-        }
-    }
-
-    // --- disk ---
-
-    fn read(&self) -> Option<Lists> {
-        let bytes = self.disk.as_ref()?.get(KEY).ok()??;
-        serde_json::from_slice(&bytes)
-            .map_err(|e| tracing::debug!(error = %e, "saved albums and artists unreadable"))
-            .ok()
-    }
-
-    fn write(&self) {
-        let Some(disk) = &self.disk else { return };
-        let r = serde_json::to_vec(&self.lists)
-            .map_err(|e| e.to_string())
-            .and_then(|b| {
-                disk.put(KEY, &b, Some(LIST_CACHE_TTL))
-                    .map_err(|e| e.to_string())
-            });
-        if let Err(e) = r {
-            tracing::warn!(error = %e, "albums and artists not saved");
-        }
-    }
-
-    fn delete(&self) {
-        if let Some(disk) = &self.disk {
-            let _ = disk.delete(KEY);
         }
     }
 
@@ -404,7 +377,7 @@ impl<C: Collection + 'static> CollectionService<C> {
                         if let Some(list) = list {
                             self.lists.albums = Some(Arc::new(list));
                             self.repeat_recent();
-                            self.write();
+                            self.disk.cache(KEY, &self.lists);
                         }
                         self.show_albums();
                     }
@@ -426,7 +399,7 @@ impl<C: Collection + 'static> CollectionService<C> {
                         self.artists_at = Some(Instant::now());
                         self.lists.artists = Some(Arc::new(list));
                         self.repeat_recent();
-                        self.write();
+                        self.disk.cache(KEY, &self.lists);
                         self.show_artists();
                         self.may_follow = Some(true);
                         self.bus
@@ -452,7 +425,7 @@ impl<C: Collection + 'static> CollectionService<C> {
             }
             Answer::Changed(change, Ok(())) => {
                 self.bus.publish(Action::Toast(change.done_text()));
-                self.write();
+                self.disk.cache(KEY, &self.lists);
                 // Made before the list was known: now it can be read.
                 match change {
                     Change::Album(..) if self.lists.albums.is_none() => self.load_albums(),
@@ -478,7 +451,7 @@ impl<C: Collection + 'static> CollectionService<C> {
                 } else {
                     self.albums_at = None;
                 }
-                self.bus.publish(Action::Notice(change.failed_text(&e)));
+                self.bus.publish(change.failed(&e));
             }
         }
     }

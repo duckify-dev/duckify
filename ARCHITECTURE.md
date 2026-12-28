@@ -197,15 +197,23 @@ pub enum PlayerCommand {
     Next, Previous,
     Seek(Duration),
     SetVolume(f32),
+    SkipTo(QueueLocation),
+    BackTo { back: usize, track_id: TrackId },
+    Queue(QueueEdit),          // changes only what comes next
+}
+
+pub enum QueueEdit {
     SetShuffle(ShuffleMode),   // Off | On | Smart
     MixIn(Vec<QueueItem>),     // suggested songs for smart shuffle
     SetRepeat(RepeatMode),
-    Enqueue(Vec<TrackId>),
-    PlayNext(Vec<TrackId>),
-    BackTo { back: usize, track_id: TrackId },
-    Suggest { context_id: u64, tracks: Vec<TrackId> },
+    Enqueue(Vec<QueueItem>),
+    PlayNext(Vec<QueueItem>),
+    Suggest { context_id: u64, tracks: Vec<QueueItem> },
+    // and: Clear, Remove, Move, KeepMixedIn, SetRecent
 }
 ```
+
+Both players (`Engine` with librespot, `RemoteEngine` with Soloist) make a `QueueEdit` through `Queue::apply`, so a new way to change the queue is one variant and one arm there.
 
 **State (State):** a pure function, easy to test.
 
@@ -365,11 +373,19 @@ app/src/
 │  ├─ artist_service.rs   # actor: artist page, top artists
 │  ├─ collection_service.rs # actor: saved albums, followed artists
 │  ├─ player_service.rs   # actor: PlayerCommand → Player
+│  ├─ player_session.rs   # the player's session on disk
 │  ├─ autoplay_service.rs # actor: adds similar tracks when the queue runs low
-│  ├─ library_service.rs  # actor: library, playlists
+│  ├─ library/            # actor: library, playlists
+│  │  ├─ open.rs          # opening a list; paging.rs: its pages
+│  │  ├─ changes.rs       # what the user changes; edits.rs saves it, one after another
+│  │  ├─ order.rs, undo.rs # moves inside a playlist, removed songs that return
+│  │  └─ cache.rs         # whole lists in memory and on disk
+│  ├─ connect_service.rs  # actor: Spotify Connect devices
 │  ├─ search_service.rs   # actor: search + debounce
 │  ├─ recent_searches_service.rs # actor: what was searched for or opened lately
-│  └─ session_service.rs  # actor: login, logout, connection state
+│  ├─ session_service.rs  # actor: login, logout, connection state
+│  ├─ disk.rs             # what the services keep on disk, as JSON
+│  └─ support.rs          # small things more than one service needs
 ├─ bus.rs                 # EventBus (broadcast<AppEvent>)
 ├─ store/
 │  ├─ state.rs            # AppState
@@ -440,14 +456,16 @@ ui/
 │           volume_slider.rs, icon_button.rs, list.rs
 └─ views/
    └─ src/
-      ├─ shell.rs          # main layout: sidebar + content + bar
-      ├─ sidebar/          # library, playlists
-      ├─ library/          # liked songs, albums
-      ├─ playlist/         # a playlist's track list
-      ├─ search/           # search
-      ├─ now_playing/      # bottom bar
-      ├─ queue/            # play queue
-      └─ settings/         # settings (crossfade, buffer, output)
+      ├─ lib.rs            # Hooks: what the app gives the views at the start
+      ├─ shell_vm/         # state of the interface and what the user does with it:
+      │                    #   library, menus, panels, lyrics, volume, equalizer,
+      │                    #   settings, dialogs
+      ├─ vm/               # AppState → data ready for drawing, one file per screen
+      └─ ui/               # drawing, one file per screen or part of one
+         ├─ shell.rs       # main layout: sidebar + content + side panel + bar
+         ├─ menu/          # popup menus; entries.rs: what each one offers
+         ├─ settings.rs    # Settings; Choice: a setting with a dropdown
+         └─ fading.rs      # menus and dialogs that fade out when closed
 ```
 
 ### 7.2 MVVM per screen
@@ -494,6 +512,8 @@ bin/tonal/src/
 ├─ main.rs         # starts GPUI + tokio
 ├─ config.rs       # reads the configuration
 ├─ wiring.rs       # Builder + Factory
+├─ settings.rs     # hooks for Settings; each writes its choice to config.toml
+├─ demo.rs         # tones and a catalog in memory, for --demo
 └─ logging.rs      # tracing subscriber
 ```
 

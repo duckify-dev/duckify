@@ -101,6 +101,45 @@ pub enum PlayContext {
     SavedTracks,
 }
 
+/// A change of the queue that does not touch what plays now. Every player does these the
+/// same way, with [`Queue::apply`](crate::Queue::apply).
+#[derive(Clone, Debug, PartialEq)]
+pub enum QueueEdit {
+    /// Songs heard before this run of the app, the newest first. Shuffle puts them late.
+    SetRecent(Vec<TrackId>),
+    SetShuffle(ShuffleMode),
+    /// Suggested songs to spread between the upcoming ones (only in smart shuffle).
+    MixIn(Vec<QueueItem>),
+    /// The suggested song became a part of the playlist.
+    KeepMixedIn(TrackId),
+    SetRepeat(RepeatMode),
+    /// Behind everything that was queued by hand.
+    Enqueue(Vec<QueueItem>),
+    /// Right after the current song.
+    PlayNext(Vec<QueueItem>),
+    /// Songs for when the context runs out; they count only for the
+    /// `QueueSnapshot::context_id` they were found for.
+    Suggest {
+        context_id: u64,
+        tracks: Vec<QueueItem>,
+    },
+    /// Empties what was queued by hand.
+    Clear,
+    /// Takes out one upcoming song.
+    Remove(QueueLocation),
+    /// Moves one upcoming song to another place, also from one list to another.
+    Move {
+        from: QueueLocation,
+        to: QueueSlot,
+    },
+}
+
+impl From<QueueEdit> for PlayerCommand {
+    fn from(edit: QueueEdit) -> Self {
+        Self::Queue(edit)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerCommand {
     /// Zamenjuje kontekst reda i pušta `tracks[start]`.
@@ -121,8 +160,6 @@ pub enum PlayerCommand {
         tracks: Vec<QueueItem>,
         context: PlayContext,
     },
-    /// Songs heard before this run of the app, the newest first. Shuffle puts them late.
-    SetRecent(Vec<TrackId>),
     Pause,
     Resume,
     TogglePause,
@@ -138,31 +175,8 @@ pub enum PlayerCommand {
     Seek(Duration),
     /// 0.0 ..= 1.0
     SetVolume(f32),
-    SetShuffle(ShuffleMode),
-    /// Suggested songs to spread between the upcoming ones (only in smart shuffle).
-    MixIn(Vec<QueueItem>),
-    /// The suggested song became a part of the playlist.
-    KeepMixedIn(TrackId),
-    SetRepeat(RepeatMode),
-    /// Na kraj ručnog reda.
-    Enqueue(Vec<QueueItem>),
-    /// Odmah posle trenutne pesme.
-    PlayNext(Vec<QueueItem>),
-    /// Pesme za posle konteksta; važe samo za `QueueSnapshot::context_id` za koji su
-    /// nađene.
-    Suggest {
-        context_id: u64,
-        tracks: Vec<QueueItem>,
-    },
-    /// Briše ručni red.
-    ClearQueue,
-    /// Uklanja jednu stavku iz ručnog reda ili trenutnog konteksta.
-    RemoveFromQueue(QueueLocation),
-    /// Moves one upcoming song to another place, also from one list to another.
-    MoveInQueue {
-        from: QueueLocation,
-        to: QueueSlot,
-    },
+    /// Changes what comes next; the current song goes on.
+    Queue(QueueEdit),
     /// Jumps to an upcoming song; the skipped ones go to the history.
     SkipTo(QueueLocation),
     /// The other device that was playing is gone: control this player again.

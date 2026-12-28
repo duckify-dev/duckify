@@ -1,6 +1,9 @@
 //! Glavni prozor: sidebar + sadržaj + desni panel + tanka donja traka, i prečice.
 
+use super::fading::Fading;
 use super::greeting::DayPart;
+use super::lyrics_scroll::LyricsScroll;
+use super::side_panel::{SideKind, SideSlide};
 use super::{
     artist, auth, devices, home, lyrics, menu, mini_player, notices, player_bar, player_choice,
     queue, search, settings, sidebar, soloist_setup, track_list, update,
@@ -8,8 +11,7 @@ use super::{
 use crate::last_page::{LastPage, PageScroll};
 use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{
-    ArtistCard, ArtistVm, ListView, MixCard, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm,
-    SidebarVm, TrackListVm,
+    ArtistVm, ListView, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm, TrackListVm,
 };
 use duckify_app::{AppHandle, AppState};
 use duckify_components::{
@@ -19,9 +21,10 @@ use duckify_components::{
 use duckify_domain::{Track, TrackId};
 use duckify_theme::{ActiveTheme, PlatformChrome, Theme};
 use gpui::{
-    actions, div, ease_out_quint, prelude::*, px, Animation, AnimationExt, App, Context, Div,
-    Entity, FocusHandle, Focusable, FontWeight, KeyBinding, KeyDownEvent, ListAlignment,
-    ListOffset, ListState, Pixels, SharedString, Subscription, Window, WindowControlArea,
+    actions, div, ease_out_quint, prelude::*, px, Animation, AnimationExt, AnyElement, App,
+    Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyBinding, KeyDownEvent,
+    ListAlignment, ListOffset, ListState, Pixels, SharedString, Subscription, Window,
+    WindowControlArea,
 };
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -229,28 +232,20 @@ pub struct Shell {
     name_field: Option<FocusHandle>,
     /// The proxy screen, while it is open.
     proxy_form: Option<Entity<super::proxy::ProxyForm>>,
-    /// Scroll of the lyrics view and the line it last scrolled to.
-    lyrics_scroll: gpui::ScrollHandle,
-    /// Song, line and full-window state the lyrics last scrolled for.
-    lyrics_line: Option<(TrackId, usize, bool)>,
-    /// Smooth scroll to the sung line under way.
-    lyrics_glide: Option<LyricsGlide>,
-    /// Right panel shown now, the one before it, and when that changed (slide in/out).
-    side_shown: Option<SideKind>,
-    side_prev: Option<SideKind>,
-    side_changed: std::time::Instant,
+    lyrics_scroll: LyricsScroll,
+    side: SideSlide,
     /// Devices panel as last shown, drawn while it slides out.
     side_last_devices: Option<crate::shell_vm::DevicesMenu>,
     /// Menu as last shown, and when it closed (it fades out).
-    last_menu: Option<(crate::shell_vm::Menu, Option<std::time::Instant>)>,
+    last_menu: Fading<crate::shell_vm::Menu>,
     /// The same for the login and logout dialog.
-    last_auth: Option<(crate::vm::AuthDialogVm, Option<std::time::Instant>)>,
+    last_auth: Fading<crate::vm::AuthDialogVm>,
     /// The same for the setup guide of Soloist.
-    last_setup: Option<(crate::vm::SetupDialogVm, Option<std::time::Instant>)>,
+    last_setup: Fading<crate::vm::SetupDialogVm>,
     /// The same for the choice of the player.
-    last_choice: Option<(crate::vm::PlayerChoiceVm, Option<std::time::Instant>)>,
+    last_choice: Fading<crate::vm::PlayerChoiceVm>,
     /// The same for the dialog about a new version.
-    last_update: Option<(crate::vm::UpdateDialogVm, Option<std::time::Instant>)>,
+    last_update: Fading<crate::vm::UpdateDialogVm>,
     settings_scroll: gpui::ScrollHandle,
     /// The Soloist section in Settings.
     engine_anchor: gpui::ScrollAnchor,
@@ -319,18 +314,14 @@ impl Shell {
             _rename_sub: None,
             name_field: None,
             proxy_form: None,
-            lyrics_scroll: gpui::ScrollHandle::new(),
-            lyrics_line: None,
-            lyrics_glide: None,
-            side_shown: None,
-            side_prev: None,
-            side_changed: std::time::Instant::now(),
+            lyrics_scroll: LyricsScroll::default(),
+            side: SideSlide::new(),
             side_last_devices: None,
-            last_menu: None,
-            last_auth: None,
-            last_setup: None,
-            last_choice: None,
-            last_update: None,
+            last_menu: Fading::default(),
+            last_auth: Fading::default(),
+            last_setup: Fading::default(),
+            last_choice: Fading::default(),
+            last_update: Fading::default(),
             engine_anchor: gpui::ScrollAnchor::for_handle(settings_scroll.clone()),
             settings_scroll,
             setup_scrolled: None,
@@ -629,9 +620,7 @@ impl Shell {
         if *self.vm.read(cx).route() != Route::SettingsProxy {
             self.proxy_form = None;
         } else if self.proxy_form.is_none() {
-            let hook = cx
-                .try_global::<crate::Hooks>()
-                .and_then(|h| h.proxy.clone());
+            let hook = crate::hook(cx, |h| h.proxy.clone());
             self.proxy_form = hook.map(|h| cx.new(|cx| super::proxy::ProxyForm::new(h, cx)));
         }
     }
@@ -672,6 +661,82 @@ impl Shell {
         self.vm.update(cx, |s, cx| s.navigate(route, cx));
     }
 
+    fn home_page(&self, s: &AppState, playing: bool, width: Pixels, t: &Theme) -> AnyElement {
+        let name = match &s.session {
+            duckify_app::SessionStatus::LoggedIn(u) => u.display_name.as_deref(),
+            _ => None,
+        };
+        home::render(
+            &self.day_part.greeting(name),
+            &home::Picks::from_state(s),
+            &home::Hero::from_state(s, playing),
+            &self.vm,
+            t,
+            width,
+        )
+        .into_any_element()
+    }
+
+    fn lyrics_page(&mut self, vm: &ShellVm, t: &Theme, cx: &App) -> AnyElement {
+        let playback = &vm.state().playback;
+        let (found, full) = (vm.current_lyrics(), vm.lyrics_full());
+        if let (Some(id), Some(LyricsState::Ready(l))) = (&playback.track, found) {
+            // Before the first line, and for lyrics without times: the top.
+            let ix = l.line_at(playback.position).unwrap_or(0);
+            self.lyrics_scroll
+                .follow(id.clone(), ix, full, !cx.reduce_motion());
+        }
+        self.lyrics_scroll.step();
+        let song = playback.track.as_ref();
+        let body_key = format!(
+            "{}-{}",
+            song.map_or_else(String::new, |t| t.to_string()),
+            match found {
+                None | Some(LyricsState::Loading) => "loading",
+                Some(LyricsState::Ready(_)) => "ready",
+                _ => "other",
+            }
+        );
+        lyrics::render(
+            vm.state().current_track().map(lyrics::LyricsHeader::from),
+            found,
+            body_key,
+            playback.position,
+            full,
+            self.lyrics_scroll.handle(),
+            &self.vm,
+            t,
+        )
+        .into_any_element()
+    }
+
+    fn settings_page(&self, vm: &ShellVm, t: &Theme, window: &Window, cx: &App) -> AnyElement {
+        let engine_mark = soloist_setup::Mark {
+            strength: vm.setup_marked().map_or(0., soloist_setup::mark_strength),
+            anchor: self.engine_anchor.clone(),
+        };
+        if engine_mark.strength > 0. {
+            window.request_animation_frame();
+        }
+        let mode = crate::appearance::mode(cx);
+        settings::render(
+            &SettingsVm::from_state(vm.state(), mode, t.accent_palette),
+            settings::Parts {
+                open: vm.dropdown(),
+                cache: crate::hook(cx, |h| h.cache_dir.clone()).map(|dir| (dir, vm.cache_bytes())),
+                equalizer: crate::hook(cx, |h| h.equalizer.clone()).is_some(),
+                crossfade: crate::hook(cx, |h| h.crossfade.clone()),
+                engine: crate::hook(cx, |h| h.engine.clone()),
+                engine_mark,
+                proxy: crate::hook(cx, |h| h.proxy.clone()),
+                updates: crate::hook(cx, |h| h.updates.clone()),
+                autostart: crate::hook(cx, |h| h.autostart.clone()),
+            },
+            &self.vm,
+            t,
+        )
+    }
+
     #[cfg(any(target_os = "macos", test))]
     pub fn show_about(&mut self, cx: &mut Context<Self>) {
         self.about_wanted = true;
@@ -696,10 +761,10 @@ impl Render for Shell {
         self.sync_proxy_form(cx);
         let opened = {
             let vm = self.vm.read(cx);
-            (vm.auth_dialog().is_some() && !matches!(self.last_auth, Some((_, None))))
-                || (vm.setup_dialog().is_some() && !matches!(self.last_setup, Some((_, None))))
-                || (vm.player_choice(cx).is_some() && !matches!(self.last_choice, Some((_, None))))
-                || (vm.update_dialog(cx).is_some() && !matches!(self.last_update, Some((_, None))))
+            (vm.auth_dialog().is_some() && !self.last_auth.is_open())
+                || (vm.setup_dialog().is_some() && !self.last_setup.is_open())
+                || (vm.player_choice(cx).is_some() && !self.last_choice.is_open())
+                || (vm.update_dialog(cx).is_some() && !self.last_update.is_open())
         };
         if opened {
             // Enter and Escape belong to the dialog, not to the search field.
@@ -751,87 +816,28 @@ impl Render for Shell {
         let app = vm.app().clone();
 
         let sidebar_vm = SidebarVm::from_state(state, &route, true, vm.layout());
-        // A closed menu fades out for a moment instead of vanishing.
-        if let Some(mn) = vm.menu() {
-            self.last_menu = Some((mn.clone(), None));
-        } else if let Some((_, at @ None)) = &mut self.last_menu {
-            *at = Some(std::time::Instant::now());
-        }
-        let popup = match &self.last_menu {
-            Some((mn, None)) => Some(menu::render(mn, None, &shell_vm, &t, cx)),
-            Some((mn, Some(at))) if !cx.reduce_motion() => {
-                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
-                (p < 1.).then(|| {
-                    window.request_animation_frame();
-                    menu::render(mn, Some(p), &shell_vm, &t, cx)
-                })
-            }
-            _ => None,
-        };
-        if let Some(d) = vm.auth_dialog() {
-            self.last_auth = Some((d, None));
-        } else if let Some((_, at @ None)) = &mut self.last_auth {
-            *at = Some(std::time::Instant::now());
-        }
-        let auth_dialog = match &self.last_auth {
-            Some((d, None)) => Some(auth::render(d, None, &shell_vm, &t, cx)),
-            Some((d, Some(at))) if !cx.reduce_motion() => {
-                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
-                (p < 1.).then(|| {
-                    window.request_animation_frame();
-                    auth::render(d, Some(p), &shell_vm, &t, cx)
-                })
-            }
-            _ => None,
-        };
-        if let Some(d) = vm.setup_dialog() {
-            self.last_setup = Some((d, None));
-        } else if let Some((_, at @ None)) = &mut self.last_setup {
-            *at = Some(std::time::Instant::now());
-        }
-        let setup_dialog = match &self.last_setup {
-            Some((d, None)) => Some(soloist_setup::render(d, None, &shell_vm, &t, cx)),
-            Some((d, Some(at))) if !cx.reduce_motion() => {
-                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
-                (p < 1.).then(|| {
-                    window.request_animation_frame();
-                    soloist_setup::render(d, Some(p), &shell_vm, &t, cx)
-                })
-            }
-            _ => None,
-        };
-        if let Some(d) = vm.player_choice(cx) {
-            self.last_choice = Some((d, None));
-        } else if let Some((_, at @ None)) = &mut self.last_choice {
-            *at = Some(std::time::Instant::now());
-        }
-        let choice_dialog = match &self.last_choice {
-            Some((d, None)) => Some(player_choice::render(d, None, &shell_vm, &t, cx)),
-            Some((d, Some(at))) if !cx.reduce_motion() => {
-                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
-                (p < 1.).then(|| {
-                    window.request_animation_frame();
-                    player_choice::render(d, Some(p), &shell_vm, &t, cx)
-                })
-            }
-            _ => None,
-        };
-        if let Some(d) = vm.update_dialog(cx) {
-            self.last_update = Some((d, None));
-        } else if let Some((_, at @ None)) = &mut self.last_update {
-            *at = Some(std::time::Instant::now());
-        }
-        let update_dialog = match &self.last_update {
-            Some((d, None)) => Some(update::render(d, None, &shell_vm, &t, cx)),
-            Some((d, Some(at))) if !cx.reduce_motion() => {
-                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
-                (p < 1.).then(|| {
-                    window.request_animation_frame();
-                    update::render(d, Some(p), &shell_vm, &t, cx)
-                })
-            }
-            _ => None,
-        };
+        self.last_menu.follow(vm.menu().cloned());
+        self.last_auth.follow(vm.auth_dialog());
+        self.last_setup.follow(vm.setup_dialog());
+        self.last_choice.follow(vm.player_choice(cx));
+        self.last_update.follow(vm.update_dialog(cx));
+        let overlays = [
+            self.last_menu.render(window, cx, |menu, closing| {
+                menu::render(menu, closing, &shell_vm, &t, cx)
+            }),
+            self.last_auth.render(window, cx, |d, closing| {
+                auth::render(d, closing, &shell_vm, &t, cx)
+            }),
+            self.last_setup.render(window, cx, |d, closing| {
+                soloist_setup::render(d, closing, &shell_vm, &t, cx)
+            }),
+            self.last_choice.render(window, cx, |d, closing| {
+                player_choice::render(d, closing, &shell_vm, &t, cx)
+            }),
+            self.last_update.render(window, cx, |d, closing| {
+                update::render(d, closing, &shell_vm, &t, cx)
+            }),
+        ];
         self.enter_page(&route);
         if route == Route::Settings && std::mem::take(&mut self.about_wanted) {
             self.settings_scroll.scroll_to_bottom();
@@ -845,56 +851,13 @@ impl Render for Shell {
 
         let content = match &route {
             Route::Home => {
-                let name = match &state.session {
-                    duckify_app::SessionStatus::LoggedIn(u) => u.display_name.clone(),
-                    _ => None,
-                };
-                let greeting = self.day_part.greeting(name.as_deref());
                 let side_panel_width = if queue_open || devices_panel.is_some() {
                     m.queue_width
                 } else {
                     Pixels::ZERO
                 };
-                let hero = match state.current_track() {
-                    Some(tr) => home::Hero::NowPlaying {
-                        title: tr.name.clone(),
-                        artists: tr.artists.clone(),
-                        seed: tr
-                            .album
-                            .as_ref()
-                            .map_or_else(|| tr.id.to_string(), |a| a.id.to_string()),
-                        cover_url: crate::vm::track_cover(tr, crate::vm::COVER_LARGE),
-                        playing: now.playing,
-                        album: crate::vm::album_route(tr),
-                    },
-                    None => home::Hero::Saved,
-                };
-                let artists: Vec<ArtistCard> = state
-                    .library
-                    .top_artists
-                    .iter()
-                    .map(ArtistCard::from)
-                    .collect();
-                let mixes = |list: &[duckify_domain::Playlist]| -> Vec<MixCard> {
-                    list.iter().map(MixCard::from).collect()
-                };
-                let releases = state.library.new_releases.iter();
-                home::render(
-                    &greeting,
-                    &home::Picks {
-                        songs: state.library.top_songs.clone(),
-                        current: state.playback.track.clone(),
-                        made_for_you: mixes(&state.library.shelves.made_for_you),
-                        top_mixes: mixes(&state.library.shelves.top_mixes),
-                        new_releases: releases.map(crate::vm::album_card).collect(),
-                        artists,
-                    },
-                    &hero,
-                    &self.vm,
-                    &t,
-                    window.viewport_size().width - m.sidebar_width - side_panel_width,
-                )
-                .into_any_element()
+                let width = window.viewport_size().width - m.sidebar_width - side_panel_width;
+                self.home_page(state, now.playing, width, &t)
             }
             Route::Library => {
                 home::render_library(&sidebar_vm, rename, &self.vm, &t, cx).into_any_element()
@@ -905,67 +868,15 @@ impl Render for Shell {
             },
             Route::Search => search::render(&SearchVm::from_state(state, liked), &self.vm, &t, cx)
                 .into_any_element(),
-            Route::Settings | Route::SettingsEqualizer | Route::SettingsCrossfade => {
-                let lang_open = self.vm.read(cx).lang_menu_open();
-                let theme_open = self.vm.read(cx).theme_menu_open();
-                let palette_open = self.vm.read(cx).palette_menu_open();
-                let normalization_open = self.vm.read(cx).normalization_menu_open();
-                let sleep_open = self.vm.read(cx).sleep_menu_open();
-                let eq_screen_open = route == Route::SettingsEqualizer;
-                let crossfade_screen_open = route == Route::SettingsCrossfade;
-                let cache = cx
-                    .try_global::<crate::Hooks>()
-                    .and_then(|h| h.cache_dir.clone())
-                    .map(|dir| (dir, vm.cache_bytes()));
-                let eq = cx
-                    .try_global::<crate::Hooks>()
-                    .and_then(|h| h.equalizer.clone())
-                    .map(|e| super::equalizer::EqView {
-                        enabled: e.enabled(),
-                        transition_id: vm.eq_transition_id(),
-                        bands: e.bands(),
-                        gains: e.gains(),
-                        max_db: e.max_db(),
-                        profiles: e.profiles(),
-                        naming: vm.eq_naming().map(|n| (n.field.clone(), n.problem.clone())),
-                    });
-                let crossfade = cx
-                    .try_global::<crate::Hooks>()
-                    .and_then(|h| h.crossfade.clone());
-                let engine = cx
-                    .try_global::<crate::Hooks>()
-                    .and_then(|h| h.engine.clone());
-                let mark = soloist_setup::Mark {
-                    strength: vm.setup_marked().map_or(0., soloist_setup::mark_strength),
-                    anchor: self.engine_anchor.clone(),
-                };
-                if mark.strength > 0. {
-                    window.request_animation_frame();
-                }
-                settings::render(
-                    &SettingsVm::from_state(state, crate::appearance::mode(cx), t.accent_palette),
-                    &self.vm,
-                    &t,
-                    lang_open,
-                    theme_open,
-                    palette_open,
-                    normalization_open,
-                    sleep_open,
-                    eq_screen_open,
-                    crossfade_screen_open,
-                    cache,
-                    eq,
-                    crossfade,
-                    engine,
-                    mark,
-                    cx.try_global::<crate::Hooks>()
-                        .and_then(|h| h.proxy.clone()),
-                    cx.try_global::<crate::Hooks>()
-                        .and_then(|h| h.updates.clone()),
-                    cx.try_global::<crate::Hooks>()
-                        .and_then(|h| h.autostart.clone()),
-                )
-            }
+            Route::Settings => self.settings_page(vm, &t, window, cx),
+            Route::SettingsEqualizer => match super::equalizer::EqView::read(vm, cx) {
+                Some(eq) => super::equalizer::render(&eq, &self.vm, &t),
+                None => div().into_any_element(),
+            },
+            Route::SettingsCrossfade => match crate::hook(cx, |h| h.crossfade.clone()) {
+                Some(crossfade) => super::crossfade::render(&crossfade, &t),
+                None => div().into_any_element(),
+            },
             Route::SettingsShortcuts => super::shortcuts::render(&t).into_any_element(),
             Route::SettingsProxy => div().children(self.proxy_form.clone()).into_any_element(),
             Route::Saved | Route::Playlist(_) | Route::Album(_) | Route::Lyrics => {
@@ -974,81 +885,8 @@ impl Render for Shell {
         };
         let lyrics_on = vm.lyrics_visible();
         let lyrics_full = vm.lyrics_full();
-        let lyrics_view = lyrics_on.then(|| {
-            let header = state.current_track().map(|tr| lyrics::LyricsHeader {
-                title: tr.name.clone(),
-                artist: tr.artist_names(),
-                cover_seed: tr
-                    .album
-                    .as_ref()
-                    .map_or_else(|| tr.id.to_string(), |a| a.id.to_string()),
-                cover_url: crate::vm::track_cover(tr, crate::vm::COVER_SMALL),
-            });
-            let lyr = vm.current_lyrics();
-            let pos = state.playback.position;
-            // The sung line glides to a third of the way down (a bit lower in
-            // the full window); a new song or layout jumps there at once.
-            if let (Some(id), Some(LyricsState::Ready(l))) = (state.playback.track.clone(), lyr) {
-                // Before the first line, and for lyrics without times: the top.
-                let ix = l.line_at(pos).unwrap_or(0);
-                let key = (id, ix, lyrics_full);
-                if self.lyrics_line.as_ref() != Some(&key) {
-                    let same = self
-                        .lyrics_line
-                        .as_ref()
-                        .is_some_and(|(t, _, f)| *t == key.0 && *f == lyrics_full);
-                    self.lyrics_line = Some(key);
-                    self.lyrics_glide = None;
-                    match lyrics_target(&self.lyrics_scroll, ix, lyrics_full) {
-                        Some(to) if same && !cx.reduce_motion() => {
-                            self.lyrics_glide = Some(LyricsGlide {
-                                from: self.lyrics_scroll.offset().y,
-                                to,
-                                start: std::time::Instant::now(),
-                            })
-                        }
-                        _ => self
-                            .lyrics_scroll
-                            .scroll_to_top_of_item(ix.saturating_sub(3)),
-                    }
-                }
-            }
-            if let Some(g) = &self.lyrics_glide {
-                let t = (g.start.elapsed().as_secs_f32() / LYRICS_GLIDE_SECS).min(1.);
-                let e = 1. - (1. - t).powi(3);
-                let y = g.from + (g.to - g.from) * e;
-                let x = self.lyrics_scroll.offset().x;
-                self.lyrics_scroll.set_offset(gpui::point(x, y));
-                if t >= 1. {
-                    self.lyrics_glide = None;
-                }
-            }
-            let body_key = format!(
-                "{}-{}",
-                state
-                    .playback
-                    .track
-                    .as_ref()
-                    .map_or_else(String::new, |t| t.to_string()),
-                match lyr {
-                    None | Some(LyricsState::Loading) => "loading",
-                    Some(LyricsState::Ready(_)) => "ready",
-                    _ => "other",
-                }
-            );
-            lyrics::render(
-                header,
-                lyr,
-                body_key,
-                pos,
-                lyrics_full,
-                &self.lyrics_scroll,
-                &self.vm,
-                &t,
-            )
-            .into_any_element()
-        });
-        if self.lyrics_glide.is_some() || self.vm.read(cx).volume_animating() {
+        let lyrics_view = lyrics_on.then(|| self.lyrics_page(vm, &t, cx));
+        if self.lyrics_scroll.is_gliding() || self.vm.read(cx).volume_animating() {
             window.request_animation_frame();
         }
         let view = self.vm.read(cx).list_view(cx);
@@ -1117,39 +955,22 @@ impl Render for Shell {
         } else {
             page.into_any_element()
         };
-        // Right panel: slides in from the right (its width grows, so the page
-        // makes room smoothly) and slides back out when closed.
         let current = match (&devices_panel, &queue_vm) {
             _ if lyrics_full => None,
             (Some(_), _) => Some(SideKind::Devices),
             (None, Some(_)) => Some(SideKind::Queue),
             (None, None) => None,
         };
-        if current != self.side_shown {
-            self.side_prev = self.side_shown;
-            self.side_shown = current;
-            self.side_changed = std::time::Instant::now();
-        }
+        self.side.follow(current);
         if let Some(d) = &devices_panel {
             self.side_last_devices = Some(d.clone());
         }
-        let p = if motion {
-            (self.side_changed.elapsed().as_secs_f32() / SIDE_SECS).min(1.)
-        } else {
-            1.
-        };
-        let e = 1. - (1. - p).powi(3);
-        let (kind, width, shown) = match (current, self.side_prev) {
-            (Some(k), None) => (Some(k), e, e),
-            (Some(k), Some(_)) => (Some(k), 1., e),
-            (None, Some(k)) if p < 1. => (Some(k), 1. - e, 1. - e),
-            _ => (None, 0., 0.),
-        };
-        if p < 1. && kind.is_some() {
+        let side = self.side.frame(motion);
+        if side.is_some_and(|f| f.moving) {
             window.request_animation_frame();
         }
-        let side_panel = kind.and_then(|k| {
-            let panel = match k {
+        let side_panel = side.and_then(|frame| {
+            let panel = match frame.kind {
                 SideKind::Queue => queue::render(
                     &queue_vm
                         .clone()
@@ -1166,22 +987,7 @@ impl Render for Shell {
                     devices::render(&menu, &self.vm, &t).into_any_element()
                 }
             };
-            Some(
-                div()
-                    .flex_none()
-                    .h_full()
-                    .w(m.queue_width * width)
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .relative()
-                            .w(m.queue_width)
-                            .h_full()
-                            .opacity(shown)
-                            .left(px(56. * (1. - shown)))
-                            .child(panel),
-                    ),
-            )
+            Some(frame.render(panel, &t))
         });
         let body = div()
             .flex()
@@ -1316,11 +1122,7 @@ impl Render for Shell {
             )
         }
         .font_weight(FontWeight::NORMAL)
-        .children(popup)
-        .children(auth_dialog)
-        .children(setup_dialog)
-        .children(choice_dialog)
-        .children(update_dialog)
+        .children(overlays.into_iter().flatten())
     }
 }
 
@@ -1342,39 +1144,4 @@ mod key_tests {
     fn all_bindings_parse() {
         assert_eq!(super::key_bindings().len(), 13);
     }
-}
-
-/// The right panel shown beside the page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SideKind {
-    Queue,
-    Devices,
-}
-
-/// How long a closed menu takes to fade out.
-const MENU_OUT_SECS: f32 = 0.12;
-
-/// How long the right panel takes to slide in or out.
-const SIDE_SECS: f32 = 0.3;
-
-/// How long the lyrics take to glide to the next line.
-const LYRICS_GLIDE_SECS: f32 = 0.45;
-
-struct LyricsGlide {
-    from: Pixels,
-    to: Pixels,
-    start: std::time::Instant,
-}
-
-/// Scroll offset that puts line `ix` a third of the way down the lyrics view
-/// (40% in the full window); `None` before the lines have been laid out.
-fn lyrics_target(h: &gpui::ScrollHandle, ix: usize, full: bool) -> Option<Pixels> {
-    let item = h.bounds_for_item(ix)?;
-    let view = h.bounds();
-    if view.size.height <= Pixels::ZERO {
-        return None;
-    }
-    let anchor = view.size.height * if full { 0.4 } else { 0.3 };
-    let y = view.top() + anchor - item.top();
-    Some(y.clamp(-h.max_offset().y, Pixels::ZERO))
 }

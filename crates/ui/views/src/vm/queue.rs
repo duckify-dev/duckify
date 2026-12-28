@@ -45,10 +45,7 @@ fn entry(s: &AppState, id: &TrackId) -> QueueEntry {
             artist: t.artist_names(),
             artists: t.artists.clone(),
             album: super::album_route(t),
-            cover_seed: t
-                .album
-                .as_ref()
-                .map_or_else(|| id.to_string(), |a| a.id.to_string()),
+            cover_seed: super::cover_seed(t),
             cover_url: super::track_cover(t, super::COVER_SMALL),
             cover_url_large: super::track_cover(t, super::COVER_LARGE),
             mixed_in,

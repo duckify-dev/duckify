@@ -44,7 +44,7 @@ pub fn install(app: AppHandle, cx: &mut App) {
     });
     let updates = app.clone();
     cx.on_action(move |_: &CheckForUpdates, cx| {
-        if let Some(updates) = cx.try_global::<Hooks>().and_then(|h| h.updates.clone()) {
+        if let Some(updates) = crate::hook(cx, |h| h.updates.clone()) {
             updates.check();
         }
         // The answer is shown in Settings.

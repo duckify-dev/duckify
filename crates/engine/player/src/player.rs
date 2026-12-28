@@ -96,8 +96,8 @@ pub struct PlayerHandle {
 
 impl PlayerHandle {
     /// Šalje komandu; `false` ako plejer više ne radi.
-    pub fn send(&self, cmd: PlayerCommand) -> bool {
-        self.tx.send(Msg::Command(cmd)).is_ok()
+    pub fn send(&self, cmd: impl Into<PlayerCommand>) -> bool {
+        self.tx.send(Msg::Command(cmd.into())).is_ok()
     }
 }
 
@@ -183,7 +183,7 @@ impl Player {
         self.handle.clone()
     }
 
-    pub fn send(&self, cmd: PlayerCommand) -> bool {
+    pub fn send(&self, cmd: impl Into<PlayerCommand>) -> bool {
         self.handle.send(cmd)
     }
 }
@@ -411,12 +411,8 @@ impl<O: AudioSink> Engine<O> {
                 start,
                 context,
             } => {
-                self.failures = 0;
-                match self.queue.set_context(tracks, start, context).cloned() {
-                    Some(item) => self.jump_to(item.id),
-                    None => self.dispatch(Input::Stop),
-                }
-                self.emit_queue();
+                let first = self.queue.set_context(tracks, start, context).cloned();
+                self.start_with(first);
             }
             PlayerCommand::GoOnWith { tracks, context } => {
                 if self.state.track().is_some() && self.queue.go_on_with(&tracks, &context) {
@@ -465,81 +461,28 @@ impl<O: AudioSink> Engine<O> {
             }
             PlayerCommand::Seek(pos) => self.dispatch(Input::Seek(pos)),
             PlayerCommand::SkipTo(target) => {
-                let Some(item) = self.queue.skip_to(&target).cloned() else {
-                    tracing::warn!(?target, "track not in queue");
-                    return;
-                };
-                self.failures = 0;
-                self.jump_to(item.id);
-                self.emit_queue();
+                let item = self.queue.skip_to(&target).cloned();
+                self.go_to(item);
             }
             PlayerCommand::BackTo { back, track_id } => {
-                let Some(item) = self.queue.back_to(back, &track_id).cloned() else {
-                    tracing::warn!(%track_id, "track not in history");
-                    return;
-                };
-                self.failures = 0;
-                self.jump_to(item.id);
-                self.emit_queue();
-            }
-            PlayerCommand::Suggest { context_id, tracks } => {
-                if self.queue.suggest(context_id, tracks) {
-                    self.queue_changed();
-                }
+                let item = self.queue.back_to(back, &track_id).cloned();
+                self.go_to(item);
             }
             PlayerCommand::SetVolume(v) => {
                 self.volume = v.clamp(0.0, 1.0);
                 self.apply_volume();
                 self.emit(PlayerEvent::VolumeChanged(self.volume));
             }
-            PlayerCommand::SetShuffle(mode) => {
-                self.queue.set_shuffle(mode);
-                self.emit(PlayerEvent::ShuffleChanged(mode));
-                self.queue_changed();
-            }
-            PlayerCommand::MixIn(items) => {
-                if self.queue.mix_in(items) {
-                    self.queue_changed();
-                }
-            }
-            PlayerCommand::KeepMixedIn(id) => {
-                if self.queue.keep_mixed_in(&id) {
-                    self.queue_changed();
-                }
-            }
             PlayerCommand::PlayFromStart { tracks, context } => {
-                self.failures = 0;
-                match self.queue.set_context_from_start(tracks, context).cloned() {
-                    Some(item) => self.jump_to(item.id),
-                    None => self.dispatch(Input::Stop),
+                let first = self.queue.set_context_from_start(tracks, context).cloned();
+                self.start_with(first);
+            }
+            PlayerCommand::Queue(edit) => {
+                let applied = self.queue.apply(edit);
+                if let Some(event) = applied.event {
+                    self.emit(event);
                 }
-                self.emit_queue();
-            }
-            PlayerCommand::SetRecent(tracks) => self.queue.set_recent(tracks),
-            PlayerCommand::SetRepeat(mode) => {
-                self.queue.set_repeat(mode);
-                self.emit(PlayerEvent::RepeatChanged(mode));
-                self.queue_changed();
-            }
-            PlayerCommand::Enqueue(items) => {
-                self.queue.enqueue(items);
-                self.queue_changed();
-            }
-            PlayerCommand::PlayNext(items) => {
-                self.queue.play_next(items);
-                self.queue_changed();
-            }
-            PlayerCommand::ClearQueue => {
-                self.queue.clear_up_next();
-                self.queue_changed();
-            }
-            PlayerCommand::RemoveFromQueue(location) => {
-                if self.queue.remove(location) {
-                    self.queue_changed();
-                }
-            }
-            PlayerCommand::MoveInQueue { from, to } => {
-                if self.queue.move_to(from, to) {
+                if applied.changed {
                     self.queue_changed();
                 }
             }
@@ -557,6 +500,27 @@ impl<O: AudioSink> Engine<O> {
                 }
             }
         }
+    }
+
+    /// A new context plays from `first`; without one there is nothing to play.
+    fn start_with(&mut self, first: Option<QueueItem>) {
+        self.failures = 0;
+        match first {
+            Some(item) => self.jump_to(item.id),
+            None => self.dispatch(Input::Stop),
+        }
+        self.emit_queue();
+    }
+
+    /// The user picked a song in the queue; `None` = it is no longer there.
+    fn go_to(&mut self, item: Option<QueueItem>) {
+        let Some(item) = item else {
+            tracing::warn!("the picked song is not in the queue");
+            return;
+        };
+        self.failures = 0;
+        self.jump_to(item.id);
+        self.emit_queue();
     }
 
     // --- sleep timer ---

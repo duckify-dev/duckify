@@ -26,6 +26,27 @@ pub enum Route {
     Lyrics,
 }
 
+impl Route {
+    /// Settings or one of the screens under it.
+    pub fn is_settings(&self) -> bool {
+        match self {
+            Self::Settings
+            | Self::SettingsEqualizer
+            | Self::SettingsCrossfade
+            | Self::SettingsProxy
+            | Self::SettingsShortcuts => true,
+            Self::Home
+            | Self::Saved
+            | Self::Playlist(_)
+            | Self::Album(_)
+            | Self::Artist(_)
+            | Self::Search
+            | Self::Library
+            | Self::Lyrics => false,
+        }
+    }
+}
+
 /// Istorija ekrana kao u pregledaču.
 #[derive(Clone, Debug, Default)]
 pub struct History {

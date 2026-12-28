@@ -1,6 +1,7 @@
 //! Radio: songs similar to a chosen song, album, artist or playlist, played instead of
 //! the current list. That one goes on until they are found.
 
+use super::support::{failed, title_of};
 use crate::bus::EventBus;
 use crate::store::Action;
 use duckify_domain::ports::{RadioSeed, Recommendations};
@@ -120,11 +121,7 @@ impl RadioService {
             }
             Err(e) => {
                 tracing::warn!(error = %e, "no radio");
-                let action = duckify_i18n::t("notice.action_radio");
-                self.bus.publish(Action::Notice(duckify_i18n::tf(
-                    "notice.failed",
-                    &[("action", &action), ("error", &e)],
-                )));
+                self.bus.publish(failed("notice.action_radio", &e));
                 return;
             }
         };
@@ -135,10 +132,7 @@ impl RadioService {
         let mut tracks: Vec<Track> = first.into_iter().chain(songs).collect();
         // The same song from another release has a different ID.
         let mut present = HashSet::new();
-        tracks.retain(|t| {
-            let artist = t.artists.first().map(|a| a.id.clone());
-            present.insert((t.name.to_lowercase(), artist))
-        });
+        tracks.retain(|t| present.insert(title_of(t)));
         tracing::info!(songs = tracks.len(), "radio starts");
         let items = tracks.iter().map(QueueItem::from).collect();
         self.bus.publish(Action::TracksKnown(tracks));

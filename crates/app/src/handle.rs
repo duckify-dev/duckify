@@ -4,14 +4,15 @@
 
 use crate::bus::EventBus;
 use crate::services::{
-    ArtistRequest, Change, ClearHook, CollectionRequest, LibraryRequest, PlaylistMove, Radio,
-    RecentRequest, SessionRequest,
+    ArtistRequest, Change, ClearHook, CollectionRequest, ConnectRequest, LibraryRequest,
+    PlaylistMove, Radio, RecentRequest, SessionRequest,
 };
 use crate::store::{Action, AppState, KeptPage, RecentSearch, SleepTimer};
 use duckify_domain::ports::ReleaseKind;
 use duckify_domain::{Album, AlbumId, Artist, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
-    PlayContext, PlayerCommand, QueueItem, QueueLocation, QueueSlot, RepeatMode, ShuffleMode,
+    PlayContext, PlayerCommand, QueueEdit, QueueItem, QueueLocation, QueueSlot, RepeatMode,
+    ShuffleMode,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -24,6 +25,7 @@ pub struct AppHandle {
     pub(crate) radio: mpsc::UnboundedSender<Radio>,
     pub(crate) recent: mpsc::UnboundedSender<RecentRequest>,
     pub(crate) library: mpsc::UnboundedSender<LibraryRequest>,
+    pub(crate) connect: mpsc::UnboundedSender<ConnectRequest>,
     pub(crate) artist: mpsc::UnboundedSender<ArtistRequest>,
     pub(crate) collection: mpsc::UnboundedSender<CollectionRequest>,
     pub(crate) session: mpsc::UnboundedSender<SessionRequest>,
@@ -180,7 +182,7 @@ impl AppHandle {
     }
 
     pub fn set_shuffle(&self, mode: ShuffleMode) {
-        self.cmd(PlayerCommand::SetShuffle(mode));
+        self.cmd(QueueEdit::SetShuffle(mode));
     }
 
     /// Shuffles what plays next; smart shuffle stays if it is already on.
@@ -203,11 +205,11 @@ impl AppHandle {
 
     /// The song suggested by smart shuffle was added to the list that plays.
     pub fn keep_suggested(&self, id: TrackId) {
-        self.cmd(PlayerCommand::KeepMixedIn(id));
+        self.cmd(QueueEdit::KeepMixedIn(id));
     }
 
     pub fn set_repeat(&self, mode: RepeatMode) {
-        self.cmd(PlayerCommand::SetRepeat(mode));
+        self.cmd(QueueEdit::SetRepeat(mode));
     }
 
     pub fn cycle_repeat(&self) {
@@ -217,24 +219,24 @@ impl AppHandle {
 
     pub fn enqueue(&self, tracks: &[Track]) {
         self.bus.publish(Action::TracksKnown(tracks.to_vec()));
-        self.cmd(PlayerCommand::Enqueue(
+        self.cmd(QueueEdit::Enqueue(
             tracks.iter().map(QueueItem::from).collect(),
         ));
     }
 
     pub fn play_next(&self, tracks: &[Track]) {
         self.bus.publish(Action::TracksKnown(tracks.to_vec()));
-        self.cmd(PlayerCommand::PlayNext(
+        self.cmd(QueueEdit::PlayNext(
             tracks.iter().map(QueueItem::from).collect(),
         ));
     }
 
     pub fn clear_queue(&self) {
-        self.cmd(PlayerCommand::ClearQueue);
+        self.cmd(QueueEdit::Clear);
     }
 
     pub fn remove_from_queue(&self, location: QueueLocation) {
-        self.cmd(PlayerCommand::RemoveFromQueue(location));
+        self.cmd(QueueEdit::Remove(location));
     }
 
     /// Starts the sleep timer over; `None` turns it off.
@@ -243,7 +245,7 @@ impl AppHandle {
     }
 
     pub fn move_in_queue(&self, from: QueueLocation, to: QueueSlot) {
-        self.cmd(PlayerCommand::MoveInQueue { from, to });
+        self.cmd(QueueEdit::Move { from, to });
     }
 
     // --- pretraga i biblioteka ---
@@ -318,7 +320,7 @@ impl AppHandle {
 
     /// Reads the account's Spotify Connect devices.
     pub fn load_devices(&self) {
-        self.lib(LibraryRequest::LoadDevices);
+        let _ = self.connect.send(ConnectRequest::LoadDevices);
     }
 
     /// Moves playback to a Connect device: pauses here and continues the current
@@ -327,7 +329,7 @@ impl AppHandle {
         let s = self.state();
         if s.plays_elsewhere() {
             // From one device to another, with the queue it has there.
-            self.lib(LibraryRequest::PlayOn {
+            let _ = self.connect.send(ConnectRequest::PlayOn {
                 device,
                 tracks: Vec::new(),
                 position: Duration::ZERO,
@@ -341,7 +343,7 @@ impl AppHandle {
         if !tracks.is_empty() {
             self.cmd(PlayerCommand::SentElsewhere(tracks.clone()));
         }
-        self.lib(LibraryRequest::PlayOn {
+        let _ = self.connect.send(ConnectRequest::PlayOn {
             device,
             tracks,
             position,
@@ -470,8 +472,8 @@ impl AppHandle {
         self.bus.publish(Action::DismissNotice(id));
     }
 
-    fn cmd(&self, c: PlayerCommand) {
-        let _ = self.player.send(c);
+    fn cmd(&self, c: impl Into<PlayerCommand>) {
+        let _ = self.player.send(c.into());
     }
 
     fn lib(&self, r: LibraryRequest) {

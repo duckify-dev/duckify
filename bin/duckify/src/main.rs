@@ -7,6 +7,7 @@
 
 mod autostart;
 mod cli;
+mod demo;
 #[cfg(any(target_os = "windows", test))]
 mod direct_output;
 mod handover;
@@ -18,6 +19,7 @@ mod media;
 mod memory;
 mod null_sink;
 mod proxy;
+mod settings;
 mod updates;
 mod wiring;
 
@@ -70,8 +72,8 @@ fn main() -> anyhow::Result<()> {
     if !args.demo && !args.cli {
         wiring::note_new_user(&mut cfg, paths.as_ref());
     }
-    let appearance = wiring::appearance_from_config(cfg.ui.theme);
-    let accent_palette = wiring::accent_palette_from_config(cfg.ui.palette);
+    let appearance = settings::appearance_from_config(cfg.ui.theme);
+    let accent_palette = settings::accent_palette_from_config(cfg.ui.palette);
     if let Some(lang) = cfg
         .ui
         .language
@@ -80,8 +82,8 @@ fn main() -> anyhow::Result<()> {
     {
         duckify_i18n::set_lang(lang);
     }
-    let eq = wiring::eq_control(&cfg);
-    let fade = wiring::fade_control(&args, &cfg);
+    let eq = settings::eq_control(&cfg);
+    let fade = settings::fade_control(&args, &cfg);
     let secrets = wiring::secrets();
     let proxy = std::sync::Arc::new(wiring::proxy_control(&args, secrets.clone()));
     // Nobody is there to sign in, so that waits for the first window.

@@ -4,8 +4,8 @@
 //! ručni red (`up_next`, ima prednost), predloge koji se puštaju kad kontekst
 //! ponestane (`suggested`) i istoriju.
 
-use crate::command::{PlayContext, QueueItem, QueueLocation, QueueSection, QueueSlot};
-use crate::event::QueueSnapshot;
+use crate::command::{PlayContext, QueueEdit, QueueItem, QueueLocation, QueueSection, QueueSlot};
+use crate::event::{PlayerEvent, QueueSnapshot};
 use crate::policy::repeat::RepeatMode;
 use crate::policy::shuffle::{shuffle_fresh, ShuffleMode, ShuffleStrategy};
 use duckify_domain::TrackId;
@@ -33,6 +33,24 @@ enum Origin {
 struct Entry {
     item: QueueItem,
     origin: Origin,
+}
+
+/// What came of a [`QueueEdit`].
+#[derive(Debug, PartialEq)]
+pub struct Applied {
+    /// What comes next may be another song now, so the snapshot has to go out.
+    pub changed: bool,
+    /// Goes out before the snapshot.
+    pub event: Option<PlayerEvent>,
+}
+
+impl From<bool> for Applied {
+    fn from(changed: bool) -> Self {
+        Self {
+            changed,
+            event: None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -84,6 +102,48 @@ impl Queue {
             strategy,
             rng,
         }
+    }
+
+    /// Makes a change that leaves the current song alone.
+    pub fn apply(&mut self, edit: QueueEdit) -> Applied {
+        let changed = match edit {
+            QueueEdit::SetRecent(tracks) => {
+                self.set_recent(tracks);
+                false
+            }
+            QueueEdit::SetShuffle(mode) => {
+                self.set_shuffle(mode);
+                return Applied {
+                    changed: true,
+                    event: Some(PlayerEvent::ShuffleChanged(mode)),
+                };
+            }
+            QueueEdit::SetRepeat(mode) => {
+                self.set_repeat(mode);
+                return Applied {
+                    changed: true,
+                    event: Some(PlayerEvent::RepeatChanged(mode)),
+                };
+            }
+            QueueEdit::MixIn(items) => self.mix_in(items),
+            QueueEdit::KeepMixedIn(id) => self.keep_mixed_in(&id),
+            QueueEdit::Enqueue(items) => {
+                self.enqueue(items);
+                true
+            }
+            QueueEdit::PlayNext(items) => {
+                self.play_next(items);
+                true
+            }
+            QueueEdit::Suggest { context_id, tracks } => self.suggest(context_id, tracks),
+            QueueEdit::Clear => {
+                self.clear_up_next();
+                true
+            }
+            QueueEdit::Remove(location) => self.remove(location),
+            QueueEdit::Move { from, to } => self.move_to(from, to),
+        };
+        changed.into()
     }
 
     pub fn context(&self) -> &PlayContext {

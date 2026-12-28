@@ -4,7 +4,8 @@
 //! What was loaded is kept in memory and on disk, so opening an artist again sends
 //! no request while it is fresh. More songs, albums and singles load only when the user asks.
 
-use super::library_service::{check_liked, now_ms, LIST_CACHE_TTL};
+use super::disk::{is_fresh, now_ms, Disk};
+use super::library::check_liked;
 use crate::bus::EventBus;
 use crate::store::{Action, ArtistPage, Loadable, Releases, SessionStatus};
 use duckify_domain::ports::{
@@ -143,15 +144,11 @@ struct SavedTop {
     fetched_at_ms: u64,
 }
 
-fn is_fresh(fetched_at_ms: u64) -> bool {
-    now_ms().saturating_sub(fetched_at_ms) < FRESH.as_millis() as u64
-}
-
 /// Loaded artists, with the time when they were read from the server.
 struct Cache {
     /// `None` = used since the start, but now only on disk.
     memory: HashMap<ArtistId, Option<(ArtistPage, u64)>>,
-    disk: Option<Arc<dyn KeyValueStore>>,
+    disk: Disk,
 }
 
 fn cache_key(id: &ArtistId) -> String {
@@ -160,31 +157,11 @@ fn cache_key(id: &ArtistId) -> String {
 }
 
 impl Cache {
-    fn read<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
-        let bytes = self.disk.as_ref()?.get(key).ok()??;
-        serde_json::from_slice(&bytes)
-            .map_err(|e| tracing::debug!(error = %e, key, "saved artists unreadable"))
-            .ok()
-    }
-
-    fn write(&self, key: &str, value: &impl serde::Serialize) {
-        let Some(disk) = &self.disk else { return };
-        let r = serde_json::to_vec(value)
-            .map_err(|e| e.to_string())
-            .and_then(|b| {
-                disk.put(key, &b, Some(LIST_CACHE_TTL))
-                    .map_err(|e| e.to_string())
-            });
-        if let Err(e) = r {
-            tracing::warn!(error = %e, key, "artists not saved");
-        }
-    }
-
     fn get(&mut self, id: &ArtistId) -> Option<(ArtistPage, u64)> {
         if let Some(Some(found)) = self.memory.get(id) {
             return Some(found.clone());
         }
-        let saved: CachedArtist = self.read(&cache_key(id))?;
+        let saved: CachedArtist = self.disk.read(&cache_key(id))?;
         let found = (saved.page.into_page(id.clone()), saved.fetched_at_ms);
         self.memory.insert(id.clone(), Some(found.clone()));
         Some(found)
@@ -205,13 +182,13 @@ impl Cache {
             page: saved,
             fetched_at_ms,
         };
-        self.write(&cache_key(&page.id), &saved);
+        self.disk.cache(&cache_key(&page.id), &saved);
     }
 
     /// Leaves the artists only on disk; without one they stay. So does `kept`, which
     /// shares its songs and albums with the page on screen.
     fn free_memory(&mut self, kept: Option<&ArtistId>) {
-        if self.disk.is_some() {
+        if self.disk.is_there() {
             self.memory
                 .iter_mut()
                 .filter(|(id, _)| Some(*id) != kept)
@@ -222,13 +199,9 @@ impl Cache {
     /// Forgets the top artists and those opened since the start; others on disk expire by themselves.
     fn clear(&mut self) {
         for (id, _) in self.memory.drain() {
-            if let Some(disk) = &self.disk {
-                let _ = disk.delete(&cache_key(&id));
-            }
+            self.disk.delete(&cache_key(&id));
         }
-        if let Some(disk) = &self.disk {
-            let _ = disk.delete(TOP_KEY);
-        }
+        self.disk.delete(TOP_KEY);
     }
 }
 
@@ -270,7 +243,7 @@ impl<C: ArtistReader + TopItems + SavedTracks + 'static> ArtistService<C> {
             bus,
             cache: Cache {
                 memory: HashMap::new(),
-                disk,
+                disk: disk.into(),
             },
             page: None,
             fetched_at_ms: 0,
@@ -290,7 +263,7 @@ impl<C: ArtistReader + TopItems + SavedTracks + 'static> ArtistService<C> {
     }
 
     pub async fn run(mut self) {
-        self.top = self.cache.read(TOP_KEY);
+        self.top = self.cache.disk.read(TOP_KEY);
         if let Some(top) = &self.top {
             self.bus.publish(Action::TopArtists(top.artists.clone()));
         }
@@ -336,7 +309,7 @@ impl<C: ArtistReader + TopItems + SavedTracks + 'static> ArtistService<C> {
         let saved = self.top.as_ref().filter(|t| t.owner == account);
         // Again also when they are on screen: a login that ended took them away.
         let shown = saved.map(|t| t.artists.clone()).unwrap_or_default();
-        let fresh = saved.is_some_and(|t| is_fresh(t.fetched_at_ms));
+        let fresh = saved.is_some_and(|t| is_fresh(t.fetched_at_ms, FRESH));
         self.bus.publish(Action::TopArtists(shown));
         if fresh {
             return;
@@ -359,7 +332,7 @@ impl<C: ArtistReader + TopItems + SavedTracks + 'static> ArtistService<C> {
                     artists: Arc::new(page.items),
                     fetched_at_ms: now_ms(),
                 };
-                self.cache.write(TOP_KEY, &top);
+                self.cache.disk.cache(TOP_KEY, &top);
                 self.bus.publish(Action::TopArtists(top.artists.clone()));
                 self.top = Some(top);
             }
@@ -385,7 +358,7 @@ impl<C: ArtistReader + TopItems + SavedTracks + 'static> ArtistService<C> {
         }
         self.stop();
         let cached = self.cache.get(&id);
-        let fresh = cached.as_ref().is_some_and(|(_, at)| is_fresh(*at));
+        let fresh = cached.as_ref().is_some_and(|(_, at)| is_fresh(*at, FRESH));
         let (page, at) = cached.unwrap_or_else(|| (ArtistPage::loading(id.clone()), 0));
         if let Some(songs) = page.songs.loaded() {
             let ids = songs.iter().map(|t| t.id.clone()).collect();

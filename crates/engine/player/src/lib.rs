@@ -21,10 +21,12 @@ mod remote;
 mod smart;
 pub mod state;
 
-pub use command::{PlayContext, PlayerCommand, QueueItem, QueueLocation, QueueSection, QueueSlot};
+pub use command::{
+    PlayContext, PlayerCommand, QueueEdit, QueueItem, QueueLocation, QueueSection, QueueSlot,
+};
 pub use event::{Elsewhere, PlayerEvent, QueueSnapshot};
 pub use player::{Player, PlayerConfig, PlayerHandle};
 pub use policy::repeat::RepeatMode;
 pub use policy::shuffle::{BalancedShuffle, RandomShuffle, ShuffleMode, ShuffleStrategy};
-pub use queue::{Queue, RECENT_LIMIT};
+pub use queue::{Applied, Queue, RECENT_LIMIT};
 pub use state::{transition, Effect, Input, PlaybackError, PlayerState};

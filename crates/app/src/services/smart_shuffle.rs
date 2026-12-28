@@ -1,9 +1,10 @@
 //! Smart shuffle: asks for songs that go with the list that plays, and says when the
 //! queue needs more of them. Putting them in place is the queue's job.
 
-use duckify_domain::ports::{RecommendationRequest, RecommendationSource, Recommendations};
+use super::support::source_of;
+use duckify_domain::ports::{RecommendationRequest, Recommendations};
 use duckify_domain::{CatalogError, Track, TrackId};
-use duckify_player::{PlayContext, QueueSnapshot, ShuffleMode};
+use duckify_player::{QueueSnapshot, ShuffleMode};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -167,17 +168,6 @@ fn needs_more(queue: &QueueSnapshot) -> bool {
         REFILL_AFTER
     };
     after_last >= needed
-}
-
-fn source_of(context: &PlayContext) -> RecommendationSource {
-    use RecommendationSource as S;
-    match context {
-        PlayContext::Playlist(id) => S::Playlist(id.clone()),
-        PlayContext::Album(id) => S::Album(id.clone()),
-        PlayContext::Artist(id) => S::Artist(id.clone()),
-        PlayContext::SavedTracks => S::SavedTracks,
-        PlayContext::None => S::Tracks,
-    }
 }
 
 #[cfg(test)]

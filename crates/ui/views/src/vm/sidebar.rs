@@ -97,14 +97,7 @@ impl SidebarVm {
             .map(|section| NavEntry {
                 section,
                 selected: &section.route() == route
-                    || (section == NavSection::Settings
-                        && matches!(
-                            route,
-                            Route::SettingsEqualizer
-                                | Route::SettingsCrossfade
-                                | Route::SettingsProxy
-                                | Route::SettingsShortcuts
-                        )),
+                    || (section == NavSection::Settings && route.is_settings()),
             })
             .collect();
         let (playlists, loading, error) = match &s.library.playlists {

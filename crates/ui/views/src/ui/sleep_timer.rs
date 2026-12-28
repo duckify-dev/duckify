@@ -1,7 +1,7 @@
 //! Settings: the row that sets the sleep timer and shows how much of it is left.
 
-use super::settings::{row, settings_dropdown};
-use crate::shell_vm::ShellVm;
+use super::settings::{row, Choice};
+use crate::shell_vm::{Dropdown, ShellVm};
 use duckify_app::{Sleep, SleepTimer};
 use duckify_i18n::{t as t_, tn};
 use duckify_theme::Theme;
@@ -31,27 +31,19 @@ fn current_label(sleep: Option<Sleep>) -> String {
     }
 }
 
-pub fn entry(sleep: Option<Sleep>, open: bool, shell: &Entity<ShellVm>, t: &Theme) -> Div {
-    let (toggle, pick) = (shell.clone(), shell.clone());
-    let menu = settings_dropdown(
-        "sleep-timer",
-        current_label(sleep),
-        CHOICES.map(choice_label).into(),
-        CHOICES
-            .iter()
-            .position(|c| *c == sleep.map(|s| s.timer))
-            .unwrap_or_default(),
-        open,
-        t,
-        move |open, _, cx| toggle.update(cx, |s, cx| s.set_sleep_menu(open, cx)),
-        move |index, _, cx| {
-            pick.update(cx, |s, cx| {
-                if let Some(choice) = CHOICES.get(index) {
-                    s.app().set_sleep_timer(*choice);
-                }
-                s.set_sleep_menu(false, cx);
-            });
-        },
-    );
+pub fn entry(
+    sleep: Option<Sleep>,
+    open: Option<Dropdown>,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> Div {
+    let chosen = sleep.map(|s| s.timer);
+    let menu = Choice {
+        shown: Some(current_label(sleep)),
+        ..Choice::new(Dropdown::Sleep, CHOICES, choice_label, chosen)
+    }
+    .render(open, shell, t, |choice, s, _| {
+        s.app().set_sleep_timer(choice)
+    });
     row(t, &t_("sleep.title"), menu)
 }

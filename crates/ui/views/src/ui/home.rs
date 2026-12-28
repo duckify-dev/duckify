@@ -9,10 +9,11 @@ use super::collection::{self, album_tile, artist_tile};
 use super::{links, load_failed, loading_indicator};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{
-    track_cover, AlbumCard, ArtistCard, DragOver, LibraryEntry, LibraryTab, MixCard, PlaylistDrag,
-    PlaylistEntry, PlaylistPlace, Route, SidebarVm, COVER_SMALL,
+    album_card, album_route, cover_seed, track_cover, AlbumCard, ArtistCard, DragOver,
+    LibraryEntry, LibraryTab, MixCard, PlaylistDrag, PlaylistEntry, PlaylistPlace, Route,
+    SidebarVm, COVER_LARGE, COVER_SMALL,
 };
-use duckify_app::PlayContext;
+use duckify_app::{AppState, PlayContext};
 use duckify_components::{
     drag_hover, Cover, DragPreview, DropSlot, HorizontalList, Icon, IconButton, IconName,
     PillButton, PillStyle, TextField,
@@ -56,6 +57,19 @@ pub enum Hero {
     Saved,
 }
 
+impl Hero {
+    pub fn from_state(s: &AppState, playing: bool) -> Self {
+        s.current_track().map_or(Self::Saved, |t| Self::NowPlaying {
+            title: t.name.clone(),
+            artists: t.artists.clone(),
+            seed: cover_seed(t),
+            cover_url: track_cover(t, COVER_LARGE),
+            playing,
+            album: album_route(t),
+        })
+    }
+}
+
 /// What Spotify says the user likes.
 pub struct Picks {
     /// Most played first.
@@ -67,6 +81,20 @@ pub struct Picks {
     pub made_for_you: Vec<MixCard>,
     pub top_mixes: Vec<MixCard>,
     pub artists: Vec<ArtistCard>,
+}
+
+impl Picks {
+    pub fn from_state(s: &AppState) -> Self {
+        let l = &s.library;
+        Self {
+            songs: l.top_songs.clone(),
+            current: s.playback.track.clone(),
+            new_releases: l.new_releases.iter().map(album_card).collect(),
+            made_for_you: l.shelves.made_for_you.iter().map(MixCard::from).collect(),
+            top_mixes: l.shelves.top_mixes.iter().map(MixCard::from).collect(),
+            artists: l.top_artists.iter().map(ArtistCard::from).collect(),
+        }
+    }
 }
 
 /// Marks the drag as one of a playlist; [`ShellVm`] knows which one and where to.
