@@ -71,6 +71,16 @@ fn t(key: &str) -> String {
     duckify_i18n::t(key)
 }
 
+fn cancel_item(shell: &Entity<ShellVm>) -> Entry {
+    let shell = shell.clone();
+    Entry::Item(
+        Item::new(t("menu.cancel"), move |_, cx| {
+            shell.update(cx, |s, cx| s.close_menu(cx))
+        })
+        .icon(IconName::Close),
+    )
+}
+
 fn remove_queue_item(shell: &Entity<ShellVm>, location: QueueLocation) -> Entry {
     let shell = shell.clone();
     Entry::Item(
@@ -188,10 +198,12 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             }
             if current.is_some() {
                 let (s, id) = (s.clone(), id.clone());
-                out.push(Entry::Item(Item::new(
-                    t("sidebar.remove_from_folder"),
-                    move |_, cx| s.update(cx, |s, cx| s.move_playlist(id.clone(), None, cx)),
-                )));
+                out.push(Entry::Item(
+                    Item::new(t("sidebar.remove_from_folder"), move |_, cx| {
+                        s.update(cx, |s, cx| s.move_playlist(id.clone(), None, cx))
+                    })
+                    .icon(IconName::Folder),
+                ));
             }
             if !out.is_empty() {
                 out.push(Entry::Separator);
@@ -238,9 +250,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .icon(IconName::Pencil)
                     .keep(),
                 ),
-                Entry::Item(Item::new(t("menu.cancel"), move |_, cx| {
-                    s2.update(cx, |s, cx| s.close_menu(cx))
-                })),
+                cancel_item(&s2),
             ]
         }
         MenuKind::DeletePlaylist(id) => {
@@ -268,9 +278,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                 .hint(t("menu.delete_confirm_hint"))
                 .danger(),
             ));
-            out.push(Entry::Item(Item::new(t("menu.cancel"), move |_, cx| {
-                s2.update(cx, |s, cx| s.close_menu(cx))
-            })));
+            out.push(cancel_item(&s2));
             out
         }
         MenuKind::Folder(id) => {
@@ -374,9 +382,7 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .hint(t("eq.delete_hint"))
                     .danger(),
                 ),
-                Entry::Item(Item::new(t("menu.cancel"), move |_, cx| {
-                    s2.update(cx, |s, cx| s.close_menu(cx))
-                })),
+                cancel_item(&s2),
             ]
         }
         MenuKind::QueueTrack { location } => vec![remove_queue_item(&s, location.clone())],
