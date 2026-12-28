@@ -258,6 +258,10 @@ pub struct FakeCatalog {
     pub playlists_fail: std::sync::Mutex<Option<CatalogError>>,
     /// Renaming and reordering a playlist fail with this until it is taken out.
     pub edits_fail: std::sync::Mutex<Option<CatalogError>>,
+    /// Adding songs to a playlist never ends.
+    pub adding_hangs: std::sync::atomic::AtomicBool,
+    /// How many songs every request added to a playlist.
+    pub added: std::sync::Mutex<Vec<usize>>,
 }
 
 /// Pravi pesmu sa zadatim ID-jem, imenom, izvođačem i albumom.
@@ -582,6 +586,10 @@ impl PlaylistWriter for FakeCatalog {
     }
 
     async fn add(&self, id: &PlaylistId, tracks: &[TrackId]) -> Result<(), CatalogError> {
+        if self.adding_hangs.load(std::sync::atomic::Ordering::SeqCst) {
+            return std::future::pending().await;
+        }
+        self.added.lock().expect("lock").push(tracks.len());
         let mut g = self.playlists.lock().expect("lock");
         let (p, t) = g
             .iter_mut()

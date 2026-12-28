@@ -2086,6 +2086,40 @@ async fn many_songs_are_removed_and_unliked_together() {
     assert!(!s.library.liked.contains(&ids[99]) && s.library.liked.contains(&ids[100]));
 }
 
+#[tokio::test]
+async fn many_songs_are_added_a_request_at_a_time() {
+    let (c, app) = open_editable(&["a"]).await;
+    let h = &app.handle();
+    let added = |name: &str| duckify_i18n::tf("notice.added_to_playlist", &[("name", &name)]);
+    let ids: Vec<TrackId> = (0..230).map(|i| format!("t{i}").as_str().into()).collect();
+    h.create_playlist("Nova".into(), ids);
+    until(h, |s| s.notices.iter().any(|n| n.brief)).await;
+    assert_eq!(*c.added.lock().unwrap(), [100, 100, 30]);
+    let new = c.playlists.lock().unwrap()[0].0.id.clone();
+    h.add_to_playlist(new, vec!["a".into()]);
+    let text = added("Nova");
+    until(h, |s| s.notices.iter().any(|n| n.text == text)).await;
+}
+
+#[tokio::test]
+async fn lists_open_while_a_change_waits_for_the_server() {
+    let (c, app) = open_editable(&["a"]).await;
+    let h = &app.handle();
+    c.add_playlist(fake_playlist("q", "Q"), vec!["b".into()]);
+    c.adding_hangs
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    h.add_to_playlist("p".into(), vec!["b".into()]);
+    h.open_playlist("q".into());
+    let q = ListSource::Playlist("q".into());
+    until(h, |s| {
+        s.library
+            .open
+            .as_ref()
+            .is_some_and(|l| l.source == q && l.complete)
+    })
+    .await;
+}
+
 /// The message with an undo, once it is there.
 async fn undo_offered(h: &AppHandle) -> (String, u64) {
     let s = until(h, |s| s.notices.iter().any(|n| n.undo.is_some())).await;
