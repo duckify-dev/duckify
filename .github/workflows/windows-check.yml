@@ -77,18 +77,33 @@ jobs:
           $app = "$env:LOCALAPPDATA\Programs\Duckify\Duckify.exe"
           $p = Start-Process $app '--demo', '--no-audio', '--verbose' -PassThru -RedirectStandardOutput out.log -RedirectStandardError err.log
           Start-Sleep 20
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $image = [Drawing.Bitmap]::new($area.Width, $area.Height)
-          try {
-            [Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
-            $image.Save("$pwd\screen.png")
-          } catch { Write-Host "No screenshot: $_" }
           $p.Refresh()
           Get-Content out.log, err.log
           if ($p.HasExited) { throw "Duckify stopped with exit code $($p.ExitCode)" }
-          Write-Host "Window: '$($p.MainWindowTitle)' $($p.MainWindowHandle)"
-          if ($p.MainWindowHandle -eq 0) { throw 'Duckify has no window' }
+          $window = $p.MainWindowHandle
+          if ($window -eq 0) { throw 'Duckify has no window' }
+          # The window itself, because Windows' own setup page can cover the screen.
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -Namespace Check -Name User32 -MemberDefinition '
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, int[] rect);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr target, uint flags);'
+          $rect = [int[]]::new(4)
+          [void][Check.User32]::GetWindowRect($window, $rect)
+          $image = [Drawing.Bitmap]::new($rect[2] - $rect[0], $rect[3] - $rect[1])
+          $graphics = [Drawing.Graphics]::FromImage($image)
+          $target = $graphics.GetHdc()
+          # 2: also what the graphics card draws
+          $ok = [Check.User32]::PrintWindow($window, $target, 2)
+          $graphics.ReleaseHdc($target)
+          $image.Save("$pwd\screen.png")
+          $colors = [Collections.Generic.HashSet[int]]::new()
+          for ($x = 0; $x -lt $image.Width; $x += 5) {
+            for ($y = 0; $y -lt $image.Height; $y += 5) {
+              [void]$colors.Add($image.GetPixel($x, $y).ToArgb())
+            }
+          }
+          Write-Host "Window $($image.Width) x $($image.Height), $($colors.Count) colors"
+          if (-not $ok -or $colors.Count -lt 20) { throw 'The window is empty' }
           Stop-Process $p
 
       - name: Upload the screenshot
