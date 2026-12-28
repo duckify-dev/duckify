@@ -3,7 +3,7 @@
 
 use crate::shell_vm::{Menu, MenuKind, ShellVm};
 use crate::vm::{Route, ShareLink};
-use duckify_app::QueueLocation;
+use duckify_app::{QueueLocation, Radio};
 use duckify_components::{Icon, IconName, TextField};
 use duckify_theme::Theme;
 use gpui::{
@@ -129,6 +129,21 @@ fn share_entries(link: Option<ShareLink>, shell: &Entity<ShellVm>, cx: &App) -> 
     out
 }
 
+/// "Play radio"; nothing if `on_spotify` is false (local files) or nothing suggests songs.
+fn radio_entry(radio: Radio, on_spotify: bool, shell: &Entity<ShellVm>, cx: &App) -> Option<Entry> {
+    if !on_spotify || !shell.read(cx).app().can_suggest() {
+        return None;
+    }
+    let s = shell.clone();
+    let play = Item::new(t("menu.play_radio"), move |_, cx| {
+        s.update(cx, |s, cx| {
+            s.close_menu(cx);
+            s.app().play_radio(radio.clone());
+        })
+    });
+    Some(Entry::Item(play.icon(IconName::Radio)))
+}
+
 /// The menu's entries for what was right-clicked.
 fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
     let s = shell.clone();
@@ -170,11 +185,14 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .icon(IconName::Play),
                 ));
             }
-            out.extend(share_entries(
-                ShareLink::playlist(vm.state(), id),
+            let link = ShareLink::playlist(vm.state(), id);
+            out.extend(radio_entry(
+                Radio::Playlist(id.clone()),
+                link.is_some(),
                 shell,
                 cx,
             ));
+            out.extend(share_entries(link, shell, cx));
             let folders: Vec<_> = layout
                 .folders
                 .iter()
@@ -304,6 +322,8 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             let id = id.clone();
             let share = share_entries(ShareLink::album(vm.state(), &id), shell, cx);
             let mut out = open_page(vm, Route::Album(id.clone()), IconName::Album, shell);
+            let radio = Radio::Album(id.clone());
+            out.extend(radio_entry(radio, !share.is_empty(), shell, cx));
             out.push(Entry::Item(
                 Item::new(
                     t(if saved {
@@ -330,6 +350,8 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             let id = id.clone();
             let share = share_entries(ShareLink::artist(vm.state(), &id), shell, cx);
             let mut out = open_page(vm, Route::Artist(id.clone()), IconName::Artist, shell);
+            let radio = Radio::Artist(id.clone());
+            out.extend(radio_entry(radio, !share.is_empty(), shell, cx));
             out.push(Entry::Item(
                 Item::new(
                     t(if followed {
@@ -481,6 +503,9 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .icon(IconName::Queue),
                 ));
             }
+            let on_spotify = ShareLink::track(&tr).is_some();
+            let radio = Radio::Track(Box::new(tr.clone()));
+            out.extend(radio_entry(radio, on_spotify, &s, cx));
             out.push(Entry::Separator);
             {
                 let s = s.clone();

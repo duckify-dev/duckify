@@ -5,8 +5,8 @@
 use crate::ports::{
     AccessToken, AlbumReader, ArtistReader, AudioSink, AuthProvider, AuthState, CatalogSearch,
     Collection, FollowedArtists, PcmStream, PersonalFuture, PersonalPlaylists, PlaylistReader,
-    PlaylistWriter, RecommendationRequest, Recommendations, RecommendationsFuture, SavedTracks,
-    Shelf, SinkEvent, TrackReader, TrackSource,
+    PlaylistWriter, RadioSeed, RecommendationRequest, RecommendationSource, Recommendations,
+    RecommendationsFuture, SavedTracks, Shelf, SinkEvent, TrackReader, TrackSource,
 };
 use crate::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, ArtistSongs, AudioFormat,
@@ -766,6 +766,22 @@ impl Recommendations for FakeRecommendations {
         };
         self.requests.lock().expect("lock").push(request);
         Box::pin(std::future::ready(result))
+    }
+
+    /// Remembered as a request too.
+    fn radio(&self, seed: RadioSeed, limit: usize) -> RecommendationsFuture<'_> {
+        let (source, seeds) = match seed {
+            RadioSeed::Track(id) => (RecommendationSource::Tracks, vec![id]),
+            RadioSeed::Album(id) => (RecommendationSource::Album(id), Vec::new()),
+            RadioSeed::Artist(id) => (RecommendationSource::Artist(id), Vec::new()),
+            RadioSeed::Playlist(id) => (RecommendationSource::Playlist(id), Vec::new()),
+        };
+        self.recommend(RecommendationRequest {
+            source,
+            seeds,
+            exclude: Default::default(),
+            limit,
+        })
     }
 }
 

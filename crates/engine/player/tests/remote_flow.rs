@@ -1190,3 +1190,26 @@ fn a_moved_track_plays_next_here_and_on_the_other_device() {
     phone_near_end(&r);
     fed(&r, "d");
 }
+
+fn go_on_with(r: &Rig, ids: &[&str]) {
+    r.player.send(PlayerCommand::GoOnWith {
+        tracks: ids.iter().map(|i| QueueItem::new(id(i))).collect(),
+        context: PlayContext::None,
+    });
+}
+
+#[test]
+fn a_new_list_goes_on_from_the_song_that_plays() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.start("a");
+    go_on_with(&r, &["a", "r1"]);
+    r.wait(|e| matches!(e, PlayerEvent::QueueChanged(q) if q.next_in_context == [id("r1")]));
+    r.silent();
+    r.player.send(PlayerCommand::Pause);
+    r.expect(RemoteCommand::Pause);
+    go_on_with(&r, &["a", "r2"]);
+    r.expect(RemoteCommand::Resume);
+    go_on_with(&r, &["x", "r3"]);
+    r.start("x");
+}
