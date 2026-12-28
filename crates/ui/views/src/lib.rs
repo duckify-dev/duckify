@@ -93,6 +93,11 @@ pub struct Hooks {
 
 impl gpui::Global for Hooks {}
 
+/// Something the app was given at the start; nothing when it has no hooks (as in tests).
+pub(crate) fn hook<T>(cx: &App, get: impl FnOnce(&Hooks) -> Option<T>) -> Option<T> {
+    cx.try_global::<Hooks>().and_then(get)
+}
+
 /// Opens the system's share window over the given one, at a point in it (logical pixels
 /// from the top left). Called with nothing of GPUI borrowed; gives the error if it fails.
 pub type ShareWindow = std::sync::Arc<
@@ -399,7 +404,7 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
 /// Restarts once the new version is installed. Not in a window's hands, because
 /// the user may have closed it during the download.
 fn restart_into_update(cx: &mut App) {
-    let updates = cx.try_global::<Hooks>().and_then(|h| h.updates.clone());
+    let updates = crate::hook(cx, |h| h.updates.clone());
     if updates.is_some_and(|u| u.status() == UpdateStatus::Installed) {
         // An update found while Duckify is in the background does not bring it up.
         if cx.windows().is_empty() {
@@ -446,9 +451,7 @@ fn open_main_window(
     background::end(&app, cx);
     let options = window_options(Platform::current(), cx);
     #[cfg(target_os = "windows")]
-    let on_window_handle = cx
-        .try_global::<Hooks>()
-        .and_then(|hooks| hooks.window_handle_ready.clone());
+    let on_window_handle = crate::hook(cx, |hooks| hooks.window_handle_ready.clone());
     cx.open_window(options, move |window, cx| {
         #[cfg(target_os = "windows")]
         if let Some(on_ready) = &on_window_handle {

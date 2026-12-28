@@ -10,6 +10,7 @@ mod devices;
 mod dialog;
 pub mod engine;
 pub mod equalizer;
+mod fading;
 mod greeting;
 pub mod home;
 pub mod links;

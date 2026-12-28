@@ -1,7 +1,7 @@
 //! Settings: which player plays, and the setup of Spotify Soloist.
 
-use super::settings::{group, row, rows, settings_dropdown};
-use crate::shell_vm::ShellVm;
+use super::settings::{group, row, rows, Choice};
+use crate::shell_vm::{Dropdown, ShellVm};
 use crate::{EngineHook, EngineStatus};
 use duckify_components::{PillButton, PillStyle, Switch};
 use duckify_domain::Normalization;
@@ -18,7 +18,7 @@ pub fn render(
     shell: &Entity<ShellVm>,
     t: &Theme,
     mark: f32,
-    normalization_open: bool,
+    open: Option<Dropdown>,
 ) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let note = |s: String| {
@@ -62,7 +62,7 @@ pub fn render(
             d.child(row(
                 t,
                 &t_("engine.normalization"),
-                normalization(engine, shell, t, normalization_open),
+                normalization(engine, shell, t, open),
             ))
             .child(note(t_("engine.normalization_about")))
         })
@@ -105,7 +105,7 @@ fn normalization(
     engine: &Arc<dyn EngineHook>,
     shell: &Entity<ShellVm>,
     t: &Theme,
-    open: bool,
+    open: Option<Dropdown>,
 ) -> Div {
     let label = |n: Normalization| {
         t_(match n {
@@ -116,23 +116,15 @@ fn normalization(
         })
     };
     let chosen = engine.normalization();
-    let (toggle, pick, engine) = (shell.clone(), shell.clone(), engine.clone());
-    settings_dropdown(
-        "normalization",
-        label(chosen),
-        Normalization::ALL.map(label).into(),
-        Normalization::ALL
-            .iter()
-            .position(|n| *n == chosen)
-            .unwrap_or_default(),
+    let engine = engine.clone();
+    Choice::new(Dropdown::Normalization, Normalization::ALL, label, chosen).render(
         open,
+        shell,
         t,
-        move |open, _, cx| toggle.update(cx, |s, cx| s.set_normalization_menu(open, cx)),
-        move |index, _, cx| {
-            if let Some(n) = Normalization::ALL.get(index).filter(|n| **n != chosen) {
-                engine.set_normalization(*n);
+        move |n, _, _| {
+            if n != chosen {
+                engine.set_normalization(n);
             }
-            pick.update(cx, |s, cx| s.set_normalization_menu(false, cx));
         },
     )
 }

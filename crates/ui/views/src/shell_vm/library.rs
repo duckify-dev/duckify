@@ -1,0 +1,326 @@
+//! What the user does with the library: folders, playlists, likes.
+
+use super::*;
+
+impl ShellVm {
+    pub fn toggle_like(&mut self, id: TrackId, cx: &mut Context<Self>) {
+        // Prikaz menja servis (odmah, pa vraća ako server odbije); ovde samo šaljemo.
+        if self.liked().contains(&id) {
+            self.app.unsave_tracks(vec![id]);
+        } else {
+            self.app.save_tracks(vec![id]);
+        }
+        cx.notify();
+    }
+
+    /// Saves the album in the library, or takes it out.
+    pub fn toggle_album(&mut self, id: &AlbumId, cx: &mut Context<Self>) {
+        if let Some(album) = self.state.album(id).cloned() {
+            let save = !self.state.library.has_album(id);
+            self.app.save_album(album, save);
+        }
+        self.close_menu(cx);
+    }
+
+    pub fn toggle_follow(&mut self, id: &ArtistId, cx: &mut Context<Self>) {
+        if let Some(artist) = self.state.artist(id).cloned() {
+            let follow = !self.state.library.follows(id);
+            self.app.follow_artist(artist, follow);
+        }
+        self.close_menu(cx);
+    }
+
+    pub fn library_tab(&self) -> LibraryTab {
+        self.library_tab
+    }
+
+    pub fn show_library_tab(&mut self, tab: LibraryTab, cx: &mut Context<Self>) {
+        self.library_tab = tab;
+        self.library_shown = LIBRARY_STEP;
+        cx.notify();
+    }
+
+    /// How many albums or artists the library page shows.
+    pub fn library_shown(&self) -> usize {
+        self.library_shown
+    }
+
+    pub fn show_more_library(&mut self, cx: &mut Context<Self>) {
+        self.library_shown += LIBRARY_STEP;
+        cx.notify();
+    }
+
+    pub fn layout(&self) -> &LibraryLayout {
+        &self.layout
+    }
+
+    pub(super) fn edit_layout(
+        &mut self,
+        f: impl FnOnce(&mut LibraryLayout),
+        cx: &mut Context<Self>,
+    ) {
+        f(&mut self.layout);
+        if let Some(p) = &self.layout_path {
+            self.layout.save(p);
+        }
+        cx.notify();
+    }
+
+    /// Saves the songs in Liked Songs or takes them out.
+    pub fn like_songs(&mut self, ids: Vec<TrackId>, like: bool, cx: &mut Context<Self>) {
+        self.menu = None;
+        if like {
+            self.app.save_tracks(ids);
+        } else {
+            self.app.unsave_tracks(ids);
+        }
+        cx.notify();
+    }
+
+    pub fn renaming(&self) -> Option<u64> {
+        self.renaming
+    }
+
+    /// New folder at the top of the library, with its name ready to edit.
+    pub fn create_folder(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        let mut id = 0;
+        self.edit_layout(
+            |l| {
+                let name = l.fresh_name(&duckify_i18n::t("sidebar.new_folder"));
+                id = l.create_folder(name);
+            },
+            cx,
+        );
+        self.renaming = Some(id);
+    }
+
+    pub fn start_rename(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.renaming = Some(id);
+        cx.notify();
+    }
+
+    pub fn finish_rename(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        if let Some(id) = self.renaming.take() {
+            match name {
+                Some(n) => self.edit_layout(|l| l.rename(id, &n), cx),
+                None => cx.notify(),
+            }
+        }
+    }
+
+    pub fn delete_folder(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.edit_layout(|l| l.delete(id), cx);
+    }
+
+    pub fn toggle_folder(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.edit_layout(|l| l.toggle(id), cx);
+    }
+
+    /// Moves a playlist into a folder (`None` = top level).
+    pub fn move_playlist(&mut self, id: PlaylistId, folder: Option<u64>, cx: &mut Context<Self>) {
+        self.menu = None;
+        if self.layout.folder_of(&id) != folder {
+            self.edit_layout(|l| l.move_playlist(&id, folder), cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub fn playlist_drag(&self) -> Option<&PlaylistDrag> {
+        self.playlist_drag.as_ref()
+    }
+
+    pub fn start_playlist_drag(
+        &mut self,
+        id: PlaylistId,
+        from: PlaylistPlace,
+        cx: &mut Context<Self>,
+    ) {
+        self.playlist_drag = Some(PlaylistDrag::new(id, from));
+        cx.notify();
+    }
+
+    pub fn drag_playlist_over(&mut self, over: &DragOver, cx: &mut Context<Self>) {
+        if let Some(drag) = &mut self.playlist_drag {
+            let moved = drag.moved(over);
+            if *drag != moved {
+                *drag = moved;
+                cx.notify();
+            }
+        }
+    }
+
+    /// The dragged playlist was let go over the library.
+    pub fn drop_playlist(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.playlist_drag.take() else {
+            return;
+        };
+        if let Some(place) = drag.landing() {
+            let playlists = self.state.library.playlists.loaded();
+            let mut shown: Vec<PlaylistId> = playlists
+                .map(|all| all.iter().map(|p| p.id.clone()).collect())
+                .unwrap_or_default();
+            self.layout.sort(&mut shown, |p| p);
+            self.edit_layout(|l| l.place_playlist(drag.id(), &place, shown), cx);
+        }
+        cx.notify();
+    }
+
+    /// The drag ended, wherever that was.
+    pub fn end_playlist_drag(&mut self) {
+        self.playlist_drag = None;
+    }
+
+    /// New private playlist named "My Playlist #n", with `tracks` in it.
+    pub fn create_playlist(&mut self, tracks: Vec<TrackId>, cx: &mut Context<Self>) {
+        self.menu = None;
+        let n = self.state.library.playlists.loaded().map_or(0, Vec::len) + 1;
+        let name = duckify_i18n::tf("sidebar.new_playlist", &[("n", &n)]);
+        self.app.create_playlist(name, tracks);
+        cx.notify();
+    }
+
+    pub fn add_to_playlist(
+        &mut self,
+        playlist: PlaylistId,
+        tracks: Vec<TrackId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        self.app.add_to_playlist(playlist, tracks);
+        cx.notify();
+    }
+
+    /// "Add" on a song suggested by smart shuffle: into the playlist (or liked songs)
+    /// that plays; if that is not possible, asks which playlist.
+    pub fn add_suggested(&mut self, id: TrackId, at: Point<Pixels>, cx: &mut Context<Self>) {
+        match self.state().queue.context.clone() {
+            PlayContext::Playlist(p) if self.can_edit(&p) => {
+                self.app.add_to_playlist(p, vec![id.clone()]);
+                self.app.keep_suggested(id);
+            }
+            PlayContext::SavedTracks => {
+                self.app.save_tracks(vec![id.clone()]);
+                self.app.keep_suggested(id);
+            }
+            _ => {
+                let Some(track) = self.state().tracks.get(&id).cloned() else {
+                    return;
+                };
+                let kind = MenuKind::Track {
+                    track: Box::new(track),
+                    from_playlist: None,
+                    queue_location: None,
+                    picking: true,
+                };
+                self.open_menu(kind, at, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Whether the user may add songs to the playlist.
+    pub fn can_edit(&self, id: &PlaylistId) -> bool {
+        let SessionStatus::LoggedIn(me) = &self.state().session else {
+            return false;
+        };
+        let playlists = self.state().library.playlists.loaded();
+        playlists
+            .and_then(|all| all.iter().find(|p| &p.id == id))
+            .is_some_and(|p| p.collaborative || p.owner.id == me.id)
+    }
+
+    /// Whether the playlist is the user's own, so they may rename it.
+    pub fn owns(&self, id: &PlaylistId) -> bool {
+        let SessionStatus::LoggedIn(me) = &self.state().session else {
+            return false;
+        };
+        let playlists = self.state().library.playlists.loaded();
+        playlists
+            .and_then(|all| all.iter().find(|p| &p.id == id))
+            .is_some_and(|p| p.owner.id == me.id)
+    }
+
+    /// Asks for another name of the playlist, in place of its menu or at `at`.
+    pub fn ask_playlist_name(
+        &mut self,
+        id: PlaylistId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = self.state.library.playlist(&id).map(|p| p.name.clone()) else {
+            return;
+        };
+        let field = cx.new(|cx| {
+            TextField::new(cx, duckify_i18n::t("menu.playlist_name"))
+                .without_icon()
+                .with_text(name)
+                .selected()
+        });
+        cx.subscribe(&field, |vm, _, e: &TextFieldEvent, cx| {
+            if let TextFieldEvent::Submitted(_) = e {
+                vm.finish_playlist_name(cx);
+            }
+        })
+        .detach();
+        field.read(cx).focus_handle(cx).focus(window, cx);
+        let position = self.menu.as_ref().map_or(at, |m| m.position);
+        self.open_menu(MenuKind::RenamePlaylist(id, field), position, cx);
+    }
+
+    /// Saves the typed name; an empty one is no name, so the field stays then.
+    pub fn finish_playlist_name(&mut self, cx: &mut Context<Self>) {
+        let Some(MenuKind::RenamePlaylist(id, field)) = self.menu.as_ref().map(|m| &m.kind) else {
+            return;
+        };
+        let name = field.read(cx).text().trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        if self
+            .state
+            .library
+            .playlist(id)
+            .is_some_and(|p| p.name != name)
+        {
+            self.app.rename_playlist(id.clone(), name);
+        }
+        self.close_menu(cx);
+    }
+
+    /// Turns the open playlist menu into the "Delete playlist?" question.
+    pub fn ask_delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        if let Some(m) = self.menu.as_mut() {
+            m.kind = MenuKind::DeletePlaylist(id);
+            cx.notify();
+        }
+    }
+
+    /// Takes the playlist out of the library; leaves its page if it is open.
+    pub fn delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        self.menu = None;
+        if self.layout.folder_of(&id).is_some() {
+            self.edit_layout(|l| l.move_playlist(&id, None), cx);
+        }
+        if *self.route() == Route::Playlist(id.clone()) {
+            self.navigate(Route::Home, cx);
+        }
+        self.app.delete_playlist(id);
+        cx.notify();
+    }
+
+    pub fn remove_from_playlist(
+        &mut self,
+        playlist: PlaylistId,
+        tracks: Vec<TrackId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        self.app.remove_from_playlist(playlist, tracks);
+        cx.notify();
+    }
+}

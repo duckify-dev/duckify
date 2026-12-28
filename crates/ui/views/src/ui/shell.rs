@@ -1,5 +1,6 @@
 //! Glavni prozor: sidebar + sadržaj + desni panel + tanka donja traka, i prečice.
 
+use super::fading::Fading;
 use super::greeting::DayPart;
 use super::{
     artist, auth, devices, home, lyrics, menu, mini_player, notices, player_bar, player_choice,
@@ -19,9 +20,10 @@ use duckify_components::{
 use duckify_domain::{Track, TrackId};
 use duckify_theme::{ActiveTheme, PlatformChrome, Theme};
 use gpui::{
-    actions, div, ease_out_quint, prelude::*, px, Animation, AnimationExt, App, Context, Div,
-    Entity, FocusHandle, Focusable, FontWeight, KeyBinding, KeyDownEvent, ListAlignment,
-    ListOffset, ListState, Pixels, SharedString, Subscription, Window, WindowControlArea,
+    actions, div, ease_out_quint, prelude::*, px, Animation, AnimationExt, AnyElement, App,
+    Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyBinding, KeyDownEvent,
+    ListAlignment, ListOffset, ListState, Pixels, SharedString, Subscription, Window,
+    WindowControlArea,
 };
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -242,15 +244,15 @@ pub struct Shell {
     /// Devices panel as last shown, drawn while it slides out.
     side_last_devices: Option<crate::shell_vm::DevicesMenu>,
     /// Menu as last shown, and when it closed (it fades out).
-    last_menu: Option<(crate::shell_vm::Menu, Option<std::time::Instant>)>,
+    last_menu: Fading<crate::shell_vm::Menu>,
     /// The same for the login and logout dialog.
-    last_auth: Option<(crate::vm::AuthDialogVm, Option<std::time::Instant>)>,
+    last_auth: Fading<crate::vm::AuthDialogVm>,
     /// The same for the setup guide of Soloist.
-    last_setup: Option<(crate::vm::SetupDialogVm, Option<std::time::Instant>)>,
+    last_setup: Fading<crate::vm::SetupDialogVm>,
     /// The same for the choice of the player.
-    last_choice: Option<(crate::vm::PlayerChoiceVm, Option<std::time::Instant>)>,
+    last_choice: Fading<crate::vm::PlayerChoiceVm>,
     /// The same for the dialog about a new version.
-    last_update: Option<(crate::vm::UpdateDialogVm, Option<std::time::Instant>)>,
+    last_update: Fading<crate::vm::UpdateDialogVm>,
     settings_scroll: gpui::ScrollHandle,
     /// The Soloist section in Settings.
     engine_anchor: gpui::ScrollAnchor,
@@ -326,11 +328,11 @@ impl Shell {
             side_prev: None,
             side_changed: std::time::Instant::now(),
             side_last_devices: None,
-            last_menu: None,
-            last_auth: None,
-            last_setup: None,
-            last_choice: None,
-            last_update: None,
+            last_menu: Fading::default(),
+            last_auth: Fading::default(),
+            last_setup: Fading::default(),
+            last_choice: Fading::default(),
+            last_update: Fading::default(),
             engine_anchor: gpui::ScrollAnchor::for_handle(settings_scroll.clone()),
             settings_scroll,
             setup_scrolled: None,
@@ -629,9 +631,7 @@ impl Shell {
         if *self.vm.read(cx).route() != Route::SettingsProxy {
             self.proxy_form = None;
         } else if self.proxy_form.is_none() {
-            let hook = cx
-                .try_global::<crate::Hooks>()
-                .and_then(|h| h.proxy.clone());
+            let hook = crate::hook(cx, |h| h.proxy.clone());
             self.proxy_form = hook.map(|h| cx.new(|cx| super::proxy::ProxyForm::new(h, cx)));
         }
     }
@@ -672,6 +672,33 @@ impl Shell {
         self.vm.update(cx, |s, cx| s.navigate(route, cx));
     }
 
+    fn settings_page(&self, vm: &ShellVm, t: &Theme, window: &Window, cx: &App) -> AnyElement {
+        let engine_mark = soloist_setup::Mark {
+            strength: vm.setup_marked().map_or(0., soloist_setup::mark_strength),
+            anchor: self.engine_anchor.clone(),
+        };
+        if engine_mark.strength > 0. {
+            window.request_animation_frame();
+        }
+        let mode = crate::appearance::mode(cx);
+        settings::render(
+            &SettingsVm::from_state(vm.state(), mode, t.accent_palette),
+            settings::Parts {
+                open: vm.dropdown(),
+                cache: crate::hook(cx, |h| h.cache_dir.clone()).map(|dir| (dir, vm.cache_bytes())),
+                equalizer: crate::hook(cx, |h| h.equalizer.clone()).is_some(),
+                crossfade: crate::hook(cx, |h| h.crossfade.clone()),
+                engine: crate::hook(cx, |h| h.engine.clone()),
+                engine_mark,
+                proxy: crate::hook(cx, |h| h.proxy.clone()),
+                updates: crate::hook(cx, |h| h.updates.clone()),
+                autostart: crate::hook(cx, |h| h.autostart.clone()),
+            },
+            &self.vm,
+            t,
+        )
+    }
+
     #[cfg(any(target_os = "macos", test))]
     pub fn show_about(&mut self, cx: &mut Context<Self>) {
         self.about_wanted = true;
@@ -696,10 +723,10 @@ impl Render for Shell {
         self.sync_proxy_form(cx);
         let opened = {
             let vm = self.vm.read(cx);
-            (vm.auth_dialog().is_some() && !matches!(self.last_auth, Some((_, None))))
-                || (vm.setup_dialog().is_some() && !matches!(self.last_setup, Some((_, None))))
-                || (vm.player_choice(cx).is_some() && !matches!(self.last_choice, Some((_, None))))
-                || (vm.update_dialog(cx).is_some() && !matches!(self.last_update, Some((_, None))))
+            (vm.auth_dialog().is_some() && !self.last_auth.is_open())
+                || (vm.setup_dialog().is_some() && !self.last_setup.is_open())
+                || (vm.player_choice(cx).is_some() && !self.last_choice.is_open())
+                || (vm.update_dialog(cx).is_some() && !self.last_update.is_open())
         };
         if opened {
             // Enter and Escape belong to the dialog, not to the search field.
@@ -751,87 +778,28 @@ impl Render for Shell {
         let app = vm.app().clone();
 
         let sidebar_vm = SidebarVm::from_state(state, &route, true, vm.layout());
-        // A closed menu fades out for a moment instead of vanishing.
-        if let Some(mn) = vm.menu() {
-            self.last_menu = Some((mn.clone(), None));
-        } else if let Some((_, at @ None)) = &mut self.last_menu {
-            *at = Some(std::time::Instant::now());
-        }
-        let popup = match &self.last_menu {
-            Some((mn, None)) => Some(menu::render(mn, None, &shell_vm, &t, cx)),
-            Some((mn, Some(at))) if !cx.reduce_motion() => {
-                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
-                (p < 1.).then(|| {
-                    window.request_animation_frame();
-                    menu::render(mn, Some(p), &shell_vm, &t, cx)
-                })
-            }
-            _ => None,
-        };
-        if let Some(d) = vm.auth_dialog() {
-            self.last_auth = Some((d, None));
-        } else if let Some((_, at @ None)) = &mut self.last_auth {
-            *at = Some(std::time::Instant::now());
-        }
-        let auth_dialog = match &self.last_auth {
-            Some((d, None)) => Some(auth::render(d, None, &shell_vm, &t, cx)),
-            Some((d, Some(at))) if !cx.reduce_motion() => {
-                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
-                (p < 1.).then(|| {
-                    window.request_animation_frame();
-                    auth::render(d, Some(p), &shell_vm, &t, cx)
-                })
-            }
-            _ => None,
-        };
-        if let Some(d) = vm.setup_dialog() {
-            self.last_setup = Some((d, None));
-        } else if let Some((_, at @ None)) = &mut self.last_setup {
-            *at = Some(std::time::Instant::now());
-        }
-        let setup_dialog = match &self.last_setup {
-            Some((d, None)) => Some(soloist_setup::render(d, None, &shell_vm, &t, cx)),
-            Some((d, Some(at))) if !cx.reduce_motion() => {
-                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
-                (p < 1.).then(|| {
-                    window.request_animation_frame();
-                    soloist_setup::render(d, Some(p), &shell_vm, &t, cx)
-                })
-            }
-            _ => None,
-        };
-        if let Some(d) = vm.player_choice(cx) {
-            self.last_choice = Some((d, None));
-        } else if let Some((_, at @ None)) = &mut self.last_choice {
-            *at = Some(std::time::Instant::now());
-        }
-        let choice_dialog = match &self.last_choice {
-            Some((d, None)) => Some(player_choice::render(d, None, &shell_vm, &t, cx)),
-            Some((d, Some(at))) if !cx.reduce_motion() => {
-                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
-                (p < 1.).then(|| {
-                    window.request_animation_frame();
-                    player_choice::render(d, Some(p), &shell_vm, &t, cx)
-                })
-            }
-            _ => None,
-        };
-        if let Some(d) = vm.update_dialog(cx) {
-            self.last_update = Some((d, None));
-        } else if let Some((_, at @ None)) = &mut self.last_update {
-            *at = Some(std::time::Instant::now());
-        }
-        let update_dialog = match &self.last_update {
-            Some((d, None)) => Some(update::render(d, None, &shell_vm, &t, cx)),
-            Some((d, Some(at))) if !cx.reduce_motion() => {
-                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
-                (p < 1.).then(|| {
-                    window.request_animation_frame();
-                    update::render(d, Some(p), &shell_vm, &t, cx)
-                })
-            }
-            _ => None,
-        };
+        self.last_menu.follow(vm.menu().cloned());
+        self.last_auth.follow(vm.auth_dialog());
+        self.last_setup.follow(vm.setup_dialog());
+        self.last_choice.follow(vm.player_choice(cx));
+        self.last_update.follow(vm.update_dialog(cx));
+        let overlays = [
+            self.last_menu.render(window, cx, |menu, closing| {
+                menu::render(menu, closing, &shell_vm, &t, cx)
+            }),
+            self.last_auth.render(window, cx, |d, closing| {
+                auth::render(d, closing, &shell_vm, &t, cx)
+            }),
+            self.last_setup.render(window, cx, |d, closing| {
+                soloist_setup::render(d, closing, &shell_vm, &t, cx)
+            }),
+            self.last_choice.render(window, cx, |d, closing| {
+                player_choice::render(d, closing, &shell_vm, &t, cx)
+            }),
+            self.last_update.render(window, cx, |d, closing| {
+                update::render(d, closing, &shell_vm, &t, cx)
+            }),
+        ];
         self.enter_page(&route);
         if route == Route::Settings && std::mem::take(&mut self.about_wanted) {
             self.settings_scroll.scroll_to_bottom();
@@ -905,67 +873,15 @@ impl Render for Shell {
             },
             Route::Search => search::render(&SearchVm::from_state(state, liked), &self.vm, &t, cx)
                 .into_any_element(),
-            Route::Settings | Route::SettingsEqualizer | Route::SettingsCrossfade => {
-                let lang_open = self.vm.read(cx).lang_menu_open();
-                let theme_open = self.vm.read(cx).theme_menu_open();
-                let palette_open = self.vm.read(cx).palette_menu_open();
-                let normalization_open = self.vm.read(cx).normalization_menu_open();
-                let sleep_open = self.vm.read(cx).sleep_menu_open();
-                let eq_screen_open = route == Route::SettingsEqualizer;
-                let crossfade_screen_open = route == Route::SettingsCrossfade;
-                let cache = cx
-                    .try_global::<crate::Hooks>()
-                    .and_then(|h| h.cache_dir.clone())
-                    .map(|dir| (dir, vm.cache_bytes()));
-                let eq = cx
-                    .try_global::<crate::Hooks>()
-                    .and_then(|h| h.equalizer.clone())
-                    .map(|e| super::equalizer::EqView {
-                        enabled: e.enabled(),
-                        transition_id: vm.eq_transition_id(),
-                        bands: e.bands(),
-                        gains: e.gains(),
-                        max_db: e.max_db(),
-                        profiles: e.profiles(),
-                        naming: vm.eq_naming().map(|n| (n.field.clone(), n.problem.clone())),
-                    });
-                let crossfade = cx
-                    .try_global::<crate::Hooks>()
-                    .and_then(|h| h.crossfade.clone());
-                let engine = cx
-                    .try_global::<crate::Hooks>()
-                    .and_then(|h| h.engine.clone());
-                let mark = soloist_setup::Mark {
-                    strength: vm.setup_marked().map_or(0., soloist_setup::mark_strength),
-                    anchor: self.engine_anchor.clone(),
-                };
-                if mark.strength > 0. {
-                    window.request_animation_frame();
-                }
-                settings::render(
-                    &SettingsVm::from_state(state, crate::appearance::mode(cx), t.accent_palette),
-                    &self.vm,
-                    &t,
-                    lang_open,
-                    theme_open,
-                    palette_open,
-                    normalization_open,
-                    sleep_open,
-                    eq_screen_open,
-                    crossfade_screen_open,
-                    cache,
-                    eq,
-                    crossfade,
-                    engine,
-                    mark,
-                    cx.try_global::<crate::Hooks>()
-                        .and_then(|h| h.proxy.clone()),
-                    cx.try_global::<crate::Hooks>()
-                        .and_then(|h| h.updates.clone()),
-                    cx.try_global::<crate::Hooks>()
-                        .and_then(|h| h.autostart.clone()),
-                )
-            }
+            Route::Settings => self.settings_page(vm, &t, window, cx),
+            Route::SettingsEqualizer => match super::equalizer::EqView::read(vm, cx) {
+                Some(eq) => super::equalizer::render(&eq, &self.vm, &t),
+                None => div().into_any_element(),
+            },
+            Route::SettingsCrossfade => match crate::hook(cx, |h| h.crossfade.clone()) {
+                Some(crossfade) => super::crossfade::render(&crossfade, &t),
+                None => div().into_any_element(),
+            },
             Route::SettingsShortcuts => super::shortcuts::render(&t).into_any_element(),
             Route::SettingsProxy => div().children(self.proxy_form.clone()).into_any_element(),
             Route::Saved | Route::Playlist(_) | Route::Album(_) | Route::Lyrics => {
@@ -1316,11 +1232,7 @@ impl Render for Shell {
             )
         }
         .font_weight(FontWeight::NORMAL)
-        .children(popup)
-        .children(auth_dialog)
-        .children(setup_dialog)
-        .children(choice_dialog)
-        .children(update_dialog)
+        .children(overlays.into_iter().flatten())
     }
 }
 
@@ -1350,9 +1262,6 @@ enum SideKind {
     Queue,
     Devices,
 }
-
-/// How long a closed menu takes to fade out.
-const MENU_OUT_SECS: f32 = 0.12;
 
 /// How long the right panel takes to slide in or out.
 const SIDE_SECS: f32 = 0.3;

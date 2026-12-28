@@ -24,6 +24,22 @@ pub struct EqView {
     pub naming: Option<(Entity<TextField>, Option<String>)>,
 }
 
+impl EqView {
+    /// Nothing without an audio output to shape.
+    pub fn read(vm: &ShellVm, cx: &App) -> Option<Self> {
+        let e = crate::hook(cx, |h| h.equalizer.clone())?;
+        Some(Self {
+            enabled: e.enabled(),
+            transition_id: vm.eq_transition_id(),
+            bands: e.bands(),
+            gains: e.gains(),
+            max_db: e.max_db(),
+            profiles: e.profiles(),
+            naming: vm.eq_naming().map(|n| (n.field.clone(), n.problem.clone())),
+        })
+    }
+}
+
 fn band_label(hz: f32) -> String {
     if hz >= 1000.0 {
         format!("{}k", (hz / 1000.0).round() as u32)

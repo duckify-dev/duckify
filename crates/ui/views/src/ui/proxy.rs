@@ -4,7 +4,7 @@
 use super::settings::{choice_card, nav_row, panel, row};
 use crate::shell_vm::ShellVm;
 use crate::vm::Route;
-use crate::{Hooks, ProxyHook, ProxyKind, ProxyProblem, ProxySettings};
+use crate::{ProxyHook, ProxyKind, ProxyProblem, ProxySettings};
 use duckify_components::{
     Icon, IconName, PillButton, PillStyle, Switch, TextField, TextFieldEvent,
 };
@@ -322,9 +322,7 @@ impl Render for ProxyForm {
         let offline = saved_problem.is_some();
         let problem = self.problem.clone().or(saved_problem);
         let restart = !changed && self.hook.restart_needed();
-        let soloist = cx
-            .try_global::<Hooks>()
-            .and_then(|h| h.engine.as_ref())
+        let soloist = crate::hook(cx, |h| h.engine.clone())
             .is_some_and(|e| e.selected() || e.status().is_some());
         let save = cx.entity();
         div()

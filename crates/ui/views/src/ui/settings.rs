@@ -1,17 +1,19 @@
 //! Podešavanja, podeljena na grupe: svaka je naslov i kartica sa redovima.
 
 use super::section_label;
-use crate::shell_vm::ShellVm;
+use crate::shell_vm::{Dropdown, ShellVm};
 use crate::vm::Route;
 use crate::vm::{AccountAction, SettingsVm};
 use duckify_components::{Icon, IconName, PillButton, PillStyle, Spinner};
 use duckify_i18n::{t as t_, Lang};
 use duckify_theme::{AccentPalette, AppearanceMode, Theme};
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, Animation, AnimationExt, App, BoxShadow,
-    Context, Div, Entity, FontWeight, MouseButton, Pixels, SharedString, Stateful, Window,
+    anchored, deferred, div, point, prelude::*, px, Animation, AnimationExt, AnyElement, App,
+    BoxShadow, Context, Div, Entity, FontWeight, MouseButton, Pixels, SharedString, Stateful,
+    Window,
 };
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// Card with the rows of one group.
 pub(super) fn rows(t: &Theme) -> Div {
@@ -194,9 +196,66 @@ fn account_action(action: &AccountAction, shell: &Entity<ShellVm>, t: &Theme) ->
 /// Height of a choice in a dropdown.
 const OPTION: Pixels = px(30.);
 
-/// Shared appearance dropdown for palette and language settings.
+/// A setting with a few fixed choices, shown as a dropdown.
+pub(super) struct Choice<T> {
+    pub which: Dropdown,
+    pub options: Vec<(T, String)>,
+    pub chosen: T,
+    /// The text of the closed dropdown, when it is not the chosen option.
+    pub shown: Option<String>,
+}
+
+impl<T: Copy + PartialEq + 'static> Choice<T> {
+    pub fn new(
+        which: Dropdown,
+        options: impl IntoIterator<Item = T>,
+        label: impl Fn(T) -> String,
+        chosen: T,
+    ) -> Self {
+        Self {
+            which,
+            options: options.into_iter().map(|o| (o, label(o))).collect(),
+            chosen,
+            shown: None,
+        }
+    }
+
+    /// `open` is the dropdown that is open now. A pick closes it.
+    pub fn render(
+        self,
+        open: Option<Dropdown>,
+        shell: &Entity<ShellVm>,
+        t: &Theme,
+        on_pick: impl Fn(T, &mut ShellVm, &mut Context<ShellVm>) + 'static,
+    ) -> Div {
+        let which = self.which;
+        let (values, labels): (Vec<T>, Vec<String>) = self.options.into_iter().unzip();
+        let index = values.iter().position(|v| *v == self.chosen);
+        let index = index.unwrap_or_default();
+        let shown = self.shown.or_else(|| labels.get(index).cloned());
+        let (toggle, pick) = (shell.clone(), shell.clone());
+        settings_dropdown(
+            which.id(),
+            shown.unwrap_or_default(),
+            labels,
+            index,
+            open == Some(which),
+            t,
+            move |open, _, cx| toggle.update(cx, |s, cx| s.set_dropdown(which, open, cx)),
+            move |index, _, cx| {
+                pick.update(cx, |s, cx| {
+                    s.set_dropdown(which, false, cx);
+                    if let Some(value) = values.get(index) {
+                        on_pick(*value, s, cx);
+                    }
+                })
+            },
+        )
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(super) fn settings_dropdown(
+fn settings_dropdown(
     id: &'static str,
     selected: String,
     options: Vec<String>,
@@ -291,79 +350,39 @@ pub(super) fn settings_dropdown(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn render(
-    vm: &SettingsVm,
-    shell: &Entity<ShellVm>,
-    t: &Theme,
-    lang_menu_open: bool,
-    theme_menu_open: bool,
-    palette_menu_open: bool,
-    normalization_menu_open: bool,
-    sleep_menu_open: bool,
-    eq_screen_open: bool,
-    crossfade_screen_open: bool,
-    cache: Option<(std::path::PathBuf, Option<u64>)>,
-    eq: Option<super::equalizer::EqView>,
-    crossfade: Option<std::sync::Arc<dyn crate::CrossfadeHook>>,
-    engine: Option<std::sync::Arc<dyn crate::EngineHook>>,
-    engine_mark: super::soloist_setup::Mark,
-    proxy: Option<std::sync::Arc<dyn crate::ProxyHook>>,
-    updates: Option<std::sync::Arc<dyn crate::UpdateHook>>,
-    autostart: Option<std::sync::Arc<dyn crate::AutostartHook>>,
-) -> gpui::AnyElement {
-    let (c, m) = (t.colors, t.metrics.clone());
-    let muted = |s: String| div().text_color(c.text_muted).child(s);
+/// What Settings shows besides [`SettingsVm`]. A part this copy of Duckify does not have
+/// is absent, and its row is not shown.
+pub struct Parts {
+    /// The dropdown that is open.
+    pub open: Option<Dropdown>,
+    /// The cache folder and its size, once measured.
+    pub cache: Option<(std::path::PathBuf, Option<u64>)>,
+    pub equalizer: bool,
+    pub crossfade: Option<Arc<dyn crate::CrossfadeHook>>,
+    pub engine: Option<Arc<dyn crate::EngineHook>>,
+    pub engine_mark: super::soloist_setup::Mark,
+    pub proxy: Option<Arc<dyn crate::ProxyHook>>,
+    pub updates: Option<Arc<dyn crate::UpdateHook>>,
+    pub autostart: Option<Arc<dyn crate::AutostartHook>>,
+}
 
-    if eq_screen_open {
-        if let Some(eq) = eq.as_ref() {
-            return super::equalizer::render(eq, shell, t);
-        }
-        return div().into_any_element();
-    }
-
-    if crossfade_screen_open {
-        return match crossfade.as_ref() {
-            Some(crossfade) => super::crossfade::render(crossfade, t),
-            None => div().into_any_element(),
-        };
-    }
-
-    let account_action = account_action(&vm.action, shell, t);
-
-    let themes = [
+fn theme_choice(chosen: AppearanceMode) -> Choice<AppearanceMode> {
+    let modes = [
         AppearanceMode::System,
         AppearanceMode::Dark,
         AppearanceMode::Light,
     ];
-    let theme_label = |mode| {
+    let label = |mode| {
         t_(match mode {
             AppearanceMode::System => "settings.theme_system",
             AppearanceMode::Dark => "settings.theme_dark",
             AppearanceMode::Light => "settings.theme_light",
         })
     };
-    let selected_theme = themes
-        .iter()
-        .position(|mode| *mode == vm.appearance)
-        .unwrap_or_default();
-    let theme_toggle = shell.clone();
-    let theme_pick = shell.clone();
-    let theme_select = settings_dropdown(
-        "theme",
-        theme_label(vm.appearance),
-        themes.iter().map(|mode| theme_label(*mode)).collect(),
-        selected_theme,
-        theme_menu_open,
-        t,
-        move |open, _, cx| theme_toggle.update(cx, |s, cx| s.set_theme_menu(open, cx)),
-        move |index, _, cx| {
-            if let Some(mode) = themes.get(index) {
-                theme_pick.update(cx, |s, cx| s.set_appearance(*mode, cx));
-            }
-        },
-    );
+    Choice::new(Dropdown::Theme, modes, label, chosen)
+}
 
+fn palette_choice(chosen: AccentPalette) -> Choice<AccentPalette> {
     let palettes = [
         AccentPalette::Cover,
         AccentPalette::Indigo,
@@ -373,7 +392,7 @@ pub fn render(
         AccentPalette::Orange,
         AccentPalette::Doomsday,
     ];
-    let palette_label = |palette| {
+    let label = |palette| {
         t_(match palette {
             AccentPalette::Cover => "settings.palette_cover",
             AccentPalette::Indigo => "settings.palette_indigo",
@@ -384,56 +403,39 @@ pub fn render(
             AccentPalette::Doomsday => "settings.palette_doomsday",
         })
     };
-    let selected_palette = palettes
-        .iter()
-        .position(|palette| *palette == vm.accent_palette)
-        .unwrap_or_default();
-    let palette_options = palettes
-        .iter()
-        .map(|palette| palette_label(*palette))
-        .collect();
-    let palette_toggle = shell.clone();
-    let palette_pick = shell.clone();
-    let palette_select = settings_dropdown(
-        "palette",
-        palette_label(vm.accent_palette),
-        palette_options,
-        selected_palette,
-        palette_menu_open,
-        t,
-        move |open, _, cx| palette_toggle.update(cx, |s, cx| s.set_palette_menu(open, cx)),
-        move |index, _, cx| {
-            if let Some(palette) = palettes.get(index) {
-                palette_pick.update(cx, |s, cx| s.set_accent_palette(*palette, cx));
-            }
-        },
-    );
+    Choice::new(Dropdown::Palette, palettes, label, chosen)
+}
 
-    let current_lang = duckify_i18n::lang();
-    let selected_lang = Lang::ALL
-        .iter()
-        .position(|lang| *lang == current_lang)
-        .unwrap_or_default();
-    let language_options = Lang::ALL
-        .iter()
-        .map(|lang| lang.native_name().to_string())
-        .collect();
-    let language_toggle = shell.clone();
-    let language_pick = shell.clone();
-    let lang_select = settings_dropdown(
-        "language",
-        current_lang.native_name().to_string(),
-        language_options,
-        selected_lang,
-        lang_menu_open,
-        t,
-        move |open, _, cx| language_toggle.update(cx, |s, cx| s.set_lang_menu(open, cx)),
-        move |index, _, cx| {
-            if let Some(lang) = Lang::ALL.get(index) {
-                language_pick.update(cx, |s, cx| s.set_language(*lang, cx));
-            }
-        },
-    );
+fn language_choice(chosen: Lang) -> Choice<Lang> {
+    let label = |lang: Lang| lang.native_name().to_string();
+    Choice::new(Dropdown::Language, Lang::ALL.iter().copied(), label, chosen)
+}
+
+pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
+    let Parts {
+        open,
+        cache,
+        equalizer,
+        crossfade,
+        engine,
+        engine_mark,
+        proxy,
+        updates,
+        autostart,
+    } = parts;
+    let (c, m) = (t.colors, t.metrics.clone());
+    let muted = |s: String| div().text_color(c.text_muted).child(s);
+
+    let account_action = account_action(&vm.action, shell, t);
+    let theme_select = theme_choice(vm.appearance)
+        .render(open, shell, t, |mode, s, cx| s.set_appearance(mode, cx));
+    let palette_select =
+        palette_choice(vm.accent_palette).render(open, shell, t, |palette, s, cx| {
+            s.set_accent_palette(palette, cx)
+        });
+    let lang_select =
+        language_choice(duckify_i18n::lang())
+            .render(open, shell, t, |lang, s, cx| s.set_language(lang, cx));
 
     let account = rows(t).child(row(
         t,
@@ -467,7 +469,7 @@ pub fn render(
             &t_("settings.output_device"),
             muted(vm.device.clone()).text_size(m.text_small),
         ))
-        .when_some(eq, |d, _eq| {
+        .when(equalizer, |d| {
             d.child(nav_row(
                 "settings-equalizer",
                 &t_("settings.equalizer"),
@@ -478,12 +480,7 @@ pub fn render(
             ))
         })
         .child(super::crossfade::entry(crossfade.as_ref(), shell, t))
-        .child(super::sleep_timer::entry(
-            vm.sleep,
-            sleep_menu_open,
-            shell,
-            t,
-        ));
+        .child(super::sleep_timer::entry(vm.sleep, open, shell, t));
     let network_title = if proxy.is_some() {
         "settings.network_storage"
     } else {
@@ -566,15 +563,9 @@ pub fn render(
         .child(group(t, t_("settings.playback"), playback))
         .when_some(engine, |d, engine| {
             d.child(
-                super::engine::render(
-                    &engine,
-                    shell,
-                    t,
-                    engine_mark.strength,
-                    normalization_menu_open,
-                )
-                .id("settings-engine")
-                .anchor_scroll(Some(engine_mark.anchor)),
+                super::engine::render(&engine, shell, t, engine_mark.strength, open)
+                    .id("settings-engine")
+                    .anchor_scroll(Some(engine_mark.anchor)),
             )
         })
         .child(group(t, t_(network_title), network))
