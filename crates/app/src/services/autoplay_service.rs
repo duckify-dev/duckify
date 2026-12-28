@@ -11,7 +11,8 @@ use duckify_domain::ports::{
 };
 use duckify_domain::{ArtistId, PageReq, Track, TrackId};
 use duckify_player::{
-    PlayContext, PlayerCommand, PlayerEvent, PlayerState, QueueItem, QueueSnapshot, RepeatMode,
+    PlayContext, PlayerCommand, PlayerEvent, PlayerState, QueueEdit, QueueItem, QueueSnapshot,
+    RepeatMode,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -214,10 +215,11 @@ impl<C: ArtistReader + 'static> AutoplayService<C> {
         self.queue
             .suggested
             .extend(tracks.iter().map(|t| t.id.clone()));
-        let _ = self.player.send(PlayerCommand::Suggest {
+        let suggest = QueueEdit::Suggest {
             context_id: self.queue.context_id,
             tracks,
-        });
+        };
+        let _ = self.player.send(suggest.into());
         if self.just_ended() {
             let _ = self.player.send(PlayerCommand::Next);
         }
@@ -404,7 +406,7 @@ mod tests {
 
         async fn suggested(&mut self) -> (u64, Vec<String>) {
             match self.next().await {
-                Some(PlayerCommand::Suggest { context_id, tracks }) => (
+                Some(PlayerCommand::Queue(QueueEdit::Suggest { context_id, tracks })) => (
                     context_id,
                     tracks.iter().map(|t| t.id.to_string()).collect(),
                 ),

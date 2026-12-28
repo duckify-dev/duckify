@@ -10,8 +10,8 @@ use crate::store::Action;
 use duckify_domain::ports::{KeyValueStore, Recommendations, TrackReader};
 use duckify_domain::{AlbumId, ArtistId, CatalogError, PlaylistId, Track, TrackId};
 use duckify_player::{
-    PlayContext, PlayerCommand, PlayerEvent, PlayerHandle, PlayerState, QueueItem, RepeatMode,
-    ShuffleMode, RECENT_LIMIT,
+    PlayContext, PlayerCommand, PlayerEvent, PlayerHandle, PlayerState, QueueEdit, QueueItem,
+    RepeatMode, ShuffleMode, RECENT_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -406,10 +406,9 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             return;
         };
         self.player.send(PlayerCommand::SetVolume(s.volume));
-        self.player.send(PlayerCommand::SetRecent(s.recent.clone()));
-        self.player
-            .send(PlayerCommand::SetShuffle(s.shuffle_mode()));
-        self.player.send(PlayerCommand::SetRepeat(s.repeat_mode()));
+        self.player.send(QueueEdit::SetRecent(s.recent.clone()));
+        self.player.send(QueueEdit::SetShuffle(s.shuffle_mode()));
+        self.player.send(QueueEdit::SetRepeat(s.repeat_mode()));
         match s.track.clone() {
             Some(track) => {
                 let mut saved = s.metas.clone();
@@ -530,7 +529,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             self.stopped = false;
             self.suggestions.list_changed();
         }
-        if let PlayerCommand::KeepMixedIn(id) = &cmd {
+        if let PlayerCommand::Queue(QueueEdit::KeepMixedIn(id)) = &cmd {
             self.keep(id);
         }
         self.player.send(cmd)
@@ -579,7 +578,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         }
         self.learn(tracks.clone());
         self.bus.publish(Action::TracksKnown(tracks));
-        self.player.send(PlayerCommand::MixIn(items));
+        self.player.send(QueueEdit::MixIn(items));
     }
 
     /// Upisuje promenu odmah, a brze uzastopne promene spaja u jedan upis.
@@ -659,14 +658,14 @@ impl<T: TrackReader + 'static> PlayerService<T> {
     fn sign_out(&mut self) {
         self.restore = None;
         self.pending_seek = None;
-        self.player.send(PlayerCommand::ClearQueue);
+        self.player.send(QueueEdit::Clear);
         // An empty context stops playback and clears what comes next.
         self.player.send(PlayerCommand::PlayTracks {
             tracks: Vec::new(),
             start: 0,
             context: PlayContext::None,
         });
-        self.player.send(PlayerCommand::SetRecent(Vec::new()));
+        self.player.send(QueueEdit::SetRecent(Vec::new()));
         self.session.session.recent.clear();
         self.signing_out = true;
         self.forget_track();

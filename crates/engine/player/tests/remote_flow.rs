@@ -8,7 +8,7 @@ use duckify_domain::testing::FakeSink;
 use duckify_domain::{AudioFormat, AudioQuality, SourceError, TrackId};
 use duckify_player::{
     Elsewhere, PlayContext, Player, PlayerCommand, PlayerConfig, PlayerEvent, PlayerState,
-    QueueItem, QueueLocation, QueueSection, QueueSlot, RepeatMode,
+    QueueEdit, QueueItem, QueueLocation, QueueSection, QueueSlot, RepeatMode,
 };
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -234,7 +234,7 @@ fn queue_changed_after_hand_over_still_plays_the_right_track() {
     r.expect(RemoteCommand::Enqueue(id("b")));
     r.report([RemoteEvent::Enqueued]);
     r.player
-        .send(PlayerCommand::PlayNext(vec![QueueItem::new(id("x"))]));
+        .send(QueueEdit::PlayNext(vec![QueueItem::new(id("x"))]));
     std::thread::sleep(Duration::from_millis(50));
     r.track("b");
     r.start("x");
@@ -278,7 +278,7 @@ fn suggestions_continue_the_music_after_the_last_track() {
         assert_ne!(*e, PlayerEvent::Suggestions(vec![id("old")]));
         *e == PlayerEvent::Suggestions(vec![id("s")])
     });
-    r.player.send(PlayerCommand::Suggest {
+    r.player.send(QueueEdit::Suggest {
         context_id: 1,
         tracks: vec![QueueItem::new(id("s"))],
     });
@@ -311,7 +311,7 @@ fn going_back_in_the_history_starts_that_track() {
 #[test]
 fn repeat_one_restarts_the_same_track() {
     let r = rig();
-    r.player.send(PlayerCommand::SetRepeat(RepeatMode::One));
+    r.player.send(QueueEdit::SetRepeat(RepeatMode::One));
     r.play(&["a", "b"]);
     r.start("a");
     r.near_end();
@@ -834,7 +834,7 @@ fn fed(r: &Rig, t: &str) {
 /// The phone has our queue, which starts with `tracks`, and plays its first track.
 fn queue_on_the_phone(tracks: &[&str], repeat: RepeatMode) -> Rig {
     let r = rig();
-    r.player.send(PlayerCommand::SetRepeat(repeat));
+    r.player.send(QueueEdit::SetRepeat(repeat));
     r.play(tracks);
     r.start(tracks[0]);
     r.player.send(PlayerCommand::Pause);
@@ -862,7 +862,7 @@ fn track_queued_while_the_other_device_plays_is_played_there() {
     let r = queue_on_the_phone(&["a", "b", "c", "d"], RepeatMode::Off);
     let play_next = |t| {
         r.player
-            .send(PlayerCommand::PlayNext(vec![QueueItem::new(id(t))]))
+            .send(QueueEdit::PlayNext(vec![QueueItem::new(id(t))]))
     };
     play_next("x");
     phone_near_end(&r);
@@ -903,14 +903,14 @@ fn next_with_repeat_one_leaves_the_last_track_in_the_queue() {
     let r = rig();
     r.play(&["a"]);
     r.start("a");
-    r.player.send(PlayerCommand::SetRepeat(RepeatMode::One));
+    r.player.send(QueueEdit::SetRepeat(RepeatMode::One));
     r.report([RemoteEvent::Inactive]);
     phone_plays(&r, "a");
     // Nothing of ours follows, so the phone goes on by itself.
     r.player.send(PlayerCommand::Next);
     r.wait(|e| *e == PlayerEvent::ControlElsewhere(ConnectCommand::Next));
     r.player
-        .send(PlayerCommand::Enqueue(vec![QueueItem::new(id("b"))]));
+        .send(QueueEdit::Enqueue(vec![QueueItem::new(id("b"))]));
     queue_at(&r, "a");
 }
 
@@ -1002,7 +1002,7 @@ fn player_that_does_not_come_back_leaves_the_track_paused() {
 fn restart_of_the_player_does_not_concern_another_device() {
     let r = queue_on_the_phone(&["a", "b"], RepeatMode::Off);
     r.player
-        .send(PlayerCommand::Enqueue(vec![QueueItem::new(id("x"))]));
+        .send(QueueEdit::Enqueue(vec![QueueItem::new(id("x"))]));
     r.report([RemoteEvent::Restarting]);
     let gone = |e: &PlayerEvent| matches!(e, PlayerEvent::Elsewhere(None));
     std::thread::sleep(Duration::from_millis(100));
@@ -1183,7 +1183,7 @@ fn a_moved_track_plays_next_here_and_on_the_other_device() {
     let r = rig();
     r.play(&["a", "b", "c", "d"]);
     r.start("a");
-    r.player.send(PlayerCommand::MoveInQueue {
+    r.player.send(QueueEdit::Move {
         from: moved(1, "c"),
         to: to(QueueSection::Context, 0),
     });
@@ -1191,7 +1191,7 @@ fn a_moved_track_plays_next_here_and_on_the_other_device() {
     r.expect(RemoteCommand::Enqueue(id("c")));
 
     let r = queue_on_the_phone(&["a", "b", "c", "d"], RepeatMode::Off);
-    r.player.send(PlayerCommand::MoveInQueue {
+    r.player.send(QueueEdit::Move {
         from: moved(2, "d"),
         to: to(QueueSection::Manual, 0),
     });

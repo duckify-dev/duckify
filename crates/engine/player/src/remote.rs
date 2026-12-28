@@ -5,7 +5,7 @@
 //! When its audio is captured, it goes through Duckify's equalizer and output, so
 //! those work as with a `TrackSource`.
 
-use crate::command::PlayerCommand;
+use crate::command::{PlayerCommand, QueueItem};
 use crate::elsewhere::{Other, Sent};
 use crate::event::PlayerEvent;
 use crate::fade_out::FadeOut;
@@ -300,20 +300,12 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 start,
                 context,
             } => {
-                self.failures = 0;
-                match self.queue.set_context(tracks, start, context).cloned() {
-                    Some(item) => self.play(item.id),
-                    None => self.stop(),
-                }
-                self.emit_queue();
+                let first = self.queue.set_context(tracks, start, context).cloned();
+                self.start_with(first);
             }
             PlayerCommand::PlayFromStart { tracks, context } => {
-                self.failures = 0;
-                match self.queue.set_context_from_start(tracks, context).cloned() {
-                    Some(item) => self.play(item.id),
-                    None => self.stop(),
-                }
-                self.emit_queue();
+                let first = self.queue.set_context_from_start(tracks, context).cloned();
+                self.start_with(first);
             }
             PlayerCommand::GoOnWith { tracks, context } => {
                 // Another app may have chosen a track that is not from our queue.
@@ -329,7 +321,6 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                     });
                 }
             }
-            PlayerCommand::SetRecent(tracks) => self.queue.set_recent(tracks),
             PlayerCommand::Pause => self.pause(),
             PlayerCommand::Resume => self.resume(),
             PlayerCommand::TogglePause => match self.state {
@@ -366,69 +357,21 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 }
             }
             PlayerCommand::Seek(position) => self.seek(position),
-            PlayerCommand::SkipTo(target) => match self.queue.skip_to(&target).cloned() {
-                Some(item) => {
-                    self.failures = 0;
-                    self.play(item.id);
-                    self.emit_queue();
-                }
-                None => tracing::warn!(?target, "track not in queue"),
-            },
-            PlayerCommand::BackTo { back, track_id } => {
-                match self.queue.back_to(back, &track_id).cloned() {
-                    Some(item) => {
-                        self.failures = 0;
-                        self.play(item.id);
-                        self.emit_queue();
-                    }
-                    None => tracing::warn!(%track_id, "track not in history"),
-                }
+            PlayerCommand::SkipTo(target) => {
+                let item = self.queue.skip_to(&target).cloned();
+                self.go_to(item);
             }
-            PlayerCommand::Suggest { context_id, tracks } => {
-                if self.queue.suggest(context_id, tracks) {
-                    self.emit_queue();
-                }
+            PlayerCommand::BackTo { back, track_id } => {
+                let item = self.queue.back_to(back, &track_id).cloned();
+                self.go_to(item);
             }
             PlayerCommand::SetVolume(v) => self.set_volume(v.clamp(0.0, 1.0)),
-            PlayerCommand::SetShuffle(mode) => {
-                self.queue.set_shuffle(mode);
-                self.emit(PlayerEvent::ShuffleChanged(mode));
-                self.emit_queue();
-            }
-            PlayerCommand::MixIn(items) => {
-                if self.queue.mix_in(items) {
-                    self.emit_queue();
+            PlayerCommand::Queue(edit) => {
+                let applied = self.queue.apply(edit);
+                if let Some(event) = applied.event {
+                    self.emit(event);
                 }
-            }
-            PlayerCommand::KeepMixedIn(id) => {
-                if self.queue.keep_mixed_in(&id) {
-                    self.emit_queue();
-                }
-            }
-            PlayerCommand::SetRepeat(mode) => {
-                self.queue.set_repeat(mode);
-                self.emit(PlayerEvent::RepeatChanged(mode));
-                self.emit_queue();
-            }
-            PlayerCommand::Enqueue(items) => {
-                self.queue.enqueue(items);
-                self.emit_queue();
-            }
-            PlayerCommand::PlayNext(items) => {
-                self.queue.play_next(items);
-                self.emit_queue();
-            }
-            PlayerCommand::ClearQueue => {
-                self.queue.clear_up_next();
-                self.emit_queue();
-            }
-            PlayerCommand::RemoveFromQueue(location) => {
-                if self.queue.remove(location) {
-                    self.emit_queue();
-                }
-            }
-            PlayerCommand::MoveInQueue { from, to } => {
-                if self.queue.move_to(from, to) {
+                if applied.changed {
                     self.emit_queue();
                 }
             }
@@ -442,6 +385,27 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 self.end_fade_out();
             }
         }
+    }
+
+    /// A new context plays from `first`; without one there is nothing to play.
+    fn start_with(&mut self, first: Option<QueueItem>) {
+        self.failures = 0;
+        match first {
+            Some(item) => self.play(item.id),
+            None => self.stop(),
+        }
+        self.emit_queue();
+    }
+
+    /// The user picked a song in the queue; `None` = it is no longer there.
+    fn go_to(&mut self, item: Option<QueueItem>) {
+        let Some(item) = item else {
+            tracing::warn!("the picked song is not in the queue");
+            return;
+        };
+        self.failures = 0;
+        self.play(item.id);
+        self.emit_queue();
     }
 
     // --- sleep timer ---
