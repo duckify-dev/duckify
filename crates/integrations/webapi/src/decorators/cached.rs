@@ -77,10 +77,18 @@ struct Entry {
     expires: Instant,
 }
 
+#[derive(Default)]
+struct Entries {
+    map: HashMap<Key, Entry>,
+    /// Grows with everything that is forgotten: an answer that was asked for before
+    /// that may be old, or of another account.
+    version: u64,
+}
+
 pub struct Cached<T> {
     inner: T,
     config: CacheConfig,
-    map: Mutex<HashMap<Key, Entry>>,
+    entries: Mutex<Entries>,
 }
 
 impl<T> Cached<T> {
@@ -92,7 +100,7 @@ impl<T> Cached<T> {
         Self {
             inner,
             config,
-            map: Mutex::new(HashMap::new()),
+            entries: Mutex::default(),
         }
     }
 
@@ -102,16 +110,16 @@ impl<T> Cached<T> {
 
     /// Briše ceo keš (npr. posle odjave).
     pub fn clear(&self) {
-        self.lock().clear();
+        self.invalidate(|_| true);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Entry>> {
-        self.map.lock().unwrap_or_else(|p| p.into_inner())
+    fn lock(&self) -> std::sync::MutexGuard<'_, Entries> {
+        self.entries.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     fn lookup(&self, key: &Key) -> Option<Value> {
         let now = Instant::now();
-        let mut map = self.lock();
+        let map = &mut self.lock().map;
         match map.get(key) {
             Some(e) if e.expires > now => Some(e.value.clone()),
             Some(_) => {
@@ -122,12 +130,17 @@ impl<T> Cached<T> {
         }
     }
 
-    fn store(&self, key: Key, value: Value, ttl: Duration) {
+    /// `version`: the one when the value was asked for.
+    fn store(&self, key: Key, value: Value, ttl: Duration, version: u64) {
         if self.config.capacity == 0 {
             return;
         }
         let now = Instant::now();
-        let mut map = self.lock();
+        let mut entries = self.lock();
+        if entries.version != version {
+            return;
+        }
+        let map = &mut entries.map;
         map.retain(|_, e| e.expires > now);
         if map.len() >= self.config.capacity && !map.contains_key(&key) {
             if let Some(oldest) = map
@@ -149,7 +162,9 @@ impl<T> Cached<T> {
     }
 
     fn invalidate(&self, pred: impl Fn(&Key) -> bool) {
-        self.lock().retain(|k, _| !pred(k));
+        let mut entries = self.lock();
+        entries.version += 1;
+        entries.map.retain(|k, _| !pred(k));
     }
 
     async fn cached<R: Clone>(
@@ -163,8 +178,9 @@ impl<T> Cached<T> {
         if let Some(v) = self.lookup(&key).and_then(unwrap) {
             return Ok(v);
         }
+        let version = self.lock().version;
         let r = fut.await?;
-        self.store(key, wrap(r.clone()), ttl);
+        self.store(key, wrap(r.clone()), ttl, version);
         Ok(r)
     }
 }
@@ -492,5 +508,31 @@ impl<T: SavedTracks> SavedTracks for Cached<T> {
             self.inner.contains(ids),
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_answer_from_before_a_logout_is_not_kept() {
+        let cache = Cached::new(());
+        let saved = |answer: bool, during: fn(&Cached<()>)| {
+            let cache = &cache;
+            cache.cached(
+                Key::Contains(vec!["a".into()]),
+                Duration::from_secs(60),
+                Value::Bools,
+                unwrap_as!(Bools),
+                async move {
+                    during(cache);
+                    Ok(vec![answer])
+                },
+            )
+        };
+        assert_eq!(saved(true, |c| c.clear()).await, Ok(vec![true]));
+        assert_eq!(saved(false, |_| {}).await, Ok(vec![false]));
+        assert_eq!(saved(true, |_| {}).await, Ok(vec![false]), "from the cache");
     }
 }
