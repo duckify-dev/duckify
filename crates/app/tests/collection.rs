@@ -127,8 +127,9 @@ async fn until(h: &AppHandle, pred: impl Fn(&AppState) -> bool) -> AppState {
     let mut rx = h.subscribe();
     let wait = async {
         loop {
-            if pred(&rx.borrow_and_update()) {
-                return rx.borrow().clone();
+            let state = rx.borrow_and_update().clone();
+            if pred(&state) {
+                return state;
             }
             rx.changed().await.unwrap();
         }
