@@ -13,7 +13,7 @@ use crate::http::{HttpRequest, HttpResponse, HttpTransport, Method, ReqwestTrans
 use crate::mapping;
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, AuthProvider, CatalogSearch, ConnectCommand, PlaylistReader,
-    PlaylistWriter, SavedTracks, TopArtists, TrackReader,
+    PlaylistWriter, SavedTracks, TopItems, TrackReader,
 };
 use duckify_domain::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, AuthError, CatalogError,
@@ -412,12 +412,19 @@ impl<A: AuthProvider, H: HttpTransport> duckify_domain::ports::ConnectDevices
     }
 }
 
-impl<A: AuthProvider, H: HttpTransport> TopArtists for WebApiCatalog<A, H> {
+impl<A: AuthProvider, H: HttpTransport> TopItems for WebApiCatalog<A, H> {
     async fn my_top_artists(&self, page: PageReq) -> Result<Page<Artist>, CatalogError> {
         let [limit, offset] = paging(page, PAGE_MAX_LIMIT);
         let range = ("time_range", "medium_term".to_owned());
         let body = self.get("me/top/artists", &[range, limit, offset]).await?;
         mapping::artist_page(&body, page)
+    }
+
+    async fn my_top_songs(&self, page: PageReq) -> Result<Page<Track>, CatalogError> {
+        let [limit, offset] = paging(page, PAGE_MAX_LIMIT);
+        let range = ("time_range", "short_term".to_owned());
+        let body = self.get("me/top/tracks", &[range, limit, offset]).await?;
+        mapping::track_page(&body, page)
     }
 }
 

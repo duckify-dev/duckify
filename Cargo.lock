@@ -1534,6 +1534,7 @@ version = "0.7.2"
 dependencies = [
  "duckify-domain",
  "duckify-i18n",
+ "iana-time-zone",
  "librespot-audio",
  "librespot-core",
  "librespot-metadata",

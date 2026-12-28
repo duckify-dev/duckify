@@ -320,6 +320,19 @@ impl CachedList {
     }
 }
 
+/// Playlists Spotify makes for the user; empty until known.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomeShelves {
+    pub made_for_you: Vec<Playlist>,
+    pub top_mixes: Vec<Playlist>,
+}
+
+impl HomeShelves {
+    pub fn iter(&self) -> impl Iterator<Item = &Playlist> {
+        self.made_for_you.iter().chain(&self.top_mixes)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LibraryState {
     pub playlists: Loadable<Vec<Playlist>>,
@@ -328,8 +341,19 @@ pub struct LibraryState {
     pub artist: Option<ArtistPage>,
     /// Most listened first; empty until known.
     pub top_artists: Arc<Vec<Artist>>,
+    /// Most played first; empty until known.
+    pub top_songs: Arc<Vec<Track>>,
+    pub shelves: Arc<HomeShelves>,
     /// Omiljene pesme za koje znamo (iz liste omiljenih, provere ili izmene).
     pub liked: Arc<HashSet<TrackId>>,
     /// Spotify Connect devices on the account (read when the device picker opens).
     pub connect: Loadable<Vec<duckify_domain::ConnectDevice>>,
+}
+
+impl LibraryState {
+    /// One of the user's playlists or of those Spotify makes for them.
+    pub fn playlist(&self, id: &PlaylistId) -> Option<&Playlist> {
+        let own = self.playlists.loaded().into_iter().flatten();
+        own.chain(self.shelves.iter()).find(|p| p.id == *id)
+    }
 }

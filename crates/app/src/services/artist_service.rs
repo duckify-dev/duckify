@@ -7,7 +7,7 @@
 use super::library_service::{check_liked, now_ms, LIST_CACHE_TTL};
 use crate::bus::EventBus;
 use crate::store::{Action, ArtistPage, Loadable, SessionStatus};
-use duckify_domain::ports::{ArtistReader, KeyValueStore, SavedTracks, TopArtists};
+use duckify_domain::ports::{ArtistReader, KeyValueStore, SavedTracks, TopItems};
 use duckify_domain::{Album, Artist, ArtistId, CatalogError, Page, PageReq, Track, UserId};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -222,7 +222,7 @@ pub struct ArtistService<C> {
     account: Option<UserId>,
 }
 
-impl<C: ArtistReader + TopArtists + SavedTracks + 'static> ArtistService<C> {
+impl<C: ArtistReader + TopItems + SavedTracks + 'static> ArtistService<C> {
     pub fn new(
         inbox: mpsc::UnboundedReceiver<ArtistRequest>,
         catalog: Arc<C>,

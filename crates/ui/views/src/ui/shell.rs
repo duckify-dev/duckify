@@ -8,7 +8,7 @@ use super::{
 use crate::last_page::{LastPage, PageScroll};
 use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{
-    ArtistCard, ArtistVm, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm,
+    ArtistCard, ArtistVm, MixCard, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm,
     TrackListVm,
 };
 use duckify_app::{AppHandle, AppState};
@@ -169,15 +169,10 @@ impl ListKey {
     fn new(s: &AppState, route: &Route) -> Self {
         let open = s.library.open.as_ref();
         let playlist = match route {
-            Route::Playlist(id) => s
-                .library
-                .playlists
-                .loaded()
-                .and_then(|all| all.iter().find(|p| p.id == *id))
-                .map(|p| {
-                    let cover = crate::vm::image_url(&p.images, crate::vm::COVER_LARGE);
-                    (p.name.clone(), cover)
-                }),
+            Route::Playlist(id) => s.library.playlist(id).map(|p| {
+                let cover = crate::vm::image_url(&p.images, crate::vm::COVER_LARGE);
+                (p.name.clone(), cover)
+            }),
             _ => None,
         };
         Self {
@@ -808,11 +803,20 @@ impl Render for Shell {
                     .iter()
                     .map(ArtistCard::from)
                     .collect();
+                let mixes = |list: &[duckify_domain::Playlist]| -> Vec<MixCard> {
+                    list.iter().map(MixCard::from).collect()
+                };
                 home::render(
                     &sidebar_vm,
                     &greeting,
+                    &home::Picks {
+                        songs: state.library.top_songs.clone(),
+                        current: state.playback.track.clone(),
+                        made_for_you: mixes(&state.library.shelves.made_for_you),
+                        top_mixes: mixes(&state.library.shelves.top_mixes),
+                        artists,
+                    },
                     &hero,
-                    &artists,
                     rename,
                     &self.vm,
                     &t,

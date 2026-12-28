@@ -1,24 +1,26 @@
-//! Home: a greeting, a large hero card (what plays now, or Liked Songs), a row
-//! of large playlist cards, and the library as a horizontal strip (Liked Songs,
+//! Home: a greeting, the most played songs, a large hero card (what plays now, or
+//! Liked Songs), the playlists Spotify makes for the user, a row of large playlist cards, and the library as a horizontal strip (Liked Songs,
 //! folders, playlists). Playlists drag to another place or onto folders; right
 //! click opens menus.
 
 use super::{links, load_failed, loading_indicator};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{
-    ArtistCard, DragOver, LibraryEntry, PlaylistDrag, PlaylistEntry, PlaylistPlace, Route,
-    SidebarVm,
+    track_cover, ArtistCard, DragOver, LibraryEntry, MixCard, PlaylistDrag, PlaylistEntry,
+    PlaylistPlace, Route, SidebarVm, COVER_SMALL,
 };
+use duckify_app::PlayContext;
 use duckify_components::{
     drag_hover, Cover, DragPreview, DropSlot, HorizontalList, Icon, IconButton, IconName,
     PillButton, PillStyle, TextField,
 };
-use duckify_domain::ArtistRef;
+use duckify_domain::{ArtistRef, Track, TrackId};
 use duckify_theme::Theme;
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Div, Entity,
     FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful,
 };
+use std::sync::Arc;
 
 /// Height of the hero card.
 const HERO: Pixels = px(280.);
@@ -28,6 +30,10 @@ const FEATURE: Pixels = px(210.);
 const FEATURE_COUNT: usize = 10;
 /// Cover of a library strip card.
 pub(super) const TILE: Pixels = px(148.);
+
+/// Cover of a most played song, and how many rows of them there are.
+const SONG_COVER: Pixels = px(56.);
+const SONG_ROWS: usize = 2;
 
 /// Size of a dragged card: smaller, so that the gap shows around it.
 const PREVIEW_SCALE: f32 = 0.8;
@@ -47,6 +53,17 @@ pub enum Hero {
     },
     /// Nothing plays: Liked Songs.
     Saved,
+}
+
+/// What Spotify says the user likes.
+pub struct Picks {
+    /// Most played first.
+    pub songs: Arc<Vec<Track>>,
+    /// The song in the player.
+    pub current: Option<TrackId>,
+    pub made_for_you: Vec<MixCard>,
+    pub top_mixes: Vec<MixCard>,
+    pub artists: Vec<ArtistCard>,
 }
 
 /// Marks the drag as one of a playlist; [`ShellVm`] knows which one and where to.
@@ -718,6 +735,108 @@ fn artist_tile(a: &ArtistCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement
     .into_any_element()
 }
 
+/// `list`: a mix can be in two rows at once.
+fn mix_tile(list: &str, p: &MixCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
+    let (open, id) = (shell.clone(), p.id.clone());
+    tile(
+        SharedString::from(format!("{list}-{}", p.id)),
+        Cover::new(p.id.to_string(), TILE)
+            .url(p.cover_url.clone())
+            .radius(t.metrics.radius_lg),
+        tile_title(p.name.clone(), t),
+        p.subtitle.clone(),
+        false,
+        t,
+    )
+    .on_click(move |_, _, cx| open.update(cx, |s, cx| s.navigate(Route::Playlist(id.clone()), cx)))
+    .into_any_element()
+}
+
+/// Two rows of the most played songs. A click plays one, and the others go on after it.
+fn top_songs(
+    picks: &Picks,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+    available_width: Pixels,
+) -> impl IntoElement {
+    let m = t.metrics.clone();
+    let columns = match available_width {
+        w if w < px(620.) => 2,
+        w if w < px(980.) => 3,
+        _ => 4,
+    };
+    let shown = picks.songs.len().min(columns * SONG_ROWS);
+    let rows = (0..shown).step_by(columns).map(|start| {
+        let cards = (start..start + columns).map(|i| {
+            // An empty place keeps the cards of a short row as wide as the others.
+            div()
+                .flex_1()
+                .min_w(Pixels::ZERO)
+                .when(i < shown, |d| d.child(song_card(picks, i, shell, t)))
+        });
+        div().flex().gap(m.space_3).children(cards)
+    });
+    div().flex().flex_col().gap(m.space_3).children(rows)
+}
+
+fn song_card(picks: &Picks, index: usize, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
+    let (c, m) = (t.colors, t.metrics.clone());
+    let song = &picks.songs[index];
+    let current = picks.current.as_ref() == Some(&song.id);
+    let seed = song.album.as_ref().map(|a| a.id.to_string());
+    let artists: Vec<&str> = song.artists.iter().map(|a| a.name.as_str()).collect();
+    let (play, menu) = (shell.clone(), shell.clone());
+    let (songs, track) = (picks.songs.clone(), song.clone());
+    div()
+        .id(SharedString::from(format!("home-song-{}", song.id)))
+        .flex()
+        .items_center()
+        .gap(m.space_3)
+        .pr(m.space_3)
+        .rounded(m.radius_lg)
+        .overflow_hidden()
+        .bg(c.card)
+        .cursor_pointer()
+        .hover(move |s| s.bg(c.card_hover))
+        .child(
+            Cover::new(seed.unwrap_or_else(|| song.id.to_string()), SONG_COVER)
+                .url(track_cover(song, COVER_SMALL))
+                .radius(m.radius_lg),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(Pixels::ZERO)
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(m.text_small)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if current { c.accent_text } else { c.text })
+                        .child(song.name.clone()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(m.text_xs)
+                        .text_color(c.text_muted)
+                        .child(artists.join(", ")),
+                ),
+        )
+        .on_click(move |_, _, cx| play.read(cx).play(&songs, index, PlayContext::None))
+        .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+            let kind = MenuKind::Track {
+                track: Box::new(track.clone()),
+                from_playlist: None,
+                queue_location: None,
+                picking: false,
+            };
+            let pos = e.position;
+            menu.update(cx, |s, cx| s.open_menu(kind, pos, cx));
+        })
+        .into_any_element()
+}
+
 fn saved_tile(selected: bool, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let open = shell.clone();
@@ -876,8 +995,8 @@ fn folder_tiles(
 pub fn render(
     vm: &SidebarVm,
     greeting: &str,
+    picks: &Picks,
     hero_vm: &Hero,
-    artists: &[ArtistCard],
     rename: Option<(u64, &Entity<TextField>)>,
     shell: &Entity<ShellVm>,
     t: &Theme,
@@ -915,7 +1034,18 @@ pub fn render(
         .gap(m.space_2)
         .padding(m.space_4)
         .arrow_center(tile_arrows)
-        .children(artists.iter().map(|a| artist_tile(a, shell, t)));
+        .children(picks.artists.iter().map(|a| artist_tile(a, shell, t)));
+
+    let mixes = |id: &'static str, title: &str, cards: &[MixCard]| {
+        let list = HorizontalList::new(id)
+            .gap(m.space_2)
+            .padding(m.space_4)
+            .arrow_center(tile_arrows)
+            .children(cards.iter().map(|p| mix_tile(id, p, shell, t)));
+        (!cards.is_empty()).then(|| section(section_title(duckify_i18n::t(title), t), list, t))
+    };
+    let made_for_you = mixes("home-made", "home.made_for_you", &picks.made_for_you);
+    let top_mixes = mixes("home-mixes", "home.top_mixes", &picks.top_mixes);
 
     let strip = HorizontalList::new("home-library")
         .gap(m.space_2)
@@ -953,7 +1083,12 @@ pub fn render(
                 .text_color(c.text)
                 .child(greeting.to_string()),
         )
+        .when(!picks.songs.is_empty(), |d| {
+            d.child(top_songs(picks, shell, t, available_width))
+        })
         .child(hero(hero_vm, shell, t, available_width))
+        .children(made_for_you)
+        .children(top_mixes)
         .when(ready && !vm.playlists.is_empty(), |d| {
             d.child(section(
                 section_title(duckify_i18n::t("home.for_you"), t),
@@ -961,7 +1096,7 @@ pub fn render(
                 t,
             ))
         })
-        .when(!artists.is_empty(), |d| {
+        .when(!picks.artists.is_empty(), |d| {
             d.child(section(
                 section_title(duckify_i18n::t("home.artists"), t),
                 top_artists,

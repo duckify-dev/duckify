@@ -7,7 +7,8 @@ use duckify_app::App;
 use duckify_audio_out::{AudioOutput, OutputConfig};
 use duckify_domain::ports::{AudioSink, OutputSelector, SecretStore};
 use duckify_domain::testing::{
-    fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeRecommendations, FakeTrackSource,
+    fake_playlist, fake_track, FakeAuth, FakeCatalog, FakePersonalPlaylists, FakeRecommendations,
+    FakeTrackSource,
 };
 use duckify_domain::{Album, AlbumKind, Artist, AudioFormat, Normalization, StorageError, TrackId};
 use duckify_librespot::LibrespotConfig;
@@ -127,6 +128,22 @@ fn demo_catalog() -> FakeCatalog {
         (1..=6).map(|i| TrackId::new(format!("demo{i}"))).collect(),
     );
     c
+}
+
+fn demo_mixes() -> FakePersonalPlaylists {
+    let mixes = ["Daily Mix 1", "Daily Mix 2", "Discover Weekly", "Duck Mix"];
+    FakePersonalPlaylists {
+        playlists: mixes
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let mut p = fake_playlist(&format!("demo-mix{i}"), name);
+                p.description = Some("Duck, Goose and more".into());
+                p
+            })
+            .collect(),
+        songs: demo_catalog().tracks,
+    }
 }
 
 /// Songs for smart shuffle that are not in the demo playlist.
@@ -675,6 +692,7 @@ pub fn build(
         )
         .player_config(player)
         .recommendations(Arc::new(demo_recommendations()))
+        .personal_playlists(Arc::new(demo_mixes()))
         .build()?;
         return Ok((app, outputs, engine));
     }
@@ -691,16 +709,17 @@ pub fn build(
         may_open_browser: may_open_browser.clone(),
         ..LibrespotConfig::default()
     };
-    let (auth, source, recommendations) = duckify_librespot::connect(ls_cfg, secrets)?;
-    let auth = Arc::new(auth);
+    let spotify = duckify_librespot::connect(ls_cfg, secrets)?;
+    let auth = Arc::new(spotify.auth);
     let http = ReqwestTransport::through(proxy.for_requests()?)?;
     let catalog = WebApiCatalog::with_transport(auth.clone(), http);
     let catalog = Cached::new(RateLimited::new(Retrying::new(catalog)));
     let catalog = Arc::new(catalog);
     let account_cache = catalog.clone();
-    let mut builder = App::builder(source, output, catalog, auth)
+    let mut builder = App::builder(spotify.source, output, catalog, auth)
         .player_config(player)
-        .recommendations(Arc::new(recommendations))
+        .recommendations(Arc::new(spotify.recommendations))
+        .personal_playlists(Arc::new(spotify.personal))
         .clear_api_cache(Arc::new(move || account_cache.clear()));
     // Keš na disku: liste za trenutni prikaz i sesija plejera (bez tajni).
     if let Some(p) = &paths {

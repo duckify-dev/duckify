@@ -4,8 +4,9 @@
 
 use crate::ports::{
     AccessToken, AlbumReader, ArtistReader, AudioSink, AuthProvider, AuthState, CatalogSearch,
-    PcmStream, PlaylistReader, PlaylistWriter, RecommendationRequest, Recommendations,
-    RecommendationsFuture, SavedTracks, SinkEvent, TrackReader, TrackSource,
+    PcmStream, PersonalFuture, PersonalPlaylists, PlaylistReader, PlaylistWriter,
+    RecommendationRequest, Recommendations, RecommendationsFuture, SavedTracks, Shelf, SinkEvent,
+    TrackReader, TrackSource,
 };
 use crate::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, ArtistSongs, AudioFormat,
@@ -556,9 +557,13 @@ impl crate::ports::ConnectDevices for FakeCatalog {
     }
 }
 
-impl crate::ports::TopArtists for FakeCatalog {
+impl crate::ports::TopItems for FakeCatalog {
     async fn my_top_artists(&self, page: PageReq) -> Result<Page<Artist>, CatalogError> {
         Ok(paginate(&self.artists, page))
+    }
+
+    async fn my_top_songs(&self, page: PageReq) -> Result<Page<Track>, CatalogError> {
+        Ok(paginate(&self.tracks, page))
     }
 }
 
@@ -623,6 +628,23 @@ impl Recommendations for FakeRecommendations {
         };
         self.requests.lock().expect("lock").push(request);
         Box::pin(std::future::ready(result))
+    }
+}
+
+/// The same playlists on both shelves, each with all the songs.
+#[derive(Debug, Default)]
+pub struct FakePersonalPlaylists {
+    pub playlists: Vec<Playlist>,
+    pub songs: Vec<Track>,
+}
+
+impl PersonalPlaylists for FakePersonalPlaylists {
+    fn shelf(&self, _shelf: Shelf) -> PersonalFuture<'_, Playlist> {
+        Box::pin(std::future::ready(Ok(self.playlists.clone())))
+    }
+
+    fn songs(&self, _id: PlaylistId) -> PersonalFuture<'_, Track> {
+        Box::pin(std::future::ready(Ok(self.songs.clone())))
     }
 }
 

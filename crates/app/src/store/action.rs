@@ -1,6 +1,8 @@
 //! Akcije: jedini način da se promeni `AppState`.
 
-use super::state::{ArtistPage, CachedList, KeptPage, ListSource, SessionStatus, Sleep};
+use super::state::{
+    ArtistPage, CachedList, HomeShelves, KeptPage, ListSource, SessionStatus, Sleep,
+};
 use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track};
 use duckify_player::PlayerEvent;
 use std::sync::Arc;
@@ -63,6 +65,10 @@ pub enum Action {
     ArtistPage(ArtistPage),
     /// The artists the user listens to the most.
     TopArtists(Arc<Vec<Artist>>),
+    /// The songs the user plays the most.
+    TopSongs(Arc<Vec<Track>>),
+    /// The playlists Spotify makes for the user.
+    HomeShelves(Arc<HomeShelves>),
     ListPage {
         source: ListSource,
         /// Starts the list over; the others go after what is there.

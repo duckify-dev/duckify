@@ -53,12 +53,18 @@ pub trait SavedTracks: Send + Sync {
 }
 
 /// What the user listens to the most.
-pub trait TopArtists: Send + Sync {
+pub trait TopItems: Send + Sync {
     /// Most played first, over about the last six months.
     fn my_top_artists(
         &self,
         page: PageReq,
     ) -> impl Future<Output = Result<Page<Artist>, CatalogError>> + Send;
+
+    /// Most played first, over about the last four weeks.
+    fn my_top_songs(
+        &self,
+        page: PageReq,
+    ) -> impl Future<Output = Result<Page<Track>, CatalogError>> + Send;
 }
 
 /// What the account's active Connect device should do.

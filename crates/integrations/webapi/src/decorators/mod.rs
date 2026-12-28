@@ -151,13 +151,21 @@ macro_rules! delegate_ports {
             }
         }
 
-        impl<T: duckify_domain::ports::TopArtists> duckify_domain::ports::TopArtists for $ty<T> {
+        impl<T: duckify_domain::ports::TopItems> duckify_domain::ports::TopItems for $ty<T> {
             async fn my_top_artists(
                 &self,
                 page: duckify_domain::PageReq,
             ) -> Result<duckify_domain::Page<duckify_domain::Artist>, duckify_domain::CatalogError>
             {
                 self.run(true, || self.inner.my_top_artists(page)).await
+            }
+
+            async fn my_top_songs(
+                &self,
+                page: duckify_domain::PageReq,
+            ) -> Result<duckify_domain::Page<duckify_domain::Track>, duckify_domain::CatalogError>
+            {
+                self.run(true, || self.inner.my_top_songs(page)).await
             }
         }
 

@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, CatalogSearch, PlaylistReader, PlaylistWriter, SavedTracks,
-    TopArtists, TrackReader,
+    TopItems, TrackReader,
 };
 use duckify_domain::{
     AlbumId, AlbumKind, ArtistId, CatalogError, PageReq, PlaylistId, SearchKinds, TrackId,
@@ -448,4 +448,18 @@ async fn top_artists_of_the_user() {
     assert_eq!(page.items[0].name, "Daft Punk");
     let q = query_of(&http.requests()[0]);
     assert_eq!((&*q["limit"], &*q["time_range"]), ("20", "medium_term"));
+}
+
+#[tokio::test]
+async fn most_played_songs_of_the_user() {
+    let body = r#"{"items": [{"id": "s1", "name": "One", "duration_ms": 1000,
+        "artists": [{"id": "a1", "name": "A"}],
+        "album": {"id": "al1", "name": "Al", "images": []}}],
+        "limit": 20, "offset": 0, "total": 1}"#;
+    let http = FakeHttp::default().route(Method::Get, "me/top/tracks", ok(body));
+    let api = catalog(&http);
+    let page = api.my_top_songs(PageReq::first(20)).await.unwrap();
+    assert_eq!(page.items[0].name, "One");
+    let q = query_of(&http.requests()[0]);
+    assert_eq!((&*q["limit"], &*q["time_range"]), ("20", "short_term"));
 }

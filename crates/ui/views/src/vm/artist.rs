@@ -3,7 +3,9 @@
 use super::{image_url, track_row, Route, COVER_LARGE, COVER_MEDIUM};
 use duckify_app::{AppState, Loadable};
 use duckify_components::TrackRowData;
-use duckify_domain::{Album, AlbumId, AlbumKind, Artist, ArtistId, Track, TrackId};
+use duckify_domain::{
+    Album, AlbumId, AlbumKind, Artist, ArtistId, Playlist, PlaylistId, Track, TrackId,
+};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -21,6 +23,28 @@ impl From<&Artist> for ArtistCard {
             id: a.id.clone(),
             name: a.name.clone(),
             image_url: image_url(&a.images, COVER_MEDIUM),
+        }
+    }
+}
+
+/// A playlist Spotify makes for the user, as a card on Home.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MixCard {
+    pub id: PlaylistId,
+    pub name: String,
+    /// Who is in it, in Spotify's words.
+    pub subtitle: String,
+    pub cover_url: Option<String>,
+}
+
+impl From<&Playlist> for MixCard {
+    fn from(p: &Playlist) -> Self {
+        let description = p.description.clone().filter(|d| !d.is_empty());
+        Self {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            subtitle: description.unwrap_or_else(|| duckify_i18n::t("sidebar.kind_playlist")),
+            cover_url: image_url(&p.images, COVER_MEDIUM),
         }
     }
 }

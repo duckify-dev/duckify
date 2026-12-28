@@ -9,7 +9,7 @@
 
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, CatalogSearch, PlaylistReader, PlaylistWriter, SavedTracks,
-    TopArtists, TrackReader,
+    TopItems, TrackReader,
 };
 use duckify_domain::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, CatalogError, Page,
@@ -360,9 +360,13 @@ impl<T: PlaylistWriter> PlaylistWriter for Cached<T> {
 }
 
 /// Not cached here: asked for once a day, and the answer is then kept on disk.
-impl<T: TopArtists> TopArtists for Cached<T> {
+impl<T: TopItems> TopItems for Cached<T> {
     async fn my_top_artists(&self, page: PageReq) -> Result<Page<Artist>, CatalogError> {
         self.inner.my_top_artists(page).await
+    }
+
+    async fn my_top_songs(&self, page: PageReq) -> Result<Page<Track>, CatalogError> {
+        self.inner.my_top_songs(page).await
     }
 }
 

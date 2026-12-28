@@ -19,7 +19,7 @@ mod soloist;
 mod track_list;
 mod update;
 
-pub use artist::{AlbumCard, ArtistCard, ArtistVm, PartStatus};
+pub use artist::{AlbumCard, ArtistCard, ArtistVm, MixCard, PartStatus};
 pub use auth::{failure_title, retry_label, AuthAction, AuthDialog, AuthDialogVm, AuthTone};
 pub use equalizer::{EqMatch, EqNameProblem, EqProfile, EqProfiles, EQ_PRESETS};
 pub use library::{Folder, LibraryLayout, PlaylistPlace};
