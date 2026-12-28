@@ -364,6 +364,7 @@ app/src/
 │  ├─ autoplay_service.rs # actor: adds similar tracks when the queue runs low
 │  ├─ library_service.rs  # actor: library, playlists
 │  ├─ search_service.rs   # actor: search + debounce
+│  ├─ recent_searches_service.rs # actor: what was searched for or opened lately
 │  └─ session_service.rs  # actor: login, logout, connection state
 ├─ bus.rs                 # EventBus (broadcast<AppEvent>)
 ├─ store/

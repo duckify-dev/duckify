@@ -1,7 +1,7 @@
 //! Akcije: jedini način da se promeni `AppState`.
 
 use super::state::{
-    ArtistPage, CachedList, HomeShelves, KeptPage, ListSource, SessionStatus, Sleep,
+    ArtistPage, CachedList, HomeShelves, KeptPage, ListSource, RecentSearch, SessionStatus, Sleep,
 };
 use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track};
 use duckify_player::PlayerEvent;
@@ -28,6 +28,8 @@ pub enum Action {
         query: String,
         result: Result<SearchResults, CatalogError>,
     },
+    /// The recent searches as they stand now.
+    RecentSearches(Arc<Vec<RecentSearch>>),
     PlaylistsLoading,
     /// The playlist list saved by the last run, shown until the fresh one arrives.
     PlaylistsCached(Vec<Playlist>),

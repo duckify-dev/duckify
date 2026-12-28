@@ -17,11 +17,11 @@ use duckify_components::{
     WindowCaption, TEXT_FIELD_CONTEXT,
 };
 use duckify_domain::{Track, TrackId};
-use duckify_theme::{ActiveTheme, PlatformChrome, Theme};
+use duckify_theme::{ActiveTheme, Metrics, PlatformChrome, Theme};
 use gpui::{
-    actions, div, ease_out_quint, prelude::*, px, Animation, AnimationExt, App, Context, Entity,
-    FocusHandle, Focusable, FontWeight, KeyBinding, ListAlignment, ListOffset, ListState, Pixels,
-    SharedString, Subscription, Window, WindowControlArea,
+    actions, div, ease_out_quint, prelude::*, px, Animation, AnimationExt, App, Context, Div,
+    Entity, FocusHandle, Focusable, FontWeight, KeyBinding, ListAlignment, ListOffset, ListState,
+    MouseButton, Pixels, SharedString, Subscription, Window, WindowControlArea,
 };
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -277,9 +277,10 @@ impl Shell {
         let subs = vec![
             cx.observe(&vm, |_, _, cx| cx.notify()),
             cx.subscribe(&search, move |_, _, e: &TextFieldEvent, cx| {
-                let (TextFieldEvent::Changed(q) | TextFieldEvent::Submitted(q)) = e;
-                let q = q.clone();
-                vm_for_search.update(cx, |s, cx| s.search(q, cx));
+                vm_for_search.update(cx, |s, cx| match e {
+                    TextFieldEvent::Changed(q) => s.search(q.clone(), cx),
+                    TextFieldEvent::Submitted(q) => s.search_submitted(q.clone(), cx),
+                });
             }),
         ];
         let focus = cx.focus_handle();
@@ -463,12 +464,7 @@ impl Shell {
                     .on_click(move |_, cx| v2.update(cx, |s, cx| s.forward(cx))),
             )
             .child(div().flex_1())
-            .child(
-                div()
-                    .w(m.search_width)
-                    .min_w(Pixels::ZERO)
-                    .child(self.search.clone()),
-            )
+            .child(self.search_box(&m))
             .child(div().flex_1())
             .child(
                 IconButton::new("toggle-queue", IconName::Queue)
@@ -477,6 +473,18 @@ impl Shell {
                     .pressed(queue_open)
                     .on_click(move |_, cx| v3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
+    }
+
+    /// A press on the field opens the search page, where the recent searches are.
+    fn search_box(&self, m: &Metrics) -> Div {
+        let vm = self.vm.clone();
+        div()
+            .w(m.search_width)
+            .min_w(Pixels::ZERO)
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                vm.update(cx, |s, cx| s.navigate(Route::Search, cx))
+            })
+            .child(self.search.clone())
     }
 
     /// Windows: nazad, ime aplikacije, pretraga u sredini, dugmad prozora desno.
@@ -515,12 +523,7 @@ impl Shell {
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
-            .child(
-                div()
-                    .w(m.search_width)
-                    .min_w(Pixels::ZERO)
-                    .child(self.search.clone()),
-            )
+            .child(self.search_box(&m))
             .child(
                 div()
                     .flex_1()
@@ -829,9 +832,13 @@ impl Render for Shell {
                 Some(vm) => artist::render(&vm, &self.vm, &t).into_any_element(),
                 None => div().into_any_element(),
             },
-            Route::Search => {
-                search::render(&SearchVm::from_state(state, liked), &self.vm, &t).into_any_element()
-            }
+            Route::Search => search::render(
+                &SearchVm::from_state(state, liked),
+                &self.search,
+                &self.vm,
+                &t,
+            )
+            .into_any_element(),
             Route::Settings | Route::SettingsEqualizer | Route::SettingsCrossfade => {
                 let lang_open = self.vm.read(cx).lang_menu_open();
                 let palette_open = self.vm.read(cx).palette_menu_open();

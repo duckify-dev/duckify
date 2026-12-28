@@ -18,6 +18,10 @@ no_results = "No results for “{query}”."
 tracks = "Songs"
 albums_playlists = "Albums and playlists"
 artists = "Artists"
+recent = "Recent searches"
+clear_recent = "Clear all"
+kind_song = "Song"
+kind_artist = "Artist"
 
 [list]
 kind_saved = "Liked Songs"

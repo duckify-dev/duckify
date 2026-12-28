@@ -18,6 +18,10 @@ no_results = "Nema rezultata za „{query}“."
 tracks = "Pesme"
 albums_playlists = "Albumi i plejliste"
 artists = "Izvođači"
+recent = "Skorašnje pretrage"
+clear_recent = "Obriši sve"
+kind_song = "Pesma"
+kind_artist = "Izvođač"
 
 [list]
 kind_saved = "Omiljene pesme"
