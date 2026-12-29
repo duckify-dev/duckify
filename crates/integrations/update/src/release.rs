@@ -4,8 +4,8 @@ use crate::UpdateError;
 use semver::Version;
 use serde::Deserialize;
 
-const LATEST: &str = "https://api.github.com/repos/nikola04/duckify/releases/latest";
-const RELEASES: &str = "https://github.com/nikola04/duckify/releases";
+const LATEST: &str = "https://api.github.com/repos/duckify-dev/duckify/releases/latest";
+const RELEASES: &str = "https://github.com/duckify-dev/duckify/releases";
 const MAX_ANSWER: usize = 2 * 1024 * 1024;
 const MAX_MANIFEST: usize = 64 * 1024;
 const MAX_PACKAGE: usize = 300 * 1024 * 1024;

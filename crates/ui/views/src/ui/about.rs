@@ -9,7 +9,7 @@ use duckify_theme::Theme;
 use gpui::{div, prelude::*, Div, Entity, FontWeight};
 use std::sync::Arc;
 
-pub const REPOSITORY: &str = "https://github.com/nikola04/duckify";
+pub const REPOSITORY: &str = "https://github.com/duckify-dev/duckify";
 
 pub fn render(updates: Option<&Arc<dyn UpdateHook>>, shell: &Entity<ShellVm>, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
