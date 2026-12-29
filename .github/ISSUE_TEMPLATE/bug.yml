@@ -1,0 +1,66 @@
+name: Bug
+description: Something in Duckify doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Everyone can read what you write here, so leave out personal details, passwords and API keys.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Also say what you expected instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      placeholder: |
+        1. Open a playlist
+        2. Click ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Duckify version
+      description: In Settings, under About.
+      placeholder: 0.12.0
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - macOS, Apple silicon
+        - macOS, Intel
+        - Windows x64
+        - Windows ARM64
+    validations:
+      required: true
+  - type: input
+    id: system-version
+    attributes:
+      label: System version
+      placeholder: macOS 26.1 or Windows 11 25H2
+  - type: dropdown
+    id: player
+    attributes:
+      label: Player
+      description: In Settings, under Player.
+      options:
+        - Built-in player
+        - Spotify Soloist
+        - I don't know
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Optional. Copy it before you restart Duckify, because each start empties it. In Settings, next to Cache folder, click Open folder and look for `duckify.log`. Read it through first and remove anything you don't want to share.
+      render: text

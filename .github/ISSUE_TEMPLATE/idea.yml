@@ -1,0 +1,16 @@
+name: Idea
+description: Something Duckify could do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: What is missing or hard today, and when do you run into it?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: How could it work?
+      description: Optional. A sketch or an example from another app helps.
