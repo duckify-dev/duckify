@@ -134,8 +134,11 @@ fn clear_songs(
 }
 
 /// Izlaz zvuka po argumentima (Factory).
-fn make_output(args: &Args, cfg: &Config) -> anyhow::Result<(Box<dyn AudioSink>, Outputs)> {
-    let format = AudioFormat::CD;
+fn make_output(
+    args: &Args,
+    cfg: &Config,
+    format: AudioFormat,
+) -> anyhow::Result<(Box<dyn AudioSink>, Outputs)> {
     let buffer = Duration::from_millis(u64::from(cfg.audio.buffer_ms));
     if args.no_audio {
         return Ok((Box::new(NullSink::new(format, buffer)), None));
@@ -249,7 +252,14 @@ pub fn build(
             (Box::new(sink), None)
         }
     } else {
-        make_output(args, &cfg)?
+        // Soloist's audio comes at the rate of the output, most often 48 kHz. It is not
+        // brought to 44.1 kHz only to be converted back.
+        let format = if soloist.is_some() {
+            AudioFormat::new(48_000, 2)
+        } else {
+            AudioFormat::CD
+        };
+        make_output(args, &cfg, format)?
     };
     let player = player_config(&cfg, eq, fade);
     if args.demo {

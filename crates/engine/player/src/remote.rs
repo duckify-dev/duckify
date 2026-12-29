@@ -9,7 +9,9 @@ use crate::command::{PlayerCommand, QueueItem};
 use crate::elsewhere::{Other, Sent};
 use crate::event::PlayerEvent;
 use crate::fade_out::FadeOut;
-use crate::player::{Msg, PlayerConfig, MAX_CONSECUTIVE_FAILURES, RESTART_THRESHOLD};
+use crate::player::{
+    playing_tick, Msg, PlayerConfig, IDLE_TICK, MAX_CONSECUTIVE_FAILURES, RESTART_THRESHOLD,
+};
 use crate::queue::Queue;
 use crate::state::{PlaybackError, PlayerState};
 use duckify_domain::ports::{
@@ -206,8 +208,14 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
     }
 
     pub(crate) fn run(mut self, rx: Receiver<Msg>) {
+        let playing = playing_tick(&self.sink);
         loop {
-            let timeout = Duration::from_millis(if self.routed { 5 } else { 20 });
+            // What the player reports and a change of the route are noticed only here.
+            let timeout = match self.state {
+                PlayerState::Paused { .. } | PlayerState::Idle => IDLE_TICK,
+                _ if self.routed => playing,
+                _ => Duration::from_millis(20),
+            };
             match rx.recv_timeout(timeout) {
                 Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(Msg::Command(cmd)) => self.command(cmd),

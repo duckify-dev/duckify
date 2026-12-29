@@ -30,6 +30,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(20);
+/// Once the audio is routed there is only the process and the output to follow.
+const POLL_ROUTED: Duration = Duration::from_millis(100);
 const CHECK_DEVICE: Duration = Duration::from_millis(500);
 /// Pause after a tap that could not be opened or broke.
 const RETRY: Duration = Duration::from_secs(5);
@@ -180,10 +182,12 @@ impl AudioCapture for TapCapture {
         matcher.steer(fill);
         self.stereo.clear();
         // Whole frames only; the writer adds them that way too.
-        for _ in 0..feed.samples.slots() / 2 {
-            if let (Ok(l), Ok(r)) = (feed.samples.pop(), feed.samples.pop()) {
-                matcher.push(l, r, &mut self.stereo);
-            }
+        let n = feed.samples.slots();
+        if let Ok(chunk) = feed.samples.read_chunk(n - n % 2) {
+            let (first, second) = chunk.as_slices();
+            matcher.push(first, &mut self.stereo);
+            matcher.push(second, &mut self.stereo);
+            chunk.commit_all();
         }
         match usize::from(format.channels.get()) {
             2 => out.extend_from_slice(&self.stereo),
@@ -219,6 +223,7 @@ impl Drop for TapCapture {
     fn drop(&mut self) {
         self.link.stop.store(true, Ordering::Release);
         if let Some(t) = self.thread.take() {
+            t.thread().unpark();
             let _ = t.join();
         }
     }
@@ -233,7 +238,10 @@ fn run(api: TapApi, pid: &Pid, link: &Link, feeds: &Sender<Feed>) {
     let mut retry_at = Instant::now();
     let mut next_check = Instant::now();
     while !link.stop.load(Ordering::Acquire) {
-        std::thread::sleep(POLL);
+        std::thread::park_timeout(match link.state.load(Ordering::Acquire) {
+            ROUTED => POLL_ROUTED,
+            _ => POLL,
+        });
         autoreleasepool(|_| {
             let now = Instant::now();
             let state = link.state.load(Ordering::Acquire);
@@ -377,8 +385,8 @@ impl Route {
         }
         route.rate = format.mSampleRate;
         let rate = format.mSampleRate as u32;
-        // Half a second, stereo.
-        let (producer, consumer) = rtrb::RingBuffer::new(rate as usize);
+        // Half a second, stereo. Even, so that no frame is split where the buffer wraps.
+        let (producer, consumer) = rtrb::RingBuffer::new(rate as usize / 2 * 2);
         route.callback = Box::into_raw(Box::new(Callback {
             samples: producer,
             channels,

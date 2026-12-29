@@ -363,3 +363,27 @@ fn resampler_ne_zaglavljuje_pisca_koji_pita_free_space() {
         "upisano {written} uzoraka, očekivano ~{expected_in} (pušteno {played})"
     );
 }
+
+#[test]
+fn another_rate_of_the_same_device_opens_it_again() {
+    let (mut out, dev, _) = open(&[("A", CD)]);
+    out.write(&ramp(1, 4_410));
+    dev.change_rate(AudioFormat::new(48_000, 2));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while dev.opens() < 2 || dev.active().is_none() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let mut queued = Vec::new();
+    while queued.is_empty() {
+        assert!(Instant::now() < deadline);
+        queued = left(&dev.pump(4_800));
+    }
+    // The 100 ms that waited are still 100 ms, now at 48 kHz.
+    let kept = queued.iter().filter(|s| **s > 0.0).count();
+    assert!(kept.abs_diff(4_800) < 8, "{kept}");
+    assert!(!out
+        .drain_events()
+        .iter()
+        .any(|e| matches!(e, SinkEvent::DeviceChanged { .. })));
+}

@@ -76,6 +76,25 @@ impl FakeDevices {
         on_error(OutputError::DeviceLost);
     }
 
+    /// Another program changes the sample rate of the current device.
+    pub(crate) fn change_rate(&self, format: AudioFormat) {
+        let on_error = {
+            let mut s = lock(&self.0);
+            let Some((name, on_error)) = s
+                .active
+                .as_ref()
+                .map(|a| (a.name.clone(), a.on_error.clone()))
+            else {
+                return;
+            };
+            for d in s.devices.iter_mut().filter(|(n, _)| *n == name) {
+                d.1 = format;
+            }
+            on_error
+        };
+        on_error(OutputError::RateChanged);
+    }
+
     pub(crate) fn add_device(&self, name: &str, format: AudioFormat) {
         let mut s = lock(&self.0);
         s.devices.push((name.to_string(), format));
