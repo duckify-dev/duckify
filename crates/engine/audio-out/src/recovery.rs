@@ -10,6 +10,7 @@ use crate::output::Shared;
 use crate::resample::{make_resampler, LinearResampler, Resampler};
 use duckify_domain::ports::{DeviceEvent, DeviceWatcher, SinkEvent};
 use duckify_domain::{AudioFormat, OutputError};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -28,6 +29,9 @@ pub(crate) enum Msg {
 }
 
 const BACKOFF_START: Duration = Duration::from_millis(50);
+/// Long enough for the device to ask for the faded audio and to play it, with the usual
+/// 10 ms at a time.
+const FADE_OUT: Duration = Duration::from_millis(40);
 const BACKOFF_MAX: Duration = Duration::from_secs(2);
 
 /// Pokreće kontrolnu nit i čeka prvo otvaranje streama.
@@ -218,7 +222,12 @@ impl Control {
     /// Zatvara stari stream i otvara novi nad istim baferom.
     fn reopen(&mut self, announce: bool) -> Result<(), OutputError> {
         // Stari stream se zatvara PRE otvaranja novog (neki drajveri ne dozvoljavaju oba).
-        self.stream = None;
+        if self.stream.is_some() {
+            self.shared.flags.leaving.store(true, Ordering::Release);
+            std::thread::sleep(FADE_OUT);
+            self.stream = None;
+            self.shared.render.lock().left();
+        }
         self.generation += 1;
         let generation = self.generation;
         let tx = self.tx.clone();
@@ -245,6 +254,7 @@ impl Control {
         let result = opened.and_then(|mut stream| {
             retune(&self.shared, stream.format());
             stream.play()?;
+            self.shared.flags.leaving.store(false, Ordering::Release);
             Ok(stream)
         });
 

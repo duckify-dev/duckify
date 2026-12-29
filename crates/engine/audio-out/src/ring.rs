@@ -28,6 +28,8 @@ pub(crate) struct Flags {
     pub volume: AtomicU32,
     /// The next callback should apply the gain without a ramp.
     pub snap_volume: AtomicBool,
+    /// The stream is about to close: fade out and leave the rest for the next one.
+    pub leaving: AtomicBool,
 }
 
 impl Default for Flags {
@@ -37,9 +39,14 @@ impl Default for Flags {
             underruns: AtomicU64::new(0),
             volume: AtomicU32::new(1.0_f32.to_bits()),
             snap_volume: AtomicBool::new(false),
+            leaving: AtomicBool::new(false),
         }
     }
 }
+
+/// Frames of a fade where the sound would otherwise stop or start in the middle of a
+/// wave, which is heard as a pop. About 5 ms.
+pub(crate) const FADE: usize = 256;
 
 /// Potrošačka strana bafera; živi u callback-u.
 pub(crate) struct Renderer {
@@ -50,6 +57,11 @@ pub(crate) struct Renderer {
     flags: Arc<Flags>,
     volume: f32,
     volume_step: f32,
+    /// 0 while one stream is exchanged for another, else 1.
+    gate: f32,
+    /// The last frame played, and how much of it is left when audio runs out.
+    last: Vec<f32>,
+    tail: usize,
 }
 
 impl Renderer {
@@ -62,6 +74,16 @@ impl Renderer {
         }
         if self.flags.paused.load(Ordering::Relaxed) || out_channels == 0 {
             self.volume = target;
+            self.tail = 0;
+            out.fill(T::EQUILIBRIUM);
+            return;
+        }
+        let gate = if self.flags.leaving.load(Ordering::Acquire) {
+            0.0
+        } else {
+            1.0
+        };
+        if gate == 0.0 && self.gate == 0.0 {
             out.fill(T::EQUILIBRIUM);
             return;
         }
@@ -84,9 +106,18 @@ impl Renderer {
                             self.volume += self.volume_step.copysign(diff);
                         }
                     }
-                    let gain = self.volume;
+                    if self.gate != gate {
+                        let step = (gate - self.gate).signum() / FADE as f32;
+                        self.gate = (self.gate + step).clamp(0.0, 1.0);
+                    }
+                    let gain = self.volume * self.gate;
                     map_frame(frame, in_ch, |c| at(base + c) * gain);
                 }
+                let end = (n - 1) * in_ch;
+                for (c, last) in self.last.iter_mut().enumerate() {
+                    *last = at(end + c) * self.volume * self.gate;
+                }
+                self.tail = FADE;
                 chunk.commit_all();
             }
         } else {
@@ -94,7 +125,13 @@ impl Renderer {
             // setting rather than ramping from a volume that is no longer audible.
             self.volume = target;
         }
-        out[n * out_channels..].fill(T::EQUILIBRIUM);
+        let mut rest = out[n * out_channels..].chunks_exact_mut(out_channels);
+        for frame in rest.by_ref().take(self.tail) {
+            self.tail -= 1;
+            let left = self.tail as f32 / FADE as f32;
+            map_frame(frame, in_ch, |c| self.last[c] * left);
+        }
+        rest.for_each(|frame| frame.fill(T::EQUILIBRIUM));
 
         let short = n < frames;
         // Podaci su presušili usred callback-a, ili posle callback-a koji je imao podataka.
@@ -115,6 +152,12 @@ impl Renderer {
         while let Ok(s) = self.consumer.pop() {
             into.push(s);
         }
+    }
+
+    /// The stream is closed: the next one fades in.
+    pub(crate) fn left(&mut self) {
+        self.gate = 0.0;
+        self.tail = 0;
     }
 
     /// Odbacuje sve iz bafera.
@@ -194,6 +237,9 @@ pub(crate) fn new_ring(
         volume: 1.0,
         // About 50 ms at the common 48 kHz output rate.
         volume_step: 1.0 / 2_400.0,
+        gate: 1.0,
+        last: vec![0.0; in_channels],
+        tail: 0,
     };
     (producer, RenderHandle(Arc::new(Mutex::new(renderer))))
 }
@@ -227,11 +273,29 @@ mod tests {
         assert_eq!(push_frames(&mut p, &[1.0, 2.0, 3.0, 4.0], 16, 2), 4);
         let mut out = [9.0f32; 8];
         h.render(&mut out, 2);
-        assert_eq!(out, [1.0, 2.0, 3.0, 4.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(out[..4], [1.0, 2.0, 3.0, 4.0]);
         assert_eq!(flags.underruns.load(Ordering::Relaxed), 1);
         // Već je bio prazan: novi underrun se ne broji.
         h.render(&mut out, 2);
         assert_eq!(flags.underruns.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn leaving_fades_out_and_keeps_the_rest_for_the_next_stream() {
+        let (mut p, h, flags) = ring(4 * FADE, 1);
+        push_frames(&mut p, &vec![0.5; 4 * FADE], 4 * FADE, 1);
+        let mut out = vec![0.0f32; 2 * FADE];
+        flags.leaving.store(true, Ordering::Relaxed);
+        h.render(&mut out[..FADE], 1);
+        assert!(out[..FADE].windows(2).all(|w| w[1] < w[0]));
+        assert_eq!(out[FADE - 1], 0.0);
+        h.render(&mut out[..], 1);
+        assert!(out.iter().all(|s| *s == 0.0));
+        assert_eq!(h.lock().queued(), 3 * FADE);
+        flags.leaving.store(false, Ordering::Relaxed);
+        h.render(&mut out[..], 1);
+        assert!(out[..FADE].windows(2).all(|w| w[1] > w[0]));
+        assert!(out[FADE..].iter().all(|s| *s == 0.5));
     }
 
     #[test]

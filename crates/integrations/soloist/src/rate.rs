@@ -133,6 +133,7 @@ impl RateMatcher {
                 *m += (r - *m) * (i + 1) as f32 / blend as f32;
             }
         }
+        tracing::info!(fill = self.fill, "the output buffer is back at a half");
         self.direct = true;
         (end..len).map(|i| [recent[0][i], recent[1][i]]).collect()
     }

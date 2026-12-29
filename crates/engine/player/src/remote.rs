@@ -9,6 +9,7 @@ use crate::command::{PlayerCommand, QueueItem};
 use crate::elsewhere::{Other, Sent};
 use crate::event::PlayerEvent;
 use crate::fade_out::FadeOut;
+use crate::joint::Joint;
 use crate::player::{
     playing_tick, Msg, PlayerConfig, IDLE_TICK, MAX_CONSECUTIVE_FAILURES, RESTART_THRESHOLD,
 };
@@ -47,6 +48,8 @@ const FADE_STEP: Duration = Duration::from_millis(500);
 /// Another device is paused this long before the end of the track, because the command
 /// takes a moment to reach it and the next track must not start.
 const SLEEP_BEFORE_END: Duration = Duration::from_secs(1);
+/// A player that sounds this long and is still not captured is heard directly.
+const OPENING_TIMEOUT: Duration = Duration::from_secs(2);
 const RELEASE_TIMEOUT: Duration = Duration::from_millis(1500);
 /// A restart the player announced takes a few seconds at most.
 const RESTART_TIMEOUT: Duration = Duration::from_secs(30);
@@ -133,9 +136,14 @@ pub(crate) struct RemoteEngine<R: RemotePlayer, O: AudioSink> {
     volume: f32,
     volume_sent: Instant,
     routed: bool,
+    /// The capture is about to take over; until then the player is turned down.
+    opening: bool,
     releasing: Option<Instant>,
     failures: usize,
     buf: Vec<f32>,
+    joint: Joint,
+    /// The output was full: what arrives is left out until it is half full again.
+    skipping: bool,
     position_interval: Duration,
     last_position: Instant,
     fade_out: Option<FadeOut>,
@@ -153,6 +161,9 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         events: Sender<PlayerEvent>,
     ) -> Self {
         let volume = config.mixer.initial_volume;
+        let opening = capture
+            .as_ref()
+            .is_some_and(|c| c.state() == CaptureState::Opening);
         sink.set_volume_immediately(volume);
         let format = sink.input_format();
         let now = Instant::now();
@@ -196,9 +207,12 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             volume,
             volume_sent: now,
             routed: false,
+            opening,
             releasing: None,
             failures: 0,
             buf: Vec::new(),
+            joint: Joint::new(usize::from(format.channels.get())),
+            skipping: false,
             position_interval: config.position_interval,
             last_position: now,
             fade_out: None,
@@ -776,6 +790,8 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
     fn source_volume(&self) -> f32 {
         if self.routed && self.releasing.is_none() {
             1.0
+        } else if self.opening {
+            0.0
         } else {
             self.volume * self.gain()
         }
@@ -1352,14 +1368,19 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         let Some(capture) = &self.capture else {
             return;
         };
-        match capture.state() {
+        let state = capture.state();
+        let playing = matches!(self.state, PlayerState::Playing { .. });
+        let opening = state == CaptureState::Opening
+            && !(playing && self.started_at.elapsed() > OPENING_TIMEOUT);
+        let turned = std::mem::replace(&mut self.opening, opening) != opening;
+        match state {
             CaptureState::Routed if !self.routed => {
                 tracing::info!("player audio goes through Duckify's equalizer and output");
                 self.routed = true;
                 self.sink.set_volume_immediately(self.volume * self.gain());
                 self.send_volume();
             }
-            CaptureState::Direct if self.routed => {
+            CaptureState::Direct | CaptureState::Opening if self.routed => {
                 self.routed = false;
                 self.releasing = None;
                 self.sink.clear();
@@ -1376,6 +1397,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 Some(since) if since.elapsed() > RELEASE_TIMEOUT => self.release_capture(),
                 Some(_) => {}
             },
+            _ if turned => self.send_volume(),
             _ => {}
         }
     }
@@ -1414,19 +1436,40 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             let channels = usize::from(self.sink.input_format().channels.get()).max(1);
             let silence = room / 2;
             self.buf.resize(silence - silence % channels, 0.0);
+            self.joint.silence();
         }
         let primed = self.buf.len();
-        let fill = if room == 0 || primed > 0 {
+        let mut fill = if room == 0 || primed > 0 {
             0.5
         } else {
             (buffered as f32 / room as f32).min(1.0)
         };
-        capture.read(self.sink.input_format(), fill, &mut self.buf);
+        let resumed = self.skipping && fill <= 0.5;
+        self.skipping &= !resumed;
+        if self.skipping {
+            // Already on its way back to a half.
+            fill = 0.5;
+        }
+        let changed = capture.read(self.sink.input_format(), fill, &mut self.buf);
         if self.buf.len() == primed {
+            // Still to be joined, with what comes next.
+            self.skipping |= resumed;
             return;
         }
-        self.eq.process(&mut self.buf[primed..]);
-        self.sink.write(&self.buf);
+        let audio = &mut self.buf[primed..];
+        self.eq.process(audio);
+        if self.skipping {
+            return;
+        }
+        self.joint.pass(audio, primed > 0 || resumed || changed);
+        // Full after the output was away for a moment. Leaving out one longer piece is
+        // heard less than a bit of every piece from here on.
+        if self.buf.len() > free {
+            tracing::info!(buffered, "the output buffer is full, skipping to a half");
+            self.skipping = true;
+        }
+        let written = self.sink.write(&self.buf);
+        self.joint.wrote(&self.buf[..written]);
     }
 
     /// Stops the sound at once, without waiting for the player to react.
