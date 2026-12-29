@@ -1,8 +1,36 @@
+<p align="center">
+  <img src="packaging/icons/duckify.svg" width="96" alt="">
+</p>
+
+<h1 align="center">Duckify</h1>
+
+<p align="center">
+  <b>Music that stays out of your way.</b><br>
+  A native desktop Spotify client for macOS and Windows, written in Rust with a GPUI interface.
+</p>
+
+<p align="center">
+  <a href="https://duckify.dev/download.html"><b>Download</b></a> ·
+  <a href="https://duckify.dev">Website</a> ·
+  <a href="https://github.com/duckify-dev/duckify/releases">All releases</a>
+</p>
+
+![Duckify's home screen with the song that is playing and the queue](.github/assets/home.webp)
+
 [![Desktop release](https://github.com/duckify-dev/duckify/actions/workflows/desktop-release.yml/badge.svg)](https://github.com/duckify-dev/duckify/actions/workflows/desktop-release.yml)
 
-# Duckify
+Music plays directly on your computer, through the built-in player or Spotify Soloist. You need Spotify Premium and your own free Spotify API key.
 
-A native desktop Spotify client for macOS and Windows, written in Rust with a GPUI interface. Music plays directly on your computer, through the built-in player or Spotify Soloist.
+## Features
+
+- **Your library:** playlists, liked songs, albums and artists, with search. Create, rename and reorder playlists, and group them in folders.
+- **Two players:** the built-in one works right away. [Spotify Soloist](https://developer.spotify.com/documentation/soloist), Spotify's official player, adds lossless if your account has it.
+- **Queue:** drag songs to reorder them, start a radio from a song, or let smart shuffle suggest similar ones.
+- **Sound:** an equalizer with your own profiles, and crossfade that can pick the moment and length for each pair of songs. With Soloist there is no crossfade, and the equalizer works only on macOS 14.2 or later.
+- **Lyrics** that follow the song, from the open database [LRCLIB](https://lrclib.net). Click a line to jump to it.
+- **Spotify Connect:** see your other devices, move the music to them and control them.
+- **In the background:** a mini player, media keys, a menu bar or tray icon and a sleep timer.
+- **Your look:** light and dark, with a color from the album cover or one of six palettes.
 
 ## Your own Spotify API key
 
@@ -23,3 +51,24 @@ When your music plays on another device, such as a phone:
 - After Duckify restarts with shuffle on, the order on the device and in Duckify can differ.
 - If the device disconnects in the middle of a song, Duckify does not continue from where the device stopped.
 - After Duckify restarts, songs you heard on the device no longer count when shuffle avoids recent songs.
+
+## Build from source
+
+With a stable [Rust](https://rustup.rs) toolchain, on macOS or Windows:
+
+```sh
+cargo run --release            # the app
+cargo run --release -- --demo  # made-up songs, no Spotify account needed
+```
+
+[ARCHITECTURE.md](ARCHITECTURE.md) and [MODULES.md](MODULES.md) describe how the code is organized.
+
+## Bugs and ideas
+
+[Open an issue](https://github.com/duckify-dev/duckify/issues/new/choose). There is a form for each.
+
+## License
+
+Duckify is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it. If you share a changed version, you have to share its source code under the same license.
+
+Spotify Soloist is a separate program by Spotify and is not covered by this license. Duckify downloads it from Spotify when you turn it on. The Spotify name and logo are trademarks of Spotify AB. Duckify is not affiliated with, endorsed by or sponsored by Spotify.
