@@ -127,7 +127,7 @@ fn macos_output_devices() -> Result<Vec<String>, OutputError> {
 fn macos_open(
     name: Option<&str>,
     render: RenderHandle,
-    _on_error: ErrorSink,
+    on_error: ErrorSink,
 ) -> Result<Box<dyn OpenStream>, OutputError> {
     let device_id = match name {
         Some(name) => macos_helpers::get_device_id_from_name(name),
@@ -135,6 +135,12 @@ fn macos_open(
     }
     .ok_or(OutputError::NoDevice)?;
     let device_name = macos_helpers::get_device_name(device_id).ok();
+
+    // Before the rate is read, so that no change is missed. CoreAudio would go on by
+    // converting our old rate to the new one all the time.
+    let rate_watch = crate::watcher::RateWatch::start(device_id, move || {
+        on_error(OutputError::RateChanged);
+    });
 
     let mut unit = macos_helpers::audio_unit_from_device_id(device_id, false)
         .map_err(|error| OutputError::Backend(error.to_string()))?;
@@ -144,18 +150,24 @@ fn macos_open(
         .map_err(|error| OutputError::Backend(error.to_string()))?;
     let channels = u16::try_from(current.channels)
         .map_err(|_| OutputError::UnsupportedFormat(format!("{} channels", current.channels)))?;
-    let sample_rate = current.sample_rate.round();
+    // What the unit takes from us is always 44.1 kHz until it is told otherwise; the
+    // device's own rate is on its other side.
+    let device_rate = unit
+        .output_stream_format()
+        .map_err(|error| OutputError::Backend(error.to_string()))?
+        .sample_rate;
+    let sample_rate = device_rate.round();
     if !(sample_rate.is_finite() && sample_rate > 0.0) || channels == 0 {
         return Err(OutputError::UnsupportedFormat(format!(
-            "{} Hz, {} channels",
-            current.sample_rate, current.channels
+            "{device_rate} Hz, {} channels",
+            current.channels
         )));
     }
 
     // Feed the HAL the same canonical format cpal uses on macOS: interleaved
     // f32. CoreAudio performs any device-specific conversion below this unit.
     let format = StreamFormat {
-        sample_rate: current.sample_rate,
+        sample_rate: device_rate,
         sample_format: CoreSampleFormat::F32,
         flags: LinearPcmFlags::IS_FLOAT,
         channels: u32::from(channels),
@@ -195,6 +207,7 @@ fn macos_open(
     );
     Ok(Box::new(CoreAudioStream {
         unit,
+        _rate_watch: rate_watch,
         name: device_name,
         format,
     }))
@@ -203,6 +216,7 @@ fn macos_open(
 #[cfg(target_os = "macos")]
 struct CoreAudioStream {
     unit: AudioUnit,
+    _rate_watch: Option<crate::watcher::RateWatch>,
     name: Option<String>,
     format: AudioFormat,
 }

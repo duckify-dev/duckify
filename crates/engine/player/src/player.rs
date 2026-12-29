@@ -38,6 +38,17 @@ pub(crate) const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
 /// Najviše blokova po jednom krugu petlje, da komande ne čekaju.
 const MAX_CHUNKS_PER_PUMP: usize = 64;
 
+/// How often the player looks around when nothing plays. Commands do not wait for it.
+pub(crate) const IDLE_TICK: Duration = Duration::from_millis(50);
+
+/// How often audio is added while playing: every wake costs power, so as rarely as the
+/// buffer allows, with room for several late ones.
+pub(crate) fn playing_tick(sink: &impl AudioSink) -> Duration {
+    let room = sink.buffered().saturating_add(sink.free_space());
+    let buffer = sink.input_format().duration_of(room);
+    (buffer / 10).clamp(Duration::from_millis(5), Duration::from_millis(20))
+}
+
 #[derive(Clone, Debug)]
 pub struct PlayerConfig {
     pub mixer: MixerConfig,
@@ -328,11 +339,12 @@ impl<O: AudioSink> Engine<O> {
     }
 
     fn run(mut self, rx: Receiver<Msg>) {
+        let playing = playing_tick(&self.sink);
         loop {
             let timeout = if self.state.is_rendering() {
-                Duration::from_millis(5)
+                playing
             } else {
-                Duration::from_millis(50)
+                IDLE_TICK
             };
             match rx.recv_timeout(timeout) {
                 Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,

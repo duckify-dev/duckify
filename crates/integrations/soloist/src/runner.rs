@@ -16,7 +16,7 @@ use tungstenite::{Message, WebSocket};
 
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 /// Waiting for a message is also how long a command may wait to be sent.
-const READ_TIMEOUT: Duration = Duration::from_millis(15);
+const READ_TIMEOUT: Duration = Duration::from_millis(30);
 const REFRESH: Duration = Duration::from_secs(30);
 /// While another device plays. Asks only the program on this computer.
 const REFRESH_ELSEWHERE: Duration = Duration::from_secs(3);

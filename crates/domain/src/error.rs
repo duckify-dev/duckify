@@ -36,6 +36,9 @@ pub enum OutputError {
     UnsupportedFormat(String),
     #[error("output device disappeared")]
     DeviceLost,
+    /// The device goes on at another sample rate, so it has to be opened again.
+    #[error("output sample rate changed")]
+    RateChanged,
     #[error("output error: {0}")]
     Backend(String),
 }

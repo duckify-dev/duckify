@@ -137,6 +137,10 @@ impl Control {
                     if error == OutputError::DeviceLost {
                         tracing::warn!("device {:?} disappeared; reopening", self.current);
                         let _ = self.reopen(true);
+                    } else if error == OutputError::RateChanged {
+                        tracing::info!("sample rate of {:?} changed; reopening", self.current);
+                        // Still the same output, so there is nothing to announce.
+                        let _ = self.reopen(false);
                     } else {
                         tracing::warn!("stream error: {error}");
                     }

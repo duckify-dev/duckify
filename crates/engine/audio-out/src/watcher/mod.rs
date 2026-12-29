@@ -10,6 +10,8 @@ mod polling;
 
 #[cfg(target_os = "macos")]
 pub use macos::CoreAudioWatcher;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::RateWatch;
 pub use polling::PollingWatcher;
 
 use duckify_domain::ports::DeviceWatcher;

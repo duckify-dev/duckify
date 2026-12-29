@@ -103,6 +103,72 @@ unsafe extern "C" fn listener(
     0
 }
 
+const RATE: PropertyAddress = PropertyAddress {
+    selector: fourcc(b"nsrt"), // kAudioDevicePropertyNominalSampleRate
+    scope: SCOPE_GLOBAL,
+    element: ELEMENT_MAIN,
+};
+
+struct RateInner {
+    active: AtomicBool,
+    on_change: Box<dyn Fn() + Send + Sync>,
+}
+
+unsafe extern "C" fn rate_listener(
+    _device: AudioObjectId,
+    _count: u32,
+    _addresses: *const PropertyAddress,
+    client: *mut c_void,
+) -> OsStatus {
+    if client.is_null() {
+        return 0;
+    }
+    // SAFETY: `client` is the `&'static RateInner` registered in `RateWatch::start`.
+    let inner = unsafe { &*(client as *const RateInner) };
+    if inner.active.load(Ordering::Acquire) {
+        let _ = catch_unwind(AssertUnwindSafe(|| (inner.on_change)()));
+    }
+    0
+}
+
+/// Tells when the sample rate of one device changes, until it is dropped.
+pub(crate) struct RateWatch {
+    device: AudioObjectId,
+    /// Leaked for the same reason as in [`CoreAudioWatcher`]; one per opened output.
+    inner: &'static RateInner,
+}
+
+impl RateWatch {
+    /// `None` when the system refuses; the output then works as without it.
+    pub(crate) fn start(
+        device: AudioObjectId,
+        on_change: impl Fn() + Send + Sync + 'static,
+    ) -> Option<Self> {
+        let inner: &'static RateInner = Box::leak(Box::new(RateInner {
+            active: AtomicBool::new(true),
+            on_change: Box::new(on_change),
+        }));
+        let client = std::ptr::from_ref(inner).cast_mut().cast();
+        // SAFETY: the address and the listener are valid, and `client` lives forever.
+        let status =
+            unsafe { AudioObjectAddPropertyListener(device, &RATE, rate_listener, client) };
+        if status != 0 {
+            tracing::warn!(status, "sample rate of the output is not followed");
+            return None;
+        }
+        Some(Self { device, inner })
+    }
+}
+
+impl Drop for RateWatch {
+    fn drop(&mut self) {
+        self.inner.active.store(false, Ordering::Release);
+        let client = std::ptr::from_ref(self.inner).cast_mut().cast();
+        // SAFETY: the same arguments as when it was added.
+        unsafe { AudioObjectRemovePropertyListener(self.device, &RATE, rate_listener, client) };
+    }
+}
+
 /// Watcher nad CoreAudio sistemskim objektom.
 #[derive(Default)]
 pub struct CoreAudioWatcher {
