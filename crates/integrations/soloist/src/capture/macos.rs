@@ -1,14 +1,15 @@
 //! Core Audio process tap (macOS 14.2+) on the Soloist process.
 //!
-//! The first tap leaves Soloist audible. Only when sound really arrives through it
-//! (the user allowed "System Audio Recording") is Soloist silenced and its audio
-//! handed to our output. Nothing is lost while the permission is missing: Soloist is
-//! simply heard directly.
+//! Soloist is silenced from the start and its audio handed to our output, so it is
+//! never heard at its own level. If it plays and nothing arrives (the user has not
+//! allowed "System Audio Recording"), it gets its own output back, and is silenced
+//! again only when sound really arrives.
 #![allow(unsafe_code)]
 // Names as in Apple's headers.
 #![allow(non_upper_case_globals)]
 
 use super::Pid;
+use crate::mend::Mender;
 use crate::rate::RateMatcher;
 use duckify_domain::ports::{AudioCapture, CaptureState};
 use duckify_domain::AudioFormat;
@@ -36,12 +37,19 @@ const CHECK_DEVICE: Duration = Duration::from_millis(500);
 /// Pause after a tap that could not be opened or broke.
 const RETRY: Duration = Duration::from_secs(5);
 
+/// Soloist plays this long and only silence arrives: the permission is missing, or the
+/// song starts quietly, which does no harm.
+const NOT_HEARD: Duration = Duration::from_secs(1);
+/// Until Core Audio has silenced Soloist, it must not be turned up to full level.
+const SILENCED: Duration = Duration::from_millis(50);
+
 const UNMUTED: isize = 0;
 const MUTED_WHEN_TAPPED: isize = 2;
 
-const DIRECT: u8 = 0;
-const ROUTED: u8 = 1;
-const FAILED: u8 = 2;
+const OPENING: u8 = 0;
+const DIRECT: u8 = 1;
+const ROUTED: u8 = 2;
+const FAILED: u8 = 3;
 
 type OSStatus = i32;
 
@@ -104,6 +112,8 @@ struct Feed {
 struct Link {
     state: AtomicU8,
     release: AtomicBool,
+    /// Our output plays what arrives, so Soloist should be giving sound.
+    wanted: AtomicBool,
     stop: AtomicBool,
 }
 
@@ -113,6 +123,9 @@ struct TapCapture {
     feed: Option<Feed>,
     matcher: Option<RateMatcher>,
     stereo: Vec<f32>,
+    mender: Mender,
+    /// `feed` is new and nothing of it was read yet.
+    changed: bool,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -141,6 +154,8 @@ pub(super) fn open(pid: Pid) -> Option<Box<dyn AudioCapture>> {
         feed: None,
         matcher: None,
         stereo: Vec::new(),
+        mender: Mender::default(),
+        changed: false,
         thread: Some(thread),
     }))
 }
@@ -150,6 +165,7 @@ impl TapCapture {
         while let Ok(feed) = self.feeds.try_recv() {
             self.feed = Some(feed);
             self.matcher = None;
+            self.changed = true;
         }
     }
 }
@@ -157,15 +173,19 @@ impl TapCapture {
 impl AudioCapture for TapCapture {
     fn state(&self) -> CaptureState {
         match self.link.state.load(Ordering::Acquire) {
+            OPENING => CaptureState::Opening,
             ROUTED => CaptureState::Routed,
             FAILED => CaptureState::Failed,
             _ => CaptureState::Direct,
         }
     }
 
-    fn read(&mut self, format: AudioFormat, fill: f32, out: &mut Vec<f32>) {
+    fn read(&mut self, format: AudioFormat, fill: f32, out: &mut Vec<f32>) -> bool {
+        self.link.wanted.store(true, Ordering::Release);
         self.newest_feed();
-        let Some(feed) = &mut self.feed else { return };
+        let Some(feed) = &mut self.feed else {
+            return false;
+        };
         let to = format.sample_rate.0;
         if !self
             .matcher
@@ -177,7 +197,7 @@ impl AudioCapture for TapCapture {
                 .ok();
         }
         let Some(matcher) = &mut self.matcher else {
-            return;
+            return false;
         };
         matcher.steer(fill);
         self.stereo.clear();
@@ -189,6 +209,10 @@ impl AudioCapture for TapCapture {
             matcher.push(second, &mut self.stereo);
             chunk.commit_all();
         }
+        let cuts = self.mender.mend(&mut self.stereo);
+        if cuts > 0 {
+            tracing::info!(cuts, "smoothed where Soloist's audio stopped or started");
+        }
         match usize::from(format.channels.get()) {
             2 => out.extend_from_slice(&self.stereo),
             1 => out.extend(self.stereo.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5)),
@@ -199,9 +223,12 @@ impl AudioCapture for TapCapture {
                 }
             }
         }
+        // Told once the new device has given something.
+        !self.stereo.is_empty() && std::mem::take(&mut self.changed)
     }
 
     fn discard(&mut self) {
+        self.link.wanted.store(false, Ordering::Release);
         self.newest_feed();
         if let Some(feed) = &mut self.feed {
             let n = feed.samples.slots();
@@ -212,6 +239,7 @@ impl AudioCapture for TapCapture {
         if let Some(m) = &mut self.matcher {
             m.reset();
         }
+        self.mender.reset();
     }
 
     fn release(&mut self) {
@@ -232,9 +260,12 @@ impl Drop for TapCapture {
 /// Owns the tap and follows Soloist's process and the default output.
 fn run(api: TapApi, pid: &Pid, link: &Link, feeds: &Sender<Feed>) {
     let mut route: Option<Route> = None;
-    // Whether the permission is known to be there. Later taps then start silenced,
-    // so a new device or a restarted Soloist is never heard twice or at full level.
-    let mut allowed = false;
+    // Taps start silenced until it shows that the permission is missing, so Soloist is
+    // never heard twice or at full level.
+    let mut allowed = true;
+    // Whether sound ever arrived, and if not, since when it should have.
+    let mut proven = false;
+    let mut silent_since: Option<Instant> = None;
     let mut retry_at = Instant::now();
     let mut next_check = Instant::now();
     while !link.stop.load(Ordering::Acquire) {
@@ -248,7 +279,8 @@ fn run(api: TapApi, pid: &Pid, link: &Link, feeds: &Sender<Feed>) {
             let running = pid.get();
             if route.as_ref().is_some_and(|r| Some(r.pid) != running) {
                 route = None;
-                link.state.store(DIRECT, Ordering::Release);
+                let next = if allowed { OPENING } else { DIRECT };
+                link.state.store(next, Ordering::Release);
                 return;
             }
             if state == FAILED {
@@ -290,16 +322,31 @@ fn run(api: TapApi, pid: &Pid, link: &Link, feeds: &Sender<Feed>) {
                             link.state.store(FAILED, Ordering::Release);
                         } else {
                             route = None;
+                            link.state.store(DIRECT, Ordering::Release);
                         }
                     }
                 }
                 return;
+            }
+            if state == ROUTED && !proven {
+                let Some(r) = &route else { return };
+                proven = r.heard();
+                if proven || !link.wanted.load(Ordering::Acquire) || !r.playing() {
+                    silent_since = None;
+                } else if silent_since.get_or_insert(now).elapsed() > NOT_HEARD {
+                    tracing::info!("nothing arrives from Soloist, it uses its own output");
+                    silent_since = None;
+                    link.release.store(false, Ordering::Release);
+                    link.state.store(FAILED, Ordering::Release);
+                }
             }
             if state == DIRECT {
                 if let Some(r) = route.as_mut().filter(|r| r.heard()) {
                     match r.silence_source() {
                         Ok(()) => {
                             allowed = true;
+                            proven = true;
+                            std::thread::sleep(SILENCED);
                             link.state.store(ROUTED, Ordering::Release);
                         }
                         Err(error) => {
@@ -456,6 +503,13 @@ impl Route {
         self.callback().heard.load(Ordering::Acquire)
     }
 
+    /// Whether Soloist has its output running.
+    fn playing(&self) -> bool {
+        process_object(self.pid).is_some_and(|process| {
+            get::<u32>(process, kAudioProcessPropertyIsRunningOutput).is_ok_and(|on| on != 0)
+        })
+    }
+
     fn silence_source(&mut self) -> Result<(), String> {
         let address = global(kAudioTapPropertyDescription);
         let value: *const AnyObject = Retained::as_ptr(&self.description);
@@ -533,10 +587,10 @@ unsafe extern "C-unwind" fn captured(
         }
         let count = buffer.mDataByteSize as usize / std::mem::size_of::<f32>();
         let data = std::slice::from_raw_parts(buffer.mData.cast::<f32>(), count);
+        if !(*context).heard.load(Ordering::Relaxed) && data.iter().any(|s| *s != 0.0) {
+            (*context).heard.store(true, Ordering::Release);
+        }
         if !(*context).flowing.load(Ordering::Acquire) {
-            if data.iter().any(|s| *s != 0.0) {
-                (*context).heard.store(true, Ordering::Release);
-            }
             return 0;
         }
         let (left, right) = (*context).pair;

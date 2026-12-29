@@ -21,6 +21,9 @@ mod protocol;
 // Only captured audio needs it; tests run everywhere.
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod mend;
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod rate;
 mod runner;
 

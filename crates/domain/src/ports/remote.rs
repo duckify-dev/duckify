@@ -88,6 +88,9 @@ impl<T: RemotePlayer + ?Sized> RemotePlayer for Box<T> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureState {
+    /// The player is heard through its own output, but is about to be taken over. It
+    /// should be turned down until then, or its start is heard at the wrong level.
+    Opening,
     /// The player is heard through its own output.
     Direct,
     /// The player's own output is silent; its audio has to be read and played.
@@ -103,8 +106,9 @@ pub trait AudioCapture: Send {
 
     /// Appends the audio that arrived, converted to `format`. `fill` (0.0 ..= 1.0)
     /// is how full the output buffer is; the implementation keeps it near the
-    /// middle, since the two devices do not share a clock.
-    fn read(&mut self, format: AudioFormat, fill: f32, out: &mut Vec<f32>);
+    /// middle, since the two devices do not share a clock. Returns whether this audio
+    /// does not follow on from the last, as after a change of the device.
+    fn read(&mut self, format: AudioFormat, fill: f32, out: &mut Vec<f32>) -> bool;
 
     /// Throws away audio that arrived but was not read.
     fn discard(&mut self);

@@ -37,14 +37,23 @@ impl RemotePlayer for FakeRemote {
 struct FakeCapture {
     state: Arc<Mutex<CaptureState>>,
     released: Arc<Mutex<bool>>,
+    /// Frames given so far of a sine; `None` gives a constant level.
+    sine: Arc<Mutex<Option<usize>>>,
 }
 
 impl AudioCapture for FakeCapture {
     fn state(&self) -> CaptureState {
         *self.state.lock().unwrap()
     }
-    fn read(&mut self, _: AudioFormat, _: f32, out: &mut Vec<f32>) {
-        out.extend([0.5; 128]);
+    fn read(&mut self, _: AudioFormat, _: f32, out: &mut Vec<f32>) -> bool {
+        match &mut *self.sine.lock().unwrap() {
+            Some(at) => {
+                out.extend((*at..*at + 256).flat_map(|i| [(i as f32 * 0.05).sin() * 0.5; 2]));
+                *at += 256;
+            }
+            None => out.extend([0.5; 128]),
+        }
+        false
     }
     fn discard(&mut self) {}
     fn release(&mut self) {
@@ -115,6 +124,7 @@ fn rig() -> Rig {
     let capture = FakeCapture {
         state: Arc::new(Mutex::new(CaptureState::Direct)),
         released: Arc::default(),
+        sine: Arc::default(),
     };
     let mut sink = FakeSink::new(AudioFormat::CD);
     sink.capacity = Some(AudioFormat::CD.samples_for(Duration::from_millis(200)));
@@ -435,6 +445,81 @@ fn captured_audio_reaches_the_output_and_owns_the_volume() {
         assert!(Instant::now() < deadline, "not released");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn a_player_about_to_be_captured_is_not_heard_until_then() {
+    let r = rig();
+    *r.capture.state.lock().unwrap() = CaptureState::Opening;
+    r.report([RemoteEvent::Ready]);
+    r.expect(RemoteCommand::SetVolume(0.0));
+    r.player.send(PlayerCommand::SetVolume(0.3));
+    r.play(&["a"]);
+    r.start("a");
+    r.remote.send(RemoteEvent::Active).unwrap();
+    *r.capture.state.lock().unwrap() = CaptureState::Routed;
+    // Never at 0.3 or full level before that.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        assert!(Instant::now() < deadline, "not turned up");
+        match r.commands.recv_timeout(Duration::from_millis(50)) {
+            Ok(RemoteCommand::SetVolume(1.0)) => break,
+            Ok(RemoteCommand::SetVolume(v)) => assert_eq!(v, 0.0),
+            _ => {}
+        }
+    }
+    assert_eq!(r.sink.0.lock().unwrap().volume, 0.3);
+}
+
+#[test]
+fn a_player_that_cannot_be_captured_is_heard_directly() {
+    let r = rig();
+    *r.capture.state.lock().unwrap() = CaptureState::Opening;
+    r.report([RemoteEvent::Ready]);
+    r.expect(RemoteCommand::SetVolume(0.0));
+    r.player.send(PlayerCommand::SetVolume(0.3));
+    // Known at once, or after it played for a while.
+    *r.capture.state.lock().unwrap() = CaptureState::Direct;
+    r.expect(RemoteCommand::SetVolume(0.3));
+    *r.capture.state.lock().unwrap() = CaptureState::Opening;
+    r.expect(RemoteCommand::SetVolume(0.0));
+    r.play(&["a"]);
+    r.start("a");
+    r.expect(RemoteCommand::SetVolume(0.3));
+}
+
+#[test]
+fn a_full_output_leaves_out_one_piece_without_a_jump() {
+    let r = rig();
+    *r.capture.sine.lock().unwrap() = Some(0);
+    r.play(&["a"]);
+    r.start("a");
+    *r.capture.state.lock().unwrap() = CaptureState::Routed;
+    let capacity = r.sink.0.lock().unwrap().capacity.unwrap();
+    let wait = |what: &str, done: &dyn Fn(&FakeSink) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done(&r.sink.0.lock().unwrap()) {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    // Nothing plays while the output is away.
+    wait("not full", &|s| s.pending == capacity);
+    let full = r.sink.0.lock().unwrap().written.len();
+    // It is back, but until it is half full nothing is added.
+    r.sink.0.lock().unwrap().consume(capacity / 4);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(r.sink.0.lock().unwrap().written.len(), full);
+    r.sink.0.lock().unwrap().consume(capacity / 4 + 2);
+    wait("not resumed", &|s| s.written.len() >= full + 2_048);
+    let sink = r.sink.0.lock().unwrap();
+    let left: Vec<f32> = sink.written.iter().step_by(2).copied().collect();
+    let jump = left
+        .windows(2)
+        .map(|w| (w[0] - w[1]).abs())
+        .fold(0.0, f32::max);
+    // The sine itself moves by up to 0.025.
+    assert!(jump < 0.031, "{jump}");
 }
 
 #[test]

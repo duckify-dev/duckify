@@ -14,6 +14,7 @@ pub mod command;
 mod elsewhere;
 pub mod event;
 mod fade_out;
+mod joint;
 pub mod player;
 pub mod policy;
 pub mod queue;

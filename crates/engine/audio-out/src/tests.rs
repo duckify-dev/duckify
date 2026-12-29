@@ -2,6 +2,7 @@
 
 use crate::fake::{fake, FakeDevices, FakeWatcher};
 use crate::output::{AudioOutput, OutputConfig};
+use crate::ring::FADE;
 use duckify_domain::ports::{AudioSink, DeviceEvent, SinkEvent};
 use duckify_domain::{AudioFormat, OutputError};
 use std::time::{Duration, Instant};
@@ -106,9 +107,13 @@ fn prima_samo_cele_frejmove() {
 fn underrun_se_javlja_jednom_po_praznjenju() {
     let (mut out, dev, _) = open(&[("A", CD)]);
     out.write(&ramp(1, 100));
-    let played = dev.pump(150);
-    assert_eq!(&left(&played)[..100], &left(&ramp(1, 100))[..]);
-    assert!(played[200..].iter().all(|&s| s == 0.0), "ostatak je tišina");
+    let played = left(&dev.pump(500));
+    assert_eq!(played[..100], left(&ramp(1, 100)));
+    // The last value fades away instead of being cut off.
+    assert!(played[99..]
+        .windows(2)
+        .all(|w| (0.0..1.0).contains(&(w[0] - w[1]))));
+    assert!(played[100 + FADE..].iter().all(|&s| s == 0.0));
     assert_eq!(out.drain_events(), vec![SinkEvent::Underrun]);
     dev.pump(150);
     assert!(out.drain_events().is_empty());
@@ -190,8 +195,10 @@ fn uredjaj_nestane_usred_pustanja_i_muzika_nastavlja() {
     assert_eq!(out.device_name().as_deref(), Some("B"));
     assert_eq!(dev.active().as_deref(), Some("B"));
 
-    // Bafer je sačuvan: B nastavlja tačno od frejma 1000.
-    assert_eq!(left(&dev.pump(9_000)), left(&ramp(1_000, 9_000)));
+    // Bafer je sačuvan: B nastavlja tačno od frejma 1000, from silence.
+    let played = left(&dev.pump(9_000));
+    assert!(played[0] < 10.0, "{}", played[0]);
+    assert_eq!(played[FADE..], left(&ramp(1_000, 9_000))[FADE..]);
 }
 
 #[test]
@@ -202,13 +209,13 @@ fn novi_uredjaj_sa_drugim_rate_om_dobija_konvertovan_bafer() {
     dev.disappear();
     wait_event(&mut out, |e| matches!(e, SinkEvent::DeviceChanged { .. })).expect("prelaz");
     let l = left(&dev.pump(6_000));
-    let audible = l.iter().take_while(|&&s| s != 0.0).count();
+    let audible = l.iter().take_while(|&&s| s != 0.0).count() - FADE;
     // 3969 preostalih frejmova na 44,1 kHz ≈ 4320 na 48 kHz.
     assert!(audible.abs_diff(4_320) < 5, "{audible}");
     assert!(
-        (l[0] - 441.0).abs() < 1.0,
-        "nastavlja od 441, a ne od {}",
-        l[0]
+        (l[FADE] - 441.0 - FADE as f32 * 0.918_75).abs() < 2.0,
+        "nastavlja od 441: {}",
+        l[FADE]
     );
     assert!(
         l[..audible].windows(2).all(|w| w[1] >= w[0]),
@@ -236,7 +243,10 @@ fn ponovni_pokusaji_dok_se_uredjaj_ne_pojavi() {
             name: Some("C".into())
         })
     );
-    assert_eq!(left(&dev.pump(2_000)), left(&ramp(0, 2_000)));
+    assert_eq!(
+        left(&dev.pump(2_000))[FADE..],
+        left(&ramp(0, 2_000))[FADE..]
+    );
 }
 
 #[test]
