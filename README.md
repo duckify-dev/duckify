@@ -69,6 +69,8 @@ cargo run --release -- --demo  # made-up songs, no Spotify account needed
 
 ## License
 
+Duckify  Copyright (C) 2026  Nikola Nedeljkovic
+
 Duckify is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it. If you share a changed version, you have to share its source code under the same license.
 
 Spotify Soloist is a separate program by Spotify and is not covered by this license. Duckify downloads it from Spotify when you turn it on. The Spotify name and logo are trademarks of Spotify AB. Duckify is not affiliated with, endorsed by or sponsored by Spotify.
