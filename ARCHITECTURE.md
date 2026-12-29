@@ -307,11 +307,12 @@ librespot/src/
 ├─ browser.rs      # browser login: cancellation, expiry, port in use
 ├─ source.rs       # LibrespotSource: TrackSource
 ├─ stream.rs       # LibrespotPcm: PcmStream (decoding → f32)
-└─ token.rs        # Web API token from the session (for the webapi adapter)
+└─ token.rs        # tokens of the session and of the user's own app (Web API)
 ```
 
 - **Risk isolation.** This is the only crate that imports `librespot`. When Spotify changes something, the fix is made only here (usually `cargo update`).
 - **Reconnect:** the session is restored automatically after a network loss, with exponential backoff.
+- **API key:** the Web API goes through an app that each user creates on developer.spotify.com (`spotify.web_api_client_id` in `config.toml`), because Spotify lets only the owner and up to five more accounts use one. The login is PKCE, so there is no secret. Without a key, or with one that does not work, the login still succeeds and music plays, but requests to the Web API end with `CatalogError::NeedsApiKey` and the guide to creating a key is shown. A new key is checked before the browser opens, and replaces the one in use only once it works. The key for Soloist is a different one.
 - **A single `Session`** is shared between both Mixer decks, so that crossfade does not open two logins.
 
 ### 5.2 `integrations/webapi`

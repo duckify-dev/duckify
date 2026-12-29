@@ -42,7 +42,7 @@ mod subfile;
 mod token;
 
 pub use auth::LibrespotAuth;
-pub use config::{Bitrate, LibrespotConfig, DEFAULT_WEB_API_CLIENT_ID};
+pub use config::{Bitrate, LibrespotConfig};
 pub use error::LibrespotError;
 pub use personal::LibrespotPersonalPlaylists;
 pub use profile::LibrespotArtistProfiles;
@@ -74,10 +74,8 @@ pub fn connect(
         secrets.clone(),
         events.clone(),
     ));
-    let web_tokens =
-        token::TokenManager::for_web_api(&config, secrets, events.clone()).map(Arc::new);
     let sessions = Arc::new(SessionManager::new(config.clone(), tokens.clone())?);
-    let auth = LibrespotAuth::new(sessions.clone(), tokens, web_tokens, events);
+    let auth = LibrespotAuth::new(sessions.clone(), tokens, config.clone(), secrets, events);
     let recommendations = LibrespotRecommendations::new(sessions.clone());
     let http =
         http::client(config.proxy.as_deref()).map_err(|e| LibrespotError::Http(e.to_string()))?;

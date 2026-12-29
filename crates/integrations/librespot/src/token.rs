@@ -18,8 +18,8 @@ pub(crate) const REFRESH_TOKEN_KEY: &str = "spotify-refresh-token";
 /// The `-v2` suffix asks for one new login when scopes change (Connect control).
 pub(crate) const WEB_REFRESH_TOKEN_KEY: &str = "spotify-webapi-refresh-token-v2";
 
-/// Stored instead of a refresh token when this account may not use the app (403),
-/// so later starts skip its browser consent. Logout removes it.
+/// Up to 0.11.1 stored instead of a refresh token, when the account could not use the
+/// app Duckify came with.
 const FORBIDDEN_MARK: &str = "forbidden";
 
 /// Token se osvežava ovoliko pre isteka.
@@ -63,6 +63,8 @@ pub(crate) struct TokenManager {
     /// Grows with every `clear`: a refresh that was under way must not save its
     /// answer after a logout.
     cleared: AtomicU64,
+    /// Another app took its place, and the saved login with it.
+    retired: AtomicBool,
 }
 
 impl TokenManager {
@@ -79,20 +81,14 @@ impl TokenManager {
         Self::new(client_id, REFRESH_TOKEN_KEY, config, secrets, events)
     }
 
-    /// Tokeni za Web API sa sopstvenim client ID-jem, ako je zadat.
+    /// Tokens of the user's own app, for the Web API.
     pub(crate) fn for_web_api(
+        client_id: String,
         config: &LibrespotConfig,
         secrets: Arc<dyn SecretStore>,
         events: Arc<Events>,
-    ) -> Option<Self> {
-        let id = config.web_api_client_id.clone()?;
-        Some(Self::new(
-            id,
-            WEB_REFRESH_TOKEN_KEY,
-            config,
-            secrets,
-            events,
-        ))
+    ) -> Self {
+        Self::new(client_id, WEB_REFRESH_TOKEN_KEY, config, secrets, events)
     }
 
     fn new(
@@ -115,7 +111,12 @@ impl TokenManager {
             events,
             save_warned: AtomicBool::new(false),
             cleared: AtomicU64::new(0),
+            retired: AtomicBool::new(false),
         }
+    }
+
+    pub(crate) fn client_id(&self) -> &str {
+        &self.client_id
     }
 
     pub(crate) fn proxy(&self) -> Option<&str> {
@@ -144,12 +145,34 @@ impl TokenManager {
             return Err(AuthError::Cancelled);
         }
         let _flight = self.flight.lock().await;
-        let token = self.ask(self.secret_key == WEB_REFRESH_TOKEN_KEY).await?;
+        let token = self.ask(self.is_web_api()).await?;
         self.store(token.clone()).await;
         Ok(token)
     }
 
+    fn is_web_api(&self) -> bool {
+        self.secret_key == WEB_REFRESH_TOKEN_KEY
+    }
+
+    /// The first login of a new app; nothing is saved yet.
+    pub(crate) async fn first(&self) -> Result<OAuthToken, AuthError> {
+        self.ask(false).await
+    }
+
+    /// Takes over from `old`, which may be refreshing its token right now.
+    pub(crate) async fn take_over(&self, old: Option<&Self>, token: OAuthToken) {
+        if let Some(old) = old {
+            let _flight = old.flight.lock().await;
+            old.retired.store(true, Ordering::SeqCst);
+        }
+        self.store(token).await;
+    }
+
     async fn ask(&self, second_step: bool) -> Result<OAuthToken, AuthError> {
+        // With a wrong key the browser would only show an error, and never come back.
+        if self.is_web_api() {
+            browser::check_app(&self.client_id, &self.redirect_uri, self.proxy()).await?;
+        }
         let request = browser::Login {
             client_id: &self.client_id,
             port: self.port,
@@ -273,7 +296,7 @@ impl TokenManager {
                 token.refresh_token = old.refresh_token.clone();
             }
         }
-        if !token.refresh_token.is_empty() {
+        if !token.refresh_token.is_empty() && !self.retired.load(Ordering::SeqCst) {
             if let Err(e) = self.secrets.set(self.secret_key, &token.refresh_token) {
                 tracing::warn!(error = %e, "refresh token not saved; login will not survive a restart");
                 if !self.save_warned.swap(true, Ordering::SeqCst) {
@@ -282,19 +305,6 @@ impl TokenManager {
             }
         }
         *self.current.lock().await = Some(token);
-    }
-
-    /// Whether an earlier login found that this account may not use the app.
-    pub(crate) fn is_forbidden(&self) -> bool {
-        matches!(self.secrets.get(self.secret_key), Ok(Some(v)) if v == FORBIDDEN_MARK)
-    }
-
-    /// Remembers that this account may not use the app (one keyring write).
-    pub(crate) async fn mark_forbidden(&self) {
-        *self.current.lock().await = None;
-        if let Err(e) = self.secrets.set(self.secret_key, FORBIDDEN_MARK) {
-            tracing::warn!(error = %e, "403 not remembered; the next login will check again");
-        }
     }
 
     pub(crate) async fn clear(&self) -> Result<(), AuthError> {
@@ -365,7 +375,7 @@ mod tests {
         let store: Arc<dyn SecretStore> = Arc::new(Mem::default());
         let cfg = LibrespotConfig::default();
         let session = TokenManager::for_session(&cfg, store.clone(), Arc::default());
-        let web = TokenManager::for_web_api(&cfg, store.clone(), Arc::default()).unwrap();
+        let web = TokenManager::for_web_api("id".into(), &cfg, store.clone(), Arc::default());
         session.store(token("s")).await;
         web.store(token("w")).await;
         assert_eq!(store.get(REFRESH_TOKEN_KEY).unwrap().as_deref(), Some("s"));
@@ -379,20 +389,27 @@ mod tests {
         assert_eq!(store.get(WEB_REFRESH_TOKEN_KEY).unwrap(), None);
     }
 
+    fn web(store: &Arc<dyn SecretStore>) -> TokenManager {
+        let config = LibrespotConfig::default();
+        TokenManager::for_web_api("id".into(), &config, store.clone(), Arc::default())
+    }
+
     #[tokio::test]
     async fn forbidden_mark_is_not_a_refresh_token() {
         let store: Arc<dyn SecretStore> = Arc::new(Mem::default());
-        let web =
-            TokenManager::for_web_api(&LibrespotConfig::default(), store.clone(), Arc::default())
-                .unwrap();
-        assert!(!web.is_forbidden());
-        web.store(token("w")).await;
-        web.mark_forbidden().await;
-        assert!(web.is_forbidden());
-        assert!(web.current.lock().await.is_none());
-        assert!(web.restore().await.unwrap().is_none());
-        web.clear().await.unwrap();
-        assert!(!web.is_forbidden());
+        store.set(WEB_REFRESH_TOKEN_KEY, FORBIDDEN_MARK).unwrap();
+        assert!(web(&store).restore().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn the_old_key_does_not_save_over_the_new_one() {
+        let store: Arc<dyn SecretStore> = Arc::new(Mem::default());
+        let (old, new) = (web(&store), web(&store));
+        old.store(token("old")).await;
+        new.take_over(Some(&old), token("new")).await;
+        old.store(token("late")).await;
+        let saved = store.get(WEB_REFRESH_TOKEN_KEY).unwrap();
+        assert_eq!(saved.as_deref(), Some("new"));
     }
 
     #[tokio::test]

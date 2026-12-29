@@ -23,6 +23,12 @@ fn save(what: &str, change: impl FnOnce(&mut Config)) {
     }
 }
 
+pub fn save_api_key(id: &str) {
+    save("API key", |c| {
+        c.spotify.web_api_client_id = Some(id.to_string())
+    });
+}
+
 pub fn save_language(lang: duckify_i18n::Lang) {
     save("language", |c| {
         c.ui.language = Some(lang.code().to_string())

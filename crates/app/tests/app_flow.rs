@@ -1,12 +1,12 @@
 //! Integracioni testovi aplikacionog sloja sa lažnim adapterima.
 
 use duckify_app::{
-    App, AppHandle, AppState, KeptPage, ListSource, PlayContext, PlaybackStatus, PlaylistMove,
-    RecentSearch, SessionStatus, ShuffleMode, SleepTimer,
+    App, AppHandle, AppState, KeptPage, KeyCheck, ListSource, PlayContext, PlaybackStatus,
+    PlaylistMove, RecentSearch, SessionStatus, ShuffleMode, SleepTimer,
 };
 use duckify_domain::ports::{
-    AccessToken, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt, ConnectCommand,
-    RemoteCommand, RemoteEvent, RemotePlayer, RemoteStatus,
+    AccessToken, ApiKey, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt,
+    ConnectCommand, RemoteCommand, RemoteEvent, RemotePlayer, RemoteStatus,
 };
 use duckify_domain::testing::{
     fake_device, fake_playlist, fake_track, FakeAuth, FakeCatalog, FakePersonalPlaylists,
@@ -2245,4 +2245,42 @@ async fn many_songs_of_a_partly_loaded_playlist_return() {
     let mut order = ids.clone();
     order.remove(220);
     on_server(&c, &order).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_works_is_kept_and_one_that_does_not_changes_nothing() {
+    let auth = Arc::new(FakeAuth::default());
+    *auth.api_key.lock().unwrap() = ApiKey::Missing { had_shared: true };
+    let kept = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = kept.clone();
+    let src = FakeTrackSource::new();
+    let app = App::builder(src, FakeSink::new(AudioFormat::CD), catalog(), auth.clone())
+        .keep_api_key(Arc::new(move |id| sink.lock().unwrap().push(id.to_owned())))
+        .build()
+        .unwrap();
+    let h = app.handle();
+    h.login();
+    let s = until(&h, |s| s.api_key.key.is_some()).await;
+    assert!(s.api_key.key.unwrap().is_needed());
+    assert_eq!(s.api_key.redirect_uri, "http://127.0.0.1:8898/login");
+
+    *auth.key_fail.lock().unwrap() = Some(AuthError::UnknownApiKey);
+    h.use_api_key("bad".into());
+    let failed = KeyCheck::Failed(AuthError::UnknownApiKey);
+    let s = until(&h, |s| s.api_key.check == failed).await;
+    assert!(matches!(s.session, SessionStatus::LoggedIn(_)));
+    assert!(s.api_key.key.unwrap().is_needed());
+
+    *auth.key_fail.lock().unwrap() = None;
+    h.use_api_key("good".into());
+    let s = until(&h, |s| {
+        s.api_key.check == KeyCheck::Done && s.api_key.key == Some(ApiKey::InUse("good".into()))
+    })
+    .await;
+    assert!(matches!(s.session, SessionStatus::LoggedIn(_)));
+    assert_eq!(*kept.lock().unwrap(), ["good"]);
+
+    h.logout();
+    until(&h, |s| s.session == SessionStatus::LoggedOut).await;
+    assert_eq!(h.state().api_key, Default::default());
 }

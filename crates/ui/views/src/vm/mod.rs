@@ -3,6 +3,7 @@
 //! Nemaju GPUI zavisnost, pa se testiraju bez prozora. `ShellVm` (Entity) ih pravi
 //! pri svakom crtanju iz poslednjeg stanja.
 
+mod api_key;
 mod artist;
 mod auth;
 mod collection;
@@ -23,6 +24,7 @@ mod track_list;
 mod update;
 mod words;
 
+pub use api_key::{key_line, ApiKeyPrompt, ApiKeyVm, KeyFormVm, KeyWaitVm, DASHBOARD};
 pub use artist::{AlbumCard, ArtistCard, ArtistVm, Biography, MixCard, PartStatus, ReleasesVm};
 pub use auth::{failure_title, retry_label, AuthAction, AuthDialog, AuthDialogVm, AuthTone};
 pub use collection::{album_card, followed_artists, saved_albums, CollectionVm, LibraryTab};

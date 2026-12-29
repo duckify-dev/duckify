@@ -355,6 +355,8 @@ fn settings_dropdown(
 pub struct Parts {
     /// The dropdown that is open.
     pub open: Option<Dropdown>,
+    /// What to say about the user's API key, if there has to be one.
+    pub api_key: Option<String>,
     /// The cache folder and its size, once measured.
     pub cache: Option<(std::path::PathBuf, Option<u64>)>,
     pub equalizer: bool,
@@ -414,6 +416,7 @@ fn language_choice(chosen: Lang) -> Choice<Lang> {
 pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
     let Parts {
         open,
+        api_key,
         cache,
         equalizer,
         crossfade,
@@ -456,6 +459,19 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
             })
             .child(account_action),
     ));
+    let account = account.children(api_key.map(|key| {
+        let shell = shell.clone();
+        let change = PillButton::new("api-key-change", t_("api_key.change"))
+            .compact()
+            .on_click(move |_, cx| shell.update(cx, |s, cx| s.open_api_key(cx)));
+        let value = div()
+            .flex()
+            .items_center()
+            .gap(m.space_3)
+            .child(muted(key).text_size(m.text_small))
+            .child(change);
+        row(t, &t_("api_key.name"), value)
+    }));
     let general = rows(t)
         .child(row(t, &t_("settings.language"), lang_select))
         .children(autostart.map(|a| super::autostart::entry(&a, t)))

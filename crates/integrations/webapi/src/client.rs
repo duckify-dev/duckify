@@ -126,6 +126,7 @@ impl<A: AuthProvider, H: HttpTransport> WebApiCatalog<A, H> {
 fn auth_error(e: AuthError) -> CatalogError {
     match e {
         AuthError::Network(m) => CatalogError::Network(m),
+        AuthError::NeedsApiKey => CatalogError::NeedsApiKey,
         _ => CatalogError::Unauthorized,
     }
 }

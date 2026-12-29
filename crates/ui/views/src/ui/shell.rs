@@ -5,8 +5,8 @@ use super::greeting::DayPart;
 use super::lyrics_scroll::LyricsScroll;
 use super::side_panel::{SideKind, SideSlide};
 use super::{
-    artist, auth, devices, home, lyrics, menu, mini_player, notices, player_bar, player_choice,
-    queue, search, settings, sidebar, soloist_setup, track_list, update,
+    api_key, artist, auth, devices, home, lyrics, menu, mini_player, notices, player_bar,
+    player_choice, queue, search, settings, sidebar, soloist_setup, track_list, update,
 };
 use crate::last_page::{LastPage, PageScroll};
 use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
@@ -240,6 +240,8 @@ pub struct Shell {
     last_menu: Fading<crate::shell_vm::Menu>,
     /// The same for the login and logout dialog.
     last_auth: Fading<crate::vm::AuthDialogVm>,
+    /// The same for the guide to the API key.
+    last_api_key: Fading<crate::vm::ApiKeyVm>,
     /// The same for the setup guide of Soloist.
     last_setup: Fading<crate::vm::SetupDialogVm>,
     /// The same for the choice of the player.
@@ -319,6 +321,7 @@ impl Shell {
             side_last_devices: None,
             last_menu: Fading::default(),
             last_auth: Fading::default(),
+            last_api_key: Fading::default(),
             last_setup: Fading::default(),
             last_choice: Fading::default(),
             last_update: Fading::default(),
@@ -629,7 +632,15 @@ impl Shell {
     /// Enter or Escape in an open dialog. Without one Escape closes the menu or clears the
     /// selected songs; otherwise the key goes on.
     fn dialog_key(&mut self, confirm: bool, cx: &mut Context<Self>) {
-        if let Some(d) = self.vm.read(cx).setup_dialog() {
+        if let Some(d) = self.vm.read(cx).api_key_dialog(cx) {
+            self.vm.update(cx, |s, cx| match d {
+                _ if !confirm => s.close_api_key(cx),
+                crate::vm::ApiKeyVm::Form(_) => s.submit_api_key(cx),
+                crate::vm::ApiKeyVm::Waiting(_) => s.app().reopen_browser(),
+            });
+            return;
+        }
+        if let Some(d) = self.vm.read(cx).setup_dialog(cx) {
             let (_, action) = d.cancel.filter(|_| !confirm).unwrap_or(d.primary);
             self.vm.update(cx, |s, cx| s.setup_action(action, cx));
             return;
@@ -724,6 +735,7 @@ impl Shell {
             &SettingsVm::from_state(vm.state(), mode, t.accent_palette),
             settings::Parts {
                 open: vm.dropdown(),
+                api_key: crate::vm::key_line(&vm.state().api_key),
                 cache: crate::hook(cx, |h| h.cache_dir.clone()).map(|dir| (dir, vm.cache_bytes())),
                 equalizer: crate::hook(cx, |h| h.equalizer.clone()).is_some(),
                 crossfade: crate::hook(cx, |h| h.crossfade.clone()),
@@ -763,7 +775,8 @@ impl Render for Shell {
         let opened = {
             let vm = self.vm.read(cx);
             (vm.auth_dialog().is_some() && !self.last_auth.is_open())
-                || (vm.setup_dialog().is_some() && !self.last_setup.is_open())
+                || (vm.api_key_dialog(cx).is_some() && !self.last_api_key.is_open())
+                || (vm.setup_dialog(cx).is_some() && !self.last_setup.is_open())
                 || (vm.player_choice(cx).is_some() && !self.last_choice.is_open())
                 || (vm.update_dialog(cx).is_some() && !self.last_update.is_open())
         };
@@ -778,6 +791,12 @@ impl Render for Shell {
                 Some(field.read(cx).focus_handle(cx))
             }
             _ => None,
+        });
+        let name_field = name_field.or_else(|| {
+            let vm = self.vm.read(cx);
+            let form = matches!(vm.api_key_dialog(cx), Some(crate::vm::ApiKeyVm::Form(_)));
+            let field = vm.api_key_field().filter(|_| form)?;
+            Some(field.read(cx).focus_handle(cx))
         });
         if let Some(closed) = self.name_field.take().filter(|_| name_field.is_none()) {
             // The shortcuts need the focus back, unless something else has it already.
@@ -819,7 +838,8 @@ impl Render for Shell {
         let sidebar_vm = SidebarVm::from_state(state, &route, true, vm.layout());
         self.last_menu.follow(vm.menu().cloned());
         self.last_auth.follow(vm.auth_dialog());
-        self.last_setup.follow(vm.setup_dialog());
+        self.last_api_key.follow(vm.api_key_dialog(cx));
+        self.last_setup.follow(vm.setup_dialog(cx));
         self.last_choice.follow(vm.player_choice(cx));
         self.last_update.follow(vm.update_dialog(cx));
         let overlays = [
@@ -828,6 +848,11 @@ impl Render for Shell {
             }),
             self.last_auth.render(window, cx, |d, closing| {
                 auth::render(d, closing, &shell_vm, &t, cx)
+            }),
+            self.last_api_key.render(window, cx, |d, closing| {
+                let (field, copied) = (vm.api_key_field(), vm.link_copied());
+                let height = window.viewport_size().height;
+                api_key::render(d, field, copied, closing, height, &shell_vm, &t, cx)
             }),
             self.last_setup.render(window, cx, |d, closing| {
                 soloist_setup::render(d, closing, &shell_vm, &t, cx)
@@ -887,6 +912,7 @@ impl Render for Shell {
         };
         let lyrics_on = vm.lyrics_visible();
         let lyrics_full = vm.lyrics_full();
+        let needs_key = vm.needs_api_key();
         let lyrics_view = lyrics_on.then(|| self.lyrics_page(vm, &t, cx));
         if self.lyrics_scroll.is_gliding() || self.vm.read(cx).volume_animating() {
             window.request_animation_frame();
@@ -1013,6 +1039,9 @@ impl Render for Shell {
                     queue_open,
                     self.search_box(&t, window, cx),
                 ))
+            })
+            .when(needs_key && !lyrics_full, |d| {
+                d.child(api_key::banner(&self.vm, &t))
             })
             .child(body)
             .child(notices::render(&notices, &app, &t))

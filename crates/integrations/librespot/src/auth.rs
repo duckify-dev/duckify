@@ -1,10 +1,13 @@
 //! `AuthProvider` nad librespot sesijom i OAuth tokenima.
 
+use crate::config::LibrespotConfig;
 use crate::events::Events;
 use crate::http;
 use crate::session::SessionManager;
-use crate::token::{to_access_token, TokenManager};
-use duckify_domain::ports::{AccessToken, AuthObserver, AuthProvider, AuthState};
+use crate::token::{to_access_token, TokenManager, WEB_REFRESH_TOKEN_KEY};
+use duckify_domain::ports::{
+    AccessToken, ApiKey, AuthObserver, AuthProvider, AuthState, SecretStore,
+};
 use duckify_domain::{AuthError, UserId, UserProfile};
 use librespot_oauth::OAuthToken;
 use std::sync::{Arc, Mutex};
@@ -17,8 +20,11 @@ const PROBE_URL: &str = "https://api.spotify.com/v1/me";
 pub struct LibrespotAuth {
     sessions: Arc<SessionManager>,
     tokens: Arc<TokenManager>,
-    /// Sopstvena Web API aplikacija; `None` = Web API koristi token sesije.
-    web_tokens: Option<Arc<TokenManager>>,
+    /// The user's own app; `None` = the Web API waits for an API key.
+    web_tokens: Mutex<Option<Arc<TokenManager>>>,
+    api_key: Mutex<ApiKey>,
+    config: LibrespotConfig,
+    secrets: Arc<dyn SecretStore>,
     /// Which tokens the Web API uses; requests wait until the login decides.
     web_access: watch::Sender<WebAccess>,
     state: Mutex<AuthState>,
@@ -28,27 +34,27 @@ pub struct LibrespotAuth {
 /// Which login the Web API requests go through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WebAccess {
-    /// The login has not decided yet. The playback token must not be used
-    /// meanwhile: its client ID is shared by every librespot program and mostly
-    /// answers 429, which then holds back all other requests too.
+    /// The login has not decided yet.
     Undecided,
     OwnApp,
-    /// No own app, or this account may not use it (403).
-    PlaybackToken,
+    /// No own app, or this account may not use it. The playback token is no way out:
+    /// its client ID is shared by every librespot program and mostly answers 429.
+    NeedsApiKey,
     /// Logged out, or the login failed.
     Closed,
 }
 
 /// Waits for the login under way to decide; `Closed` means there is no login.
-async fn decided(access: &watch::Sender<WebAccess>) -> Result<WebAccess, AuthError> {
+async fn decided(access: &watch::Sender<WebAccess>) -> Result<(), AuthError> {
     let mut rx = access.subscribe();
     let access = rx
         .wait_for(|a| *a != WebAccess::Undecided)
         .await
         .map_or(WebAccess::Closed, |a| *a);
     match access {
-        WebAccess::Closed => Err(AuthError::InvalidCredentials),
-        a => Ok(a),
+        WebAccess::OwnApp => Ok(()),
+        WebAccess::NeedsApiKey => Err(AuthError::NeedsApiKey),
+        WebAccess::Closed | WebAccess::Undecided => Err(AuthError::InvalidCredentials),
     }
 }
 
@@ -69,70 +75,74 @@ impl LibrespotAuth {
     pub(crate) fn new(
         sessions: Arc<SessionManager>,
         tokens: Arc<TokenManager>,
-        web_tokens: Option<Arc<TokenManager>>,
+        config: LibrespotConfig,
+        secrets: Arc<dyn SecretStore>,
         events: Arc<Events>,
     ) -> Self {
+        let id = config.web_api_client_id.clone();
+        let web =
+            id.map(|id| TokenManager::for_web_api(id, &config, secrets.clone(), events.clone()));
         Self {
             sessions,
             tokens,
-            web_tokens,
+            web_tokens: Mutex::new(web.map(Arc::new)),
+            api_key: Mutex::default(),
+            config,
+            secrets,
             web_access: watch::Sender::new(WebAccess::Undecided),
             state: Mutex::new(AuthState::LoggedOut),
             events,
         }
     }
 
-    /// Logs in to the own Web API app and checks that this account may use it.
-    /// Returns whether the Web API should use it; otherwise the playback token is used,
-    /// and the name of the account, if it was read.
+    fn web_tokens(&self) -> Option<Arc<TokenManager>> {
+        let tokens = self.web_tokens.lock();
+        tokens.unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    fn set_api_key(&self, key: ApiKey) {
+        self.web_access.send_replace(match &key {
+            ApiKey::InUse(_) => WebAccess::OwnApp,
+            _ => WebAccess::NeedsApiKey,
+        });
+        *self.api_key.lock().unwrap_or_else(|p| p.into_inner()) = key;
+    }
+
+    /// Logs in to the user's own app and checks that this account may use it. Also gives
+    /// the name of the account, if it was read. A key that does not work does not end
+    /// the login: music plays without it.
     async fn connect_web_api(
         &self,
-        web: &Arc<TokenManager>,
-        playback_account: &str,
-    ) -> Result<(bool, Option<String>), AuthError> {
-        if web.is_forbidden() {
-            tracing::info!(
-                "this account may not use Duckify's Web API app, using the playback token"
-            );
-            return Ok((false, None));
-        }
-        let token = web.obtain().await?;
-        match probe(&token.access_token, web.proxy()).await {
-            Some((403, _)) => {
-                tracing::warn!(
-                    "Web API app answered 403: the account is not on the app's user list; \
-                     using the playback token (may hit 429 sooner)"
-                );
-                web.mark_forbidden().await;
-                Ok((false, None))
+        account: &UserId,
+    ) -> Result<(ApiKey, Option<String>), AuthError> {
+        let Some(web) = self.web_tokens() else {
+            tracing::info!("no API key of the user's own, the Web API waits for one");
+            // Saved by versions that had a key for everybody.
+            let had_shared = matches!(self.secrets.get(WEB_REFRESH_TOKEN_KEY), Ok(Some(_)));
+            return Ok((ApiKey::Missing { had_shared }, None));
+        };
+        let refused = |error: AuthError| {
+            tracing::warn!(%error, "the API key does not work");
+            let id = web.client_id().to_owned();
+            Ok((ApiKey::Refused { id, error }, None))
+        };
+        let token = match web.obtain().await {
+            Ok(token) => token,
+            Err(e @ AuthError::UnknownApiKey) => return refused(e),
+            Err(e) => return Err(e),
+        };
+        let name = match probe(&token.access_token, web.proxy()).await {
+            Some((403, _)) => return refused(AuthError::ApiKeyRefused),
+            Some((_, Some(web))) if !account.as_str().is_empty() && web.id != account.as_str() => {
+                return refused(AuthError::OtherAccount)
             }
-            Some((status, Some(web)))
-                if status < 400 && !playback_account.is_empty() && web.id != playback_account =>
-            {
-                tracing::warn!(
-                    "playback and Web API logins are different accounts; using the playback account for catalog requests"
-                );
-                Ok((false, None))
+            Some((status, account)) => {
+                tracing::info!(status, "Web API app checked");
+                account.and_then(|a| a.name)
             }
-            Some((status, Some(web)))
-                if status < 400 && !playback_account.is_empty() && web.id == playback_account =>
-            {
-                tracing::info!(status, account_match = true, "Web API app checked");
-                Ok((true, web.name))
-            }
-            Some((status, _)) if status < 400 => {
-                tracing::warn!(
-                    status,
-                    "Web API login succeeded, but account matching could not be checked"
-                );
-                Ok((true, None))
-            }
-            result => {
-                let status = result.map(|(status, _)| status);
-                tracing::info!(?status, "Web API app checked");
-                Ok((true, None))
-            }
-        }
+            None => None,
+        };
+        Ok((ApiKey::InUse(web.client_id().to_owned()), name))
     }
 
     /// This account can't be used: without this, "try again" would silently take the
@@ -146,20 +156,21 @@ impl LibrespotAuth {
     /// Forgets both logins, so the next one asks in the browser. Tries both even if
     /// one fails.
     async fn forget(&self) -> Result<(), AuthError> {
-        let web = match &self.web_tokens {
+        let web = match self.web_tokens() {
             Some(web) => web.clear().await,
-            None => Ok(()),
+            // Of the key Duckify came with once.
+            None => self
+                .secrets
+                .delete(WEB_REFRESH_TOKEN_KEY)
+                .map_err(|e| AuthError::Other(e.to_string())),
         };
         self.tokens.clear().await.and(web)
     }
 
     /// The login that Web API requests go through.
-    async fn web_api_tokens(&self) -> Result<&Arc<TokenManager>, AuthError> {
-        let access = decided(&self.web_access).await?;
-        Ok(match &self.web_tokens {
-            Some(web) if access == WebAccess::OwnApp => web,
-            _ => &self.tokens,
-        })
+    async fn web_api_tokens(&self) -> Result<Arc<TokenManager>, AuthError> {
+        decided(&self.web_access).await?;
+        self.web_tokens().ok_or(AuthError::NeedsApiKey)
     }
 
     fn set(&self, s: AuthState) {
@@ -220,24 +231,17 @@ impl AuthProvider for LibrespotAuth {
                 }
             };
             // Second browser consent only on the first login with the own app.
-            let playback_account = self.sessions.username().unwrap_or_default();
-            let (use_web, name) = match &self.web_tokens {
-                Some(web) => self.connect_web_api(web, &playback_account).await?,
-                None => (false, None),
-            };
-            self.web_access.send_replace(if use_web {
-                WebAccess::OwnApp
-            } else {
-                WebAccess::PlaybackToken
-            });
+            let playback_account = UserId::new(self.sessions.username().unwrap_or_default());
+            let (key, name) = self.connect_web_api(&playback_account).await?;
+            self.set_api_key(key);
             let name = match name {
                 Some(name) => Some(name),
                 None => self.sessions.display_name(Duration::from_secs(3)).await,
             };
             Ok(UserProfile {
                 // Without a name of their own, Spotify gives the ID as the name.
-                display_name: name.filter(|n| !n.is_empty() && *n != playback_account),
-                id: UserId::new(playback_account),
+                display_name: name.filter(|n| !n.is_empty() && n != playback_account.as_str()),
+                id: playback_account,
                 premium,
             })
         }
@@ -254,10 +258,42 @@ impl AuthProvider for LibrespotAuth {
             return Err(AuthError::Expired);
         };
         let tokens = self.web_api_tokens().await?;
+        let proxy = tokens.proxy();
         let check = |token: OAuthToken| async move {
-            same_account(probe(&token.access_token, tokens.proxy()).await, &user.id)
+            same_account(probe(&token.access_token, proxy).await, &user.id)
         };
         tokens.ask_again(check).await
+    }
+
+    fn api_key(&self) -> ApiKey {
+        let key = self.api_key.lock();
+        key.unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    fn redirect_uri(&self) -> String {
+        self.config.redirect_uri()
+    }
+
+    async fn use_api_key(&self, id: String) -> Result<(), AuthError> {
+        let AuthState::LoggedIn(user) = self.state() else {
+            return Err(AuthError::Expired);
+        };
+        let web = TokenManager::for_web_api(
+            id.clone(),
+            &self.config,
+            self.secrets.clone(),
+            self.events.clone(),
+        );
+        let token = web.first().await?;
+        match probe(&token.access_token, web.proxy()).await {
+            Some((403, _)) => return Err(AuthError::ApiKeyRefused),
+            answer => same_account(answer, &user.id)?,
+        }
+        web.take_over(self.web_tokens().as_deref(), token).await;
+        *self.web_tokens.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(web));
+        self.set_api_key(ApiKey::InUse(id));
+        tracing::info!("the API key works and is in use");
+        Ok(())
     }
 
     async fn logout(&self) -> Result<(), AuthError> {
@@ -365,7 +401,10 @@ mod tests {
                 .is_err()
         );
         access.send_replace(WebAccess::OwnApp);
-        assert_eq!(waiting.await, Ok(WebAccess::OwnApp));
+        assert_eq!(waiting.await, Ok(()));
+
+        access.send_replace(WebAccess::NeedsApiKey);
+        assert_eq!(decided(&access).await, Err(AuthError::NeedsApiKey));
 
         access.send_replace(WebAccess::Closed);
         assert_eq!(decided(&access).await, Err(AuthError::InvalidCredentials));

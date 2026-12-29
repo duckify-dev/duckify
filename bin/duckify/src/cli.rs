@@ -1,15 +1,17 @@
 //! Terminalski interfejs (faza 3): sve komande plejera i biblioteke iz terminala.
 
 use duckify_app::{
-    AppHandle, AppState, ListSource, Loadable, PlayContext, PlaybackStatus, RepeatMode,
-    SessionStatus, ShuffleMode,
+    ApiKeyState, AppHandle, AppState, KeyCheck, ListSource, Loadable, PlayContext, PlaybackStatus,
+    RepeatMode, SessionStatus, ShuffleMode,
 };
+use duckify_domain::ports::ApiKey;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 const HELP: &str = "\
 Commands:
   login | logout
+  key <client id>           connect your own Spotify API key
   playlists                 list playlists
   open <n|id>               open a playlist (number from `playlists`)
   saved                     liked songs
@@ -47,6 +49,21 @@ pub async fn run(app: AppHandle) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn print_key(s: &ApiKeyState) {
+    match (&s.check, &s.key) {
+        (KeyCheck::Waiting(Some(p)), _) => println!("Finish in the browser: {}", p.url),
+        (KeyCheck::Failed(e), _) => println!("! API key: {e}"),
+        (KeyCheck::Done, _) => println!("API key connected"),
+        (KeyCheck::Idle, Some(k)) if k.is_needed() => println!(
+            "! The library and search need your own Spotify API key. Create an app on \
+             https://developer.spotify.com/dashboard with the redirect URI {} and type \
+             `key <client id>`.",
+            s.redirect_uri
+        ),
+        _ => {}
+    }
+}
+
 fn command(app: &AppHandle, line: &str) -> Result<(), String> {
     let (cmd, rest) = line
         .split_once(' ')
@@ -56,6 +73,10 @@ fn command(app: &AppHandle, line: &str) -> Result<(), String> {
         "help" | "h" | "?" => println!("{HELP}"),
         "login" => app.login(),
         "logout" => app.logout(),
+        "key" => match ApiKey::parse(rest) {
+            Some(id) => app.use_api_key(id),
+            None => return Err("key <client id>, 32 characters".into()),
+        },
         "playlists" | "pl" => match &state.library.playlists {
             Loadable::Loaded(list) => {
                 for (i, p) in list.iter().enumerate() {
@@ -258,6 +279,9 @@ async fn print_changes(app: AppHandle) {
                 SessionStatus::LogoutFailed(e) => println!("! Saved login not removed: {e}"),
                 _ => {}
             }
+        }
+        if s.api_key != last.api_key {
+            print_key(&s.api_key);
         }
         if s.library.playlists != last.library.playlists {
             if let Loadable::Loaded(p) = &s.library.playlists {

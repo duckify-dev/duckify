@@ -3,11 +3,11 @@
 //! Ceo plejer se testira bez interneta i bez zvučne kartice.
 
 use crate::ports::{
-    AccessToken, AlbumReader, ArtistProfiles, ArtistReader, AudioSink, AuthProvider, AuthState,
-    CatalogSearch, Collection, FollowedArtists, PcmStream, PersonalFuture, PersonalPlaylists,
-    PlaylistReader, PlaylistWriter, ProfileFuture, RadioSeed, RecommendationRequest,
-    RecommendationSource, Recommendations, RecommendationsFuture, ReleaseKind, SavedTracks, Shelf,
-    SinkEvent, TrackReader, TrackSource,
+    AccessToken, AlbumReader, ApiKey, ArtistProfiles, ArtistReader, AudioSink, AuthProvider,
+    AuthState, CatalogSearch, Collection, FollowedArtists, PcmStream, PersonalFuture,
+    PersonalPlaylists, PlaylistReader, PlaylistWriter, ProfileFuture, RadioSeed,
+    RecommendationRequest, RecommendationSource, Recommendations, RecommendationsFuture,
+    ReleaseKind, SavedTracks, Shelf, SinkEvent, TrackReader, TrackSource,
 };
 use crate::{
     Album, AlbumDetails, AlbumId, AlbumKind, AlbumRef, Artist, ArtistId, ArtistProfile, ArtistRef,
@@ -862,6 +862,9 @@ pub struct FakeAuth {
     pub state: std::sync::Mutex<Option<UserProfile>>,
     /// `logout` fails with this until it is taken out.
     pub logout_fail: std::sync::Mutex<Option<AuthError>>,
+    pub api_key: std::sync::Mutex<ApiKey>,
+    /// `use_api_key` ends with this.
+    pub key_fail: std::sync::Mutex<Option<AuthError>>,
 }
 
 impl AuthProvider for FakeAuth {
@@ -883,6 +886,22 @@ impl AuthProvider for FakeAuth {
         };
         *self.state.lock().expect("lock") = Some(p.clone());
         Ok(p)
+    }
+
+    fn api_key(&self) -> ApiKey {
+        self.api_key.lock().expect("lock").clone()
+    }
+
+    fn redirect_uri(&self) -> String {
+        "http://127.0.0.1:8898/login".into()
+    }
+
+    async fn use_api_key(&self, id: String) -> Result<(), AuthError> {
+        if let Some(e) = self.key_fail.lock().expect("lock").clone() {
+            return Err(e);
+        }
+        *self.api_key.lock().expect("lock") = ApiKey::InUse(id);
+        Ok(())
     }
 
     async fn logout(&self) -> Result<(), AuthError> {

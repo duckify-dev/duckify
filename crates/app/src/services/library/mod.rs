@@ -360,7 +360,7 @@ where
                     CatalogError::RateLimited {
                         retry_after: Some(d),
                     } => d.max(PLAYLISTS_RETRY),
-                    CatalogError::Unauthorized => return,
+                    CatalogError::Unauthorized | CatalogError::NeedsApiKey => return,
                     _ => PLAYLISTS_RETRY,
                 };
                 tracing::warn!(error = %e, ?wait, "playlists not refreshed, showing the saved list");
