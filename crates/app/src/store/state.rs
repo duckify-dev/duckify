@@ -1,6 +1,6 @@
 //! Jedinstveno stanje aplikacije. UI ga samo čita.
 
-use duckify_domain::ports::{BrowserPrompt, ReleaseKind};
+use duckify_domain::ports::{ApiKey, BrowserPrompt, ReleaseKind};
 use duckify_domain::{
     Album, AlbumId, Artist, ArtistId, ArtistProfile, AudioQuality, AuthError, PageReq, Playlist,
     PlaylistId, SearchResults, Track, TrackId, UserId, UserProfile,
@@ -18,6 +18,7 @@ const MAX_RESTORED: usize = 100;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppState {
     pub session: SessionStatus,
+    pub api_key: ApiKeyState,
     /// What plays now, here or on another device of the account.
     pub playback: PlaybackState,
     pub refusal: Refusal,
@@ -153,6 +154,28 @@ pub enum SessionStatus {
     /// Logged out here, but the saved login could not be removed: the next start
     /// would log in again.
     LogoutFailed(String),
+}
+
+/// The user's own API key for the Web API.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ApiKeyState {
+    /// `None` until a login ends.
+    pub key: Option<ApiKey>,
+    /// Address to be entered on Spotify's page when the key is created.
+    pub redirect_uri: String,
+    pub check: KeyCheck,
+}
+
+/// A new API key on its way to being used.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum KeyCheck {
+    #[default]
+    Idle,
+    /// Being checked; `Some` while that waits for the user in the browser.
+    Waiting(Option<BrowserPrompt>),
+    Failed(AuthError),
+    /// It works and is in use.
+    Done,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

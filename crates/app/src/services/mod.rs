@@ -28,5 +28,5 @@ pub use player_service::PlayerService;
 pub use radio_service::{Radio, RadioService};
 pub use recent_searches_service::{RecentRequest, RecentSearchesService};
 pub use search_service::SearchService;
-pub use session_service::{ClearHook, SessionRequest, SessionService};
+pub use session_service::{ClearHook, KeepApiKey, SessionRequest, SessionService};
 pub use sleep_service::SleepService;

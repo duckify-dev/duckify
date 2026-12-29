@@ -3,7 +3,7 @@
 use super::action::Action;
 use super::state::*;
 use duckify_domain::ports::ConnectCommand;
-use duckify_domain::{SourceError, Track, TrackId};
+use duckify_domain::{CatalogError, SourceError, Track, TrackId};
 use duckify_player::{Elsewhere, PlaybackError, PlayerEvent, PlayerState};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -18,10 +18,17 @@ pub fn reduce(state: &mut AppState, action: Action) {
         Action::Session(s) => {
             if s == SessionStatus::LoggedOut {
                 state.library = LibraryState::default();
+                state.api_key = ApiKeyState::default();
             }
             state.session = s;
         }
+        Action::ApiKey { key, redirect_uri } => {
+            state.api_key.key = Some(key);
+            state.api_key.redirect_uri = redirect_uri;
+        }
+        Action::KeyCheck(check) => state.api_key.check = check,
         Action::SignedOut => {
+            state.api_key = ApiKeyState::default();
             state.library = LibraryState::default();
             state.search = SearchState::default();
             state.refusal = Refusal::No;
@@ -59,7 +66,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 }
                 Err(e) => {
                     state.search.error = Some(e.to_string());
-                    push_notice(state, e.to_string());
+                    failed_load(state, &e);
                 }
             }
         }
@@ -101,7 +108,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 Ok(p) => Loadable::Loaded(p),
                 Err(_) if state.library.playlists.loaded().is_some() => return,
                 Err(e) => {
-                    push_notice(state, e.to_string());
+                    failed_load(state, &e);
                     Loadable::Failed(e.to_string())
                 }
             }
@@ -386,6 +393,14 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
             pb.status = PlaybackStatus::Idle;
             pb.position = Duration::ZERO;
         }
+    }
+}
+
+/// The user did not do anything that failed. That there is no API key yet is on screen
+/// all the time, so it is not said again for every list.
+fn failed_load(state: &mut AppState, e: &CatalogError) {
+    if *e != CatalogError::NeedsApiKey {
+        push_notice(state, e.to_string());
     }
 }
 

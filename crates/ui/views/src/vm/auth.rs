@@ -194,6 +194,9 @@ pub fn failure_title(e: &AuthError) -> String {
         AuthError::Cancelled
         | AuthError::OtherAccount
         | AuthError::InvalidCredentials
+        | AuthError::UnknownApiKey
+        | AuthError::ApiKeyRefused
+        | AuthError::NeedsApiKey
         | AuthError::Other(_) => "auth.failed",
     })
 }
@@ -208,6 +211,10 @@ fn failure_text(e: &AuthError) -> String {
         AuthError::Network(_) => t("auth.offline_hint"),
         AuthError::OtherAccount => t("follow.other_account_hint"),
         AuthError::Cancelled | AuthError::InvalidCredentials => t("auth.rejected_hint"),
+        // Those of the API key are told in the guide to it.
+        e @ (AuthError::UnknownApiKey | AuthError::ApiKeyRefused | AuthError::NeedsApiKey) => {
+            tf("auth.failed_hint", &[("error", e)])
+        }
         AuthError::Other(e) => tf("auth.failed_hint", &[("error", e)]),
     }
 }

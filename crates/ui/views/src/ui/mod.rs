@@ -1,6 +1,7 @@
 //! Prikazi: samo crtaju iz view modela i prosleđuju radnje u `ShellVm` / `AppHandle`.
 
 pub mod about;
+mod api_key;
 pub mod artist;
 pub mod auth;
 mod autostart;

@@ -15,15 +15,15 @@ pub use settings::Dropdown;
 use crate::cover_colors::CoverColors;
 use crate::ui::selection::{ListId, Pick, TrackSelection};
 use crate::vm::{
-    AuthAction, AuthDialog, AuthDialogVm, DragOver, EqMatch, EqNameProblem, EqProfiles, History,
-    LibraryLayout, LibraryTab, ListView, PlayerChoiceVm, PlaylistDrag, PlaylistPlace, Route,
-    SetupAction, SetupDialogVm, ShareLink, SoloistSetup, Sort, UpdateAction, UpdateDialogVm,
-    UpdatePrompt, Words,
+    ApiKeyPrompt, ApiKeyVm, AuthAction, AuthDialog, AuthDialogVm, DragOver, EqMatch, EqNameProblem,
+    EqProfiles, History, LibraryLayout, LibraryTab, ListView, PlayerChoiceVm, PlaylistDrag,
+    PlaylistPlace, Route, SetupAction, SetupDialogVm, ShareLink, SoloistSetup, Sort, UpdateAction,
+    UpdateDialogVm, UpdatePrompt, Words,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
-    AppHandle, AppState, FollowAccess, PlayContext, PlaybackStatus, QueueLocation, RecentSearch,
-    Refusal, SessionStatus,
+    AppHandle, AppState, FollowAccess, KeyCheck, PlayContext, PlaybackStatus, QueueLocation,
+    RecentSearch, Refusal, SessionStatus,
 };
 use duckify_components::{TextField, TextFieldEvent};
 use duckify_domain::ports::OutputSelector;
@@ -100,6 +100,9 @@ pub struct ShellVm {
     play_when_loaded: Option<Route>,
     /// Open login or logout dialog.
     auth_dialog: Option<AuthDialog>,
+    api_key: ApiKeyPrompt,
+    /// Where the key is typed, while the guide to it is open.
+    api_key_field: Option<(Entity<TextField>, Subscription)>,
     /// The login link was just copied (its button says so).
     link_copied: bool,
     /// This login sent the user to the browser, so its end brings the window back.
@@ -398,6 +401,8 @@ impl ShellVm {
             playing_on: None,
             play_when_loaded: None,
             auth_dialog,
+            api_key: ApiKeyPrompt::default(),
+            api_key_field: None,
             link_copied: false,
             from_browser: auth_dialog == Some(AuthDialog::Browser),
             setup: SoloistSetup::default(),
@@ -444,11 +449,17 @@ impl ShellVm {
         if self.state.library.follow_access != state.library.follow_access {
             self.follow_access_changed(&state.library.follow_access, cx);
         }
+        let check =
+            (self.state.api_key.check != state.api_key.check).then(|| state.api_key.check.clone());
         if self.state.refusal != state.refusal {
             self.refusal_changed(state.refusal, cx);
         }
         let output_changed = self.state.playback.device != state.playback.device;
         self.state = state;
+        if let Some(check) = check {
+            self.key_check_changed(&check, cx);
+        }
+        self.sync_api_key_field(cx);
         self.playing_on = playing_on(&self.state, self.playing_on.take());
         if output_changed && self.devices.is_some() {
             self.devices = Some(self.read_outputs(cx));

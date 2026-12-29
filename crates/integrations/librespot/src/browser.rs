@@ -158,6 +158,45 @@ async fn check_online(proxy: Option<&str>) -> Result<(), AuthError> {
     }
 }
 
+/// Whether Spotify knows this app. If not, it says so only in the browser, after the
+/// login there, and sends nobody back. So a code that cannot be right is sent first:
+/// the answer to it names an unknown app. (A wrong redirect address cannot be found out
+/// this way.)
+pub(crate) async fn check_app(
+    client_id: &str,
+    redirect_uri: &str,
+    proxy: Option<&str>,
+) -> Result<(), AuthError> {
+    let other = |e: String| AuthError::Other(e);
+    let client = BasicClient::new(ClientId::new(client_id.to_string()))
+        .set_token_uri(TokenUrl::new(TOKEN_URL.into()).map_err(|e| other(e.to_string()))?)
+        .set_redirect_uri(RedirectUrl::new(redirect_uri.into()).map_err(|e| other(e.to_string()))?);
+    let http = http::oauth_client(proxy).map_err(|e| other(e.to_string()))?;
+    let (_, verifier) = PkceCodeChallenge::new_random_sha256();
+    let answer = client
+        .exchange_code(AuthorizationCode::new("check".into()))
+        .set_pkce_verifier(verifier)
+        .request_async(&http)
+        .await;
+    answer.map_or_else(map_check, |_| Ok(()))
+}
+
+/// Anything not clearly about the app is left for the login to find out.
+fn map_check<E: std::error::Error + 'static>(
+    e: RequestTokenError<E, BasicErrorResponse>,
+) -> Result<(), AuthError> {
+    match e {
+        RequestTokenError::ServerResponse(e)
+            if *e.error() == BasicErrorResponseType::InvalidClient =>
+        {
+            tracing::warn!(error = %e, "Spotify does not know the API key");
+            Err(AuthError::UnknownApiKey)
+        }
+        RequestTokenError::Request(e) => Err(AuthError::Network(e.to_string())),
+        _ => Ok(()),
+    }
+}
+
 type Opening = Pin<Box<dyn Future<Output = std::io::Result<()>> + Send>>;
 
 /// Opens `url` in the default browser; the launcher may block, so it gets a thread.
@@ -355,6 +394,19 @@ mod tests {
         assert_eq!(parse_redirect("/login?code=c1", "s"), None);
         assert_eq!(parse_redirect("/favicon.ico", "s"), None);
         assert_eq!(parse_redirect("", "s"), None);
+    }
+
+    #[test]
+    fn only_an_unknown_app_is_refused_before_the_login() {
+        type Error = RequestTokenError<std::io::Error, BasicErrorResponse>;
+        let refusal = |kind| Error::ServerResponse(BasicErrorResponse::new(kind, None, None));
+        let unknown = map_check(refusal(BasicErrorResponseType::InvalidClient));
+        assert_eq!(unknown, Err(AuthError::UnknownApiKey));
+        // The code was wrong, as it was meant to be.
+        let known = map_check(refusal(BasicErrorResponseType::InvalidGrant));
+        assert_eq!(known, Ok(()));
+        let offline = map_check(Error::Request(std::io::Error::other("no network")));
+        assert!(matches!(offline, Err(AuthError::Network(_))));
     }
 
     #[test]

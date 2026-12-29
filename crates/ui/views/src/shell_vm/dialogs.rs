@@ -61,13 +61,117 @@ impl ShellVm {
             AuthAction::CancelLogin => self.app.cancel_login(),
             AuthAction::ReopenBrowser => self.app.reopen_browser(),
             AuthAction::Logout => self.app.logout(),
-            AuthAction::CopyLink(url) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(url));
-                self.link_copied = true;
-            }
+            AuthAction::CopyLink(url) => self.copy_text(url, cx),
             AuthAction::Close => self.auth_dialog = None,
             AuthAction::AllowFollowing => self.app.allow_following(),
             AuthAction::RefuseFollowing => self.app.refuse_following(),
+        }
+        cx.notify();
+    }
+
+    pub fn copy_text(&mut self, link: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(link));
+        self.link_copied = true;
+        cx.notify();
+    }
+
+    pub fn link_copied(&self) -> bool {
+        self.link_copied
+    }
+
+    /// The guide to the user's own API key. The login goes first, and so does an update
+    /// under way, unless the user opened the guide.
+    pub fn api_key_dialog(&self, cx: &gpui::App) -> Option<ApiKeyVm> {
+        let logged_in = matches!(self.state.session, SessionStatus::LoggedIn(_));
+        if !logged_in || self.auth_dialog().is_some() {
+            return None;
+        }
+        self.api_key.dialog(&self.state.api_key, Self::updating(cx))
+    }
+
+    pub fn api_key_field(&self) -> Option<&Entity<TextField>> {
+        self.api_key_field.as_ref().map(|(field, _)| field)
+    }
+
+    /// The library and search wait for a key.
+    pub fn needs_api_key(&self) -> bool {
+        let key = self.state.api_key.key.as_ref();
+        key.is_some_and(|k| k.is_needed())
+    }
+
+    pub(super) fn key_check_changed(&mut self, check: &KeyCheck, cx: &mut Context<Self>) {
+        self.link_copied = false;
+        let back = match check {
+            KeyCheck::Done => {
+                self.api_key = ApiKeyPrompt::default();
+                self.app.toast(duckify_i18n::t("api_key.connected"));
+                // What could not be loaded without the key.
+                self.enter_current(cx);
+                true
+            }
+            // Nobody is at the browser any more: do not steal the focus.
+            KeyCheck::Failed(e) => *e != AuthError::TimedOut,
+            KeyCheck::Idle | KeyCheck::Waiting(_) => false,
+        };
+        if back {
+            cx.activate(true);
+        }
+    }
+
+    /// The field is there from when the guide opens until it closes.
+    pub(super) fn sync_api_key_field(&mut self, cx: &mut Context<Self>) {
+        if self.api_key_dialog(cx).is_none() {
+            self.api_key_field = None;
+        } else if self.api_key_field.is_none() {
+            let field =
+                cx.new(|cx| TextField::new(cx, duckify_i18n::t("api_key.field")).without_icon());
+            let sub = cx.subscribe(&field, |vm, _, e: &TextFieldEvent, cx| match e {
+                TextFieldEvent::Changed(_) => {
+                    vm.api_key.edited();
+                    if matches!(vm.state.api_key.check, KeyCheck::Failed(_)) {
+                        vm.app.cancel_api_key();
+                    }
+                    cx.notify();
+                }
+                TextFieldEvent::Submitted(_) => vm.submit_api_key(cx),
+            });
+            self.api_key_field = Some((field, sub));
+        }
+    }
+
+    pub fn open_api_key(&mut self, cx: &mut Context<Self>) {
+        self.link_copied = false;
+        self.api_key.open();
+        self.sync_api_key_field(cx);
+        cx.notify();
+    }
+
+    /// Closes the guide, or goes back to it from the browser.
+    pub fn close_api_key(&mut self, cx: &mut Context<Self>) {
+        self.link_copied = false;
+        if !matches!(self.state.api_key.check, KeyCheck::Waiting(_)) {
+            self.api_key.close();
+        }
+        self.app.cancel_api_key();
+        self.sync_api_key_field(cx);
+        cx.notify();
+    }
+
+    pub fn paste_api_key(&mut self, cx: &mut Context<Self>) {
+        let text = cx.read_from_clipboard().and_then(|c| c.text());
+        if let (Some(text), Some(field)) = (text, self.api_key_field()) {
+            let text = text.trim().to_string();
+            field.clone().update(cx, |f, cx| f.set_text(text, cx));
+        }
+    }
+
+    pub fn submit_api_key(&mut self, cx: &mut Context<Self>) {
+        let Some(field) = self.api_key_field() else {
+            return;
+        };
+        let text = field.read(cx).text().to_string();
+        if let Some(id) = self.api_key.submit(&text) {
+            self.app.use_api_key(id);
         }
         cx.notify();
     }
@@ -112,8 +216,8 @@ impl ShellVm {
     }
 
     /// The login dialog goes first.
-    pub fn setup_dialog(&self) -> Option<SetupDialogVm> {
-        if self.auth_dialog().is_some() {
+    pub fn setup_dialog(&self, cx: &gpui::App) -> Option<SetupDialogVm> {
+        if self.auth_dialog().is_some() || self.api_key_dialog(cx).is_some() {
             return None;
         }
         self.setup.dialog().map(SetupDialogVm::from)
@@ -172,22 +276,26 @@ impl ShellVm {
         cx.open_url("spotify:");
     }
 
-    /// Asked after the login. An update under way goes first: it ends in a restart.
-    pub fn player_choice(&self, cx: &gpui::App) -> Option<PlayerChoiceVm> {
-        let engine = crate::hook(cx, |h| h.engine.clone())?;
-        let updating = Self::update_hook(cx).is_some_and(|u| {
+    fn updating(cx: &gpui::App) -> bool {
+        Self::update_hook(cx).is_some_and(|u| {
             matches!(
                 u.status(),
                 UpdateStatus::Downloading(..)
                     | UpdateStatus::Installing(_)
                     | UpdateStatus::Installed
             )
-        });
+        })
+    }
+
+    /// Asked after the login. An update under way goes first: it ends in a restart.
+    pub fn player_choice(&self, cx: &gpui::App) -> Option<PlayerChoiceVm> {
+        let engine = crate::hook(cx, |h| h.engine.clone())?;
         let due = engine.undecided()
             && matches!(self.state.session, SessionStatus::LoggedIn(_))
             && self.auth_dialog().is_none()
-            && self.setup_dialog().is_none()
-            && !updating;
+            && self.api_key_dialog(cx).is_none()
+            && self.setup_dialog(cx).is_none()
+            && !Self::updating(cx);
         due.then(|| PlayerChoiceVm::new(engine.captures_audio()))
     }
 
@@ -209,7 +317,8 @@ impl ShellVm {
     /// The other dialogs go first.
     pub fn update_dialog(&self, cx: &gpui::App) -> Option<UpdateDialogVm> {
         if self.auth_dialog().is_some()
-            || self.setup_dialog().is_some()
+            || self.api_key_dialog(cx).is_some()
+            || self.setup_dialog(cx).is_some()
             || self.player_choice(cx).is_some()
         {
             return None;

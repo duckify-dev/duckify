@@ -49,6 +49,9 @@ pub enum CatalogError {
     Unauthorized,
     #[error("forbidden")]
     Forbidden,
+    /// The Web API needs an API key of the user's own, and there is none that works.
+    #[error("your own Spotify API key is needed")]
+    NeedsApiKey,
     #[error("Spotify rate limit reached{}", wait_text(*retry_after))]
     RateLimited { retry_after: Option<Duration> },
     #[error("network error: {0}")]
@@ -107,6 +110,15 @@ pub enum AuthError {
     /// The browser gave access to another account than the signed-in one.
     #[error("another account is signed in in the browser")]
     OtherAccount,
+    /// Spotify does not know the API key (Client ID).
+    #[error("Spotify does not know this API key")]
+    UnknownApiKey,
+    /// This account may not use the API key: it is someone else's.
+    #[error("this account may not use the API key")]
+    ApiKeyRefused,
+    /// See [`CatalogError::NeedsApiKey`].
+    #[error("your own Spotify API key is needed")]
+    NeedsApiKey,
     #[error("invalid or expired credentials")]
     InvalidCredentials,
     #[error("a Premium account is required")]

@@ -268,12 +268,7 @@ pub fn build(
     }
 
     let ls_cfg = LibrespotConfig {
-        // config.toml may name another app; otherwise Duckify's.
-        web_api_client_id: cfg
-            .spotify
-            .web_api_client_id
-            .clone()
-            .or_else(|| Some(duckify_librespot::DEFAULT_WEB_API_CLIENT_ID.to_string())),
+        web_api_client_id: cfg.spotify.web_api_client_id.clone(),
         audio_cache: paths.as_ref().map(audio_cache),
         proxy: proxy.relay().context("cannot start the proxy relay")?,
         may_open_browser: may_open_browser.clone(),
@@ -291,7 +286,8 @@ pub fn build(
         .recommendations(Arc::new(spotify.recommendations))
         .personal_playlists(Arc::new(spotify.personal))
         .artist_profiles(Arc::new(spotify.profiles))
-        .clear_api_cache(Arc::new(move || account_cache.clear()));
+        .clear_api_cache(Arc::new(move || account_cache.clear()))
+        .keep_api_key(Arc::new(settings::save_api_key));
     // Keš na disku: liste za trenutni prikaz i sesija plejera (bez tajni).
     if let Some(p) = &paths {
         match RedbStore::open(p.cache_file()) {

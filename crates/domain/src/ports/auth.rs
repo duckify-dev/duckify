@@ -47,6 +47,46 @@ pub struct BrowserPrompt {
     pub second_step: bool,
 }
 
+/// The user's own API key for the Web API: the Client ID of an app they created on
+/// developer.spotify.com. It is not a secret.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ApiKey {
+    /// This provider needs none.
+    #[default]
+    NotNeeded,
+    /// `had_shared`: until now the user went through the key Duckify came with.
+    Missing {
+        had_shared: bool,
+    },
+    /// There is one, but it does not work for this account.
+    Refused {
+        id: String,
+        error: AuthError,
+    },
+    InUse(String),
+}
+
+impl ApiKey {
+    /// Whether the Web API waits for a key.
+    pub fn is_needed(&self) -> bool {
+        matches!(self, Self::Missing { .. } | Self::Refused { .. })
+    }
+
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::NotNeeded | Self::Missing { .. } => None,
+            Self::Refused { id, .. } | Self::InUse(id) => Some(id),
+        }
+    }
+
+    /// The Client ID in what the user typed or pasted; `None` = that is something else.
+    pub fn parse(text: &str) -> Option<String> {
+        let id = text.trim();
+        let valid = id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit());
+        valid.then(|| id.to_ascii_lowercase())
+    }
+}
+
 /// What happens outside a direct answer to `login` / `logout`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuthEvent {
@@ -83,6 +123,23 @@ pub trait AuthProvider: Send + Sync {
         std::future::ready(Ok(()))
     }
 
+    /// The key of the Web API, as the last login or [`Self::use_api_key`] left it.
+    fn api_key(&self) -> ApiKey {
+        ApiKey::NotNeeded
+    }
+
+    /// Where the app behind the key has to send the browser back to.
+    fn redirect_uri(&self) -> String {
+        String::new()
+    }
+
+    /// Asks the signed-in user in the browser to let the app behind `id` in, and from
+    /// then on uses it for the Web API. Reports [`AuthEvent::Browser`]. Until it
+    /// succeeds the key in use stays; dropping the future cancels it.
+    fn use_api_key(&self, _id: String) -> impl Future<Output = Result<(), AuthError>> + Send {
+        std::future::ready(Ok(()))
+    }
+
     /// Odjava i brisanje sačuvanih kredencijala.
     fn logout(&self) -> impl Future<Output = Result<(), AuthError>> + Send;
 
@@ -112,11 +169,38 @@ impl<T: AuthProvider> AuthProvider for Arc<T> {
         (**self).allow_following()
     }
 
+    fn api_key(&self) -> ApiKey {
+        (**self).api_key()
+    }
+
+    fn redirect_uri(&self) -> String {
+        (**self).redirect_uri()
+    }
+
+    fn use_api_key(&self, id: String) -> impl Future<Output = Result<(), AuthError>> + Send {
+        (**self).use_api_key(id)
+    }
+
     fn logout(&self) -> impl Future<Output = Result<(), AuthError>> + Send {
         (**self).logout()
     }
 
     fn access_token(&self) -> impl Future<Output = Result<AccessToken, AuthError>> + Send {
         (**self).access_token()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_client_id_is_taken_for_a_key() {
+        let id = "0123456789abcdef0123456789abcdef";
+        assert_eq!(ApiKey::parse(&format!(" {id}\n")).as_deref(), Some(id));
+        assert_eq!(ApiKey::parse(&id.to_uppercase()).as_deref(), Some(id));
+        for other in ["", "0123", &format!("{id}0"), &"g".repeat(32)] {
+            assert_eq!(ApiKey::parse(other), None, "{other:?}");
+        }
     }
 }

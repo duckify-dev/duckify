@@ -453,6 +453,16 @@ impl AppHandle {
         let _ = self.session.send(SessionRequest::ReopenBrowser);
     }
 
+    /// Checks the API key (with the user in the browser) and then uses it.
+    pub fn use_api_key(&self, id: String) {
+        let _ = self.session.send(SessionRequest::UseApiKey(id));
+    }
+
+    /// Stops the check, or forgets that it failed.
+    pub fn cancel_api_key(&self) {
+        let _ = self.session.send(SessionRequest::CancelApiKey);
+    }
+
     /// Asks Spotify in the browser to let Duckify follow artists.
     pub fn allow_following(&self) {
         let _ = self.session.send(SessionRequest::AllowFollowing);

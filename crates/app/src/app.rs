@@ -5,8 +5,8 @@ use crate::error::AppError;
 use crate::handle::AppHandle;
 use crate::services::{
     ArtistService, AutoplayService, ClearHook, CollectionService, ConnectService, HomeService,
-    LibraryService, ListCache, PlayerService, RadioService, RecentSearchesService, SearchService,
-    SessionService, SleepService,
+    KeepApiKey, LibraryService, ListCache, PlayerService, RadioService, RecentSearchesService,
+    SearchService, SessionService, SleepService,
 };
 use crate::store::spawn_store;
 use duckify_domain::ports::{
@@ -64,6 +64,7 @@ pub struct AppBuilder<S, O, C, A> {
     personal: Option<Arc<dyn PersonalPlaylists>>,
     profiles: Option<Arc<dyn ArtistProfiles>>,
     clear_api_cache: Option<ClearHook>,
+    keep_api_key: Option<KeepApiKey>,
 }
 
 /// Another program that plays instead of the `TrackSource`.
@@ -135,6 +136,12 @@ where
     /// memory is freed.
     pub fn clear_api_cache(mut self, f: ClearHook) -> Self {
         self.clear_api_cache = Some(f);
+        self
+    }
+
+    /// Saves an API key that turned out to work.
+    pub fn keep_api_key(mut self, f: KeepApiKey) -> Self {
+        self.keep_api_key = Some(f);
         self
     }
 
@@ -252,6 +259,7 @@ where
                     self.auth,
                     bus.clone(),
                     self.clear_api_cache.clone(),
+                    self.keep_api_key,
                 )
                 .run(),
             ),
@@ -309,6 +317,7 @@ impl App {
             personal: None,
             profiles: None,
             clear_api_cache: None,
+            keep_api_key: None,
         }
     }
 

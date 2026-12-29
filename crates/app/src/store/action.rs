@@ -1,9 +1,10 @@
 //! Akcije: jedini način da se promeni `AppState`.
 
 use super::state::{
-    ArtistPage, CachedList, FollowAccess, HomeShelves, KeptPage, ListSource, Loadable,
+    ArtistPage, CachedList, FollowAccess, HomeShelves, KeptPage, KeyCheck, ListSource, Loadable,
     RecentSearch, SessionStatus, Sleep,
 };
+use duckify_domain::ports::ApiKey;
 use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track};
 use duckify_player::PlayerEvent;
 use std::sync::Arc;
@@ -16,6 +17,12 @@ pub enum Action {
     /// The device that was playing elsewhere is not active any more.
     ElsewhereGone,
     Session(SessionStatus),
+    /// The API key as a login left it, or a new one.
+    ApiKey {
+        key: ApiKey,
+        redirect_uri: String,
+    },
+    KeyCheck(KeyCheck),
     /// The user logged out: everything that belongs to the account goes away.
     SignedOut,
     /// The user was told that the player plays nothing for this account.
