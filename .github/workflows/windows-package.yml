@@ -1,0 +1,74 @@
+name: Windows package
+
+# Builds the zip and the installer for one kind of Windows computer. Publishes nothing.
+on:
+  workflow_call:
+    inputs:
+      arch:
+        description: x64 or arm64
+        type: string
+        required: true
+      tag:
+        description: Release tag, for the file names and the installer
+        type: string
+        required: true
+      update-key:
+        description: Public key for updates
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release executable
+        env:
+          DUCKIFY_UPDATE_KEY: ${{ inputs.update-key }}
+        run: cargo build --release -p duckify
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Package Windows executable
+        shell: pwsh
+        env:
+          ARCH: ${{ inputs.arch }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          $package = "target/release/Duckify-$env:RELEASE_TAG-windows-$env:ARCH"
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item target/release/duckify.exe "$package/Duckify.exe"
+          $archive = "$package.zip"
+          Compress-Archive -Path "$package/*" -DestinationPath $archive
+
+      - name: Build Windows installer
+        shell: pwsh
+        env:
+          ARCH: ${{ inputs.arch }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          $version = $env:RELEASE_TAG.TrimStart('v')
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $compiler "/DAppVersion=$version" "/DReleaseTag=$env:RELEASE_TAG" "/DArch=$env:ARCH" packaging/windows/duckify.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+
+      - name: Upload Windows assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ inputs.arch }}-assets
+          path: |
+            target/release/Duckify-${{ inputs.tag }}-windows-${{ inputs.arch }}.zip
+            target/release/Duckify-${{ inputs.tag }}-windows-${{ inputs.arch }}-setup.exe
+          if-no-files-found: error

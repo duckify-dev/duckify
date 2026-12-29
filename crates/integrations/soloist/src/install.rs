@@ -22,7 +22,8 @@ const LICENSES: &str = "THIRD_PARTY_LICENSES.txt";
 pub(crate) fn archive() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Some("soloist_release_osx_arm64.tar.gz"),
-        ("windows", "x86_64") => Some("soloist_release_windows_x86_64.zip"),
+        // There is none for Windows on ARM, but Windows 11 runs this one there too.
+        ("windows", "x86_64" | "aarch64") => Some("soloist_release_windows_x86_64.zip"),
         ("linux", "x86_64") => Some("soloist_release_x86_64.tar.gz"),
         ("linux", "aarch64") => Some("soloist_release_arm64.tar.gz"),
         ("linux", "arm") => Some("soloist_release_arm32.tar.gz"),

@@ -105,54 +105,24 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    name: Build Windows app
+    name: Windows x64
     needs: checks
-    runs-on: windows-latest
+    uses: ./.github/workflows/windows-package.yml
+    with:
+      arch: x64
+      tag: ${{ github.ref_name }}
+      update-key: ${{ needs.checks.outputs.update-key }}
 
-    steps:
-      - name: Check out tag
-        uses: actions/checkout@v5
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Build release executable
-        env:
-          DUCKIFY_UPDATE_KEY: ${{ needs.checks.outputs.update-key }}
-        run: cargo build --release -p duckify
-
-      - name: Install Inno Setup
-        run: choco install innosetup --yes --no-progress
-
-      - name: Package Windows executable
-        shell: pwsh
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          $package = "target/release/Duckify-$env:RELEASE_TAG-windows-x64"
-          New-Item -ItemType Directory -Force -Path $package | Out-Null
-          Copy-Item target/release/duckify.exe "$package/Duckify.exe"
-          $archive = "$package.zip"
-          Compress-Archive -Path "$package/*" -DestinationPath $archive
-
-      - name: Build Windows installer
-        shell: pwsh
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          $version = $env:RELEASE_TAG.TrimStart('v')
-          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          & $compiler "/DAppVersion=$version" "/DReleaseTag=$env:RELEASE_TAG" packaging/windows/duckify.iss
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
-
-      - name: Upload Windows assets
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-assets
-          path: |
-            target/release/Duckify-${{ github.ref_name }}-windows-x64.zip
-            target/release/Duckify-${{ github.ref_name }}-windows-x64-setup.exe
-          if-no-files-found: error
+  # Nothing waits for this one except publish-windows-arm64: if it fails or gets no
+  # runner, the release goes out without it.
+  build-windows-arm64:
+    name: Windows ARM64
+    needs: checks
+    uses: ./.github/workflows/windows-package.yml
+    with:
+      arch: arm64
+      tag: ${{ github.ref_name }}
+      update-key: ${{ needs.checks.outputs.update-key }}
 
   publish:
     name: Publish prerelease
@@ -172,7 +142,7 @@ jobs:
       - name: Download Windows assets
         uses: actions/download-artifact@v4
         with:
-          name: windows-assets
+          name: windows-x64-assets
           path: release-assets
 
       # Duckify installs only a package that is in this list, and only with this signature.
@@ -200,3 +170,49 @@ jobs:
             release-assets/Duckify-${{ github.ref_name }}-windows-x64-setup.exe
             release-assets/SHASUMS256.txt
             release-assets/SHASUMS256.txt.sig
+
+  # Has its own signed list, so the one that the other packages are in never changes
+  # after the release is out. Can be run again later if the build failed at first.
+  publish-windows-arm64:
+    name: Add Windows ARM64 to the prerelease
+    needs: [publish, build-windows-arm64]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v5
+
+      - name: Download Windows ARM64 assets
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-arm64-assets
+          path: release-assets
+
+      # The lists go first: an app that sees the package can then also verify it.
+      - name: Sign and add the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+        run: |
+          list=SHASUMS256-windows-arm64.txt
+          package="Duckify-$RELEASE_TAG-windows-arm64"
+          (cd release-assets && sha256sum "$package.zip" "$package-setup.exe" > "$list")
+          scripts/update-key.sh sign "release-assets/$list"
+          gh release upload "$RELEASE_TAG" --clobber "release-assets/$list"*
+          gh release upload "$RELEASE_TAG" --clobber \
+            "release-assets/$package.zip" "release-assets/$package-setup.exe"
+
+      # Nobody has tried it on a real computer yet. Remove this step once somebody has.
+      - name: Say in the notes that Windows ARM64 is an alpha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          title="Windows ARM64 (alpha)"
+          gh release view "$RELEASE_TAG" --json body --jq .body > notes.md
+          if ! grep -qF "$title" notes.md; then
+            printf '\n\n## %s\n\n%s\n' "$title" "The Windows ARM64 version is an alpha: it was tested only on GitHub's servers, not yet on a real computer. It needs Windows 11. If it does not work for you, install the x64 version, which also runs on Windows 11 on ARM." >> notes.md
+            gh release edit "$RELEASE_TAG" --notes-file notes.md
+          fi

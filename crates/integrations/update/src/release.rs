@@ -4,15 +4,45 @@ use crate::UpdateError;
 use semver::Version;
 use serde::Deserialize;
 
-const LATEST: &str = "https://api.github.com/repos/nikola04/duckify/releases/latest";
-const RELEASES: &str = "https://github.com/nikola04/duckify/releases";
-/// Hashes of the packages, and the signature of that list. The names must not change:
-/// installed versions look for them in every newer release.
-const MANIFEST: &str = "SHASUMS256.txt";
-const SIGNATURE: &str = "SHASUMS256.txt.sig";
+const LATEST: &str = "https://api.github.com/repos/duckify-dev/duckify/releases/latest";
+const RELEASES: &str = "https://github.com/duckify-dev/duckify/releases";
 const MAX_ANSWER: usize = 2 * 1024 * 1024;
 const MAX_MANIFEST: usize = 64 * 1024;
 const MAX_PACKAGE: usize = 300 * 1024 * 1024;
+
+/// What a release has for one kind of computer. The names must not change: installed
+/// versions look for them in every newer release.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Package {
+    /// End of the file's name.
+    end: &'static str,
+    /// Hashes of the packages. Its signature is next to it, with `.sig` added.
+    manifest: &'static str,
+}
+
+const MACOS: Package = Package {
+    end: "macos.dmg",
+    manifest: "SHASUMS256.txt",
+};
+const WINDOWS_X64: Package = Package {
+    end: "windows-x64.zip",
+    manifest: "SHASUMS256.txt",
+};
+/// Built and added to the release on its own, so that it never holds up the others.
+const WINDOWS_ARM64: Package = Package {
+    end: "windows-arm64.zip",
+    manifest: "SHASUMS256-windows-arm64.txt",
+};
+
+/// The same kind as this build. The x64 build stays x64 also on Windows on ARM, where it
+/// runs through emulation, for as long as the ARM64 one is an alpha.
+const PACKAGE: Package = if cfg!(all(windows, target_arch = "aarch64")) {
+    WINDOWS_ARM64
+} else if cfg!(windows) {
+    WINDOWS_X64
+} else {
+    MACOS
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Release {
@@ -77,30 +107,41 @@ impl Release {
 
     /// The name carries the version, so a signed manifest is good for one release only.
     pub fn package_name(&self) -> String {
-        let end = if cfg!(windows) {
-            "windows-x64.zip"
-        } else {
-            "macos.dmg"
-        };
-        format!("Duckify-{}-{end}", self.tag)
+        self.name_of(PACKAGE)
+    }
+
+    fn name_of(&self, package: Package) -> String {
+        format!("Duckify-{}-{}", self.tag, package.end)
     }
 
     /// Has everything that is needed to verify and install it.
     pub fn installable(&self) -> bool {
+        self.has_all(PACKAGE)
+    }
+
+    fn has_all(&self, package: Package) -> bool {
         let names = [
-            self.package_name(),
-            MANIFEST.to_owned(),
-            SIGNATURE.to_owned(),
+            self.name_of(package),
+            package.manifest.to_owned(),
+            format!("{}.sig", package.manifest),
         ];
         names.iter().all(|n| self.files.contains(n))
     }
 
+    /// The package for Windows on ARM comes later than the others, or not at all if its
+    /// build failed. Until then there is nothing to tell a user who has that one.
+    pub fn still_without_package(&self) -> bool {
+        PACKAGE == WINDOWS_ARM64 && !self.files.contains(&self.package_name())
+    }
+
     pub async fn manifest(&self, client: &reqwest::Client) -> Result<Vec<u8>, UpdateError> {
-        self.file(client, MANIFEST, MAX_MANIFEST, |_| ()).await
+        self.file(client, PACKAGE.manifest, MAX_MANIFEST, |_| ())
+            .await
     }
 
     pub async fn signature(&self, client: &reqwest::Client) -> Result<Vec<u8>, UpdateError> {
-        self.file(client, SIGNATURE, MAX_MANIFEST, |_| ()).await
+        let name = format!("{}.sig", PACKAGE.manifest);
+        self.file(client, &name, MAX_MANIFEST, |_| ()).await
     }
 
     /// `progress` gets 0..=100.
@@ -175,10 +216,23 @@ mod tests {
 
     #[test]
     fn needs_the_signature_to_be_installable() {
-        let mut r = Release::for_test("v1.2.3", &[]);
-        r.files = vec![r.package_name(), "SHASUMS256.txt".into()];
-        assert!(!r.installable());
-        r.files.push("SHASUMS256.txt.sig".into());
-        assert!(r.installable());
+        for (package, name, manifest) in [
+            (MACOS, "Duckify-v1.2.3-macos.dmg", "SHASUMS256.txt"),
+            (
+                WINDOWS_X64,
+                "Duckify-v1.2.3-windows-x64.zip",
+                "SHASUMS256.txt",
+            ),
+            (
+                WINDOWS_ARM64,
+                "Duckify-v1.2.3-windows-arm64.zip",
+                "SHASUMS256-windows-arm64.txt",
+            ),
+        ] {
+            let mut r = Release::for_test("v1.2.3", &[name, manifest]);
+            assert!(!r.has_all(package));
+            r.files.push(format!("{manifest}.sig"));
+            assert!(r.has_all(package));
+        }
     }
 }

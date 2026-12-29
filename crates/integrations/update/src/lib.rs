@@ -274,6 +274,10 @@ impl Updater {
         if !release.newer_than(self.0.config.current)? {
             return Ok(None);
         }
+        if release.still_without_package() {
+            tracing::info!(version = %release.version, "no package for this computer yet");
+            return Ok(None);
+        }
         let automatic = self.0.config.key.is_some() && release.installable() && install::possible();
         let available = Available {
             version: release.version.to_string(),

@@ -4,6 +4,10 @@
 #ifndef ReleaseTag
   #define ReleaseTag AppVersion
 #endif
+; x64 or arm64
+#ifndef Arch
+  #define Arch "x64"
+#endif
 
 #define AppExeName "Duckify.exe"
 
@@ -16,11 +20,18 @@ DefaultDirName={localappdata}\Programs\Duckify
 DefaultGroupName=Duckify
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+; Windows 10 on ARM does not run x64 programs, which Soloist is.
+MinVersion=10.0.22000
+#else
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 CloseApplications=yes
 OutputDir=..\..\target\release
-OutputBaseFilename=Duckify-{#ReleaseTag}-windows-x64-setup
+OutputBaseFilename=Duckify-{#ReleaseTag}-windows-{#Arch}-setup
 SetupLogging=yes
 Compression=lzma2
 SolidCompression=yes

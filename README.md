@@ -1,4 +1,4 @@
-[![Desktop release](https://github.com/nikola04/duckify/actions/workflows/desktop-release.yml/badge.svg)](https://github.com/nikola04/duckify/actions/workflows/desktop-release.yml)
+[![Desktop release](https://github.com/duckify-dev/duckify/actions/workflows/desktop-release.yml/badge.svg)](https://github.com/duckify-dev/duckify/actions/workflows/desktop-release.yml)
 
 # Duckify
 
