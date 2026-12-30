@@ -35,6 +35,8 @@ pub struct AppState {
     pub library: LibraryState,
     /// Poznati metapodaci pesama (za prikaz reda i "now playing").
     pub tracks: Arc<HashMap<TrackId, Track>>,
+    /// How far podcast episodes were heard.
+    pub episodes: Arc<HashMap<TrackId, EpisodeProgress>>,
     /// Poruke za korisnika (najnovije na kraju, najviše `MAX_NOTICES`).
     pub notices: Vec<Notice>,
     /// Brojač za ID poruka (raste stalno, i kad se sve poruke uklone).
@@ -236,6 +238,14 @@ pub struct SearchState {
     pub loading: bool,
     pub results: Option<SearchResults>,
     pub error: Option<String>,
+}
+
+/// How far a podcast episode was heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EpisodeProgress {
+    pub position: Duration,
+    /// To its end; it starts from the beginning the next time.
+    pub finished: bool,
 }
 
 /// Something the user searched for, or opened from the results.

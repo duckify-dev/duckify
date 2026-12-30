@@ -31,6 +31,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.api_key = ApiKeyState::default();
             state.library = LibraryState::default();
             state.search = SearchState::default();
+            state.episodes = Arc::default();
             state.refusal = Refusal::No;
             state.notices.retain(|n| n.undo.is_none());
         }
@@ -203,6 +204,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.library.artist = Some(page);
         }
         Action::SavedAlbums(albums) => state.library.saved_albums = albums,
+        Action::EpisodesHeard(heard) => Arc::make_mut(&mut state.episodes).extend(heard),
         Action::SavedShows(shows) => state.library.saved_shows = shows,
         Action::FollowedArtists(artists) => state.library.followed = artists,
         // Once allowed it stays so for the whole login; a late "no" changes nothing.
