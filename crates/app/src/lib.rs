@@ -20,12 +20,12 @@ pub mod store;
 pub use app::{App, AppBuilder, Catalog};
 pub use bus::EventBus;
 pub use error::AppError;
-pub use handle::AppHandle;
+pub use handle::{AddAnswer, AppHandle};
 pub use services::{PlaylistMove, Radio};
 pub use store::{
-    reduce, Action, ApiKeyState, AppState, ArtistPage, FollowAccess, KeptPage, KeyCheck,
-    LinkProblem, ListSource, Loadable, Notice, PlaybackState, PlaybackStatus, RecentSearch,
-    Refusal, Releases, SearchState, SessionStatus, Sleep, SleepTimer, TrackList,
+    reduce, Action, AddQuestion, ApiKeyState, AppState, ArtistPage, FollowAccess, KeptPage,
+    KeyCheck, LinkProblem, ListSource, Loadable, Notice, PlaybackState, PlaybackStatus,
+    RecentSearch, Refusal, Releases, SearchState, SessionStatus, Sleep, SleepTimer, TrackList,
 };
 
 pub use duckify_player::{

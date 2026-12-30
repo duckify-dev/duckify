@@ -5,8 +5,8 @@ use super::greeting::DayPart;
 use super::lyrics_scroll::LyricsScroll;
 use super::side_panel::{SideKind, SideSlide};
 use super::{
-    api_key, artist, auth, devices, home, lyrics, menu, mini_player, notices, player_bar,
-    player_choice, queue, search, settings, sidebar, soloist_setup, track_list, update,
+    api_key, artist, auth, devices, duplicates, home, lyrics, menu, mini_player, notices,
+    player_bar, player_choice, queue, search, settings, sidebar, soloist_setup, track_list, update,
 };
 use crate::last_page::{LastPage, PageScroll};
 use crate::shell_vm::{LinkOpened, LyricsState, ShellVm, SEEK_STEP};
@@ -248,6 +248,8 @@ pub struct Shell {
     last_choice: Fading<crate::vm::PlayerChoiceVm>,
     /// The same for the dialog about a new version.
     last_update: Fading<crate::vm::UpdateDialogVm>,
+    last_duplicates: Fading<crate::vm::DuplicatesVm>,
+    last_question: Fading<crate::vm::AddAgainVm>,
     settings_scroll: gpui::ScrollHandle,
     /// The Soloist section in Settings.
     engine_anchor: gpui::ScrollAnchor,
@@ -332,6 +334,8 @@ impl Shell {
             last_setup: Fading::default(),
             last_choice: Fading::default(),
             last_update: Fading::default(),
+            last_duplicates: Fading::default(),
+            last_question: Fading::default(),
             engine_anchor: gpui::ScrollAnchor::for_handle(settings_scroll.clone()),
             settings_scroll,
             setup_scrolled: None,
@@ -666,6 +670,22 @@ impl Shell {
             }
             return;
         }
+        if let Some(q) = self.vm.read(cx).add_question(cx) {
+            let main = q.buttons.last().filter(|_| confirm);
+            let answer = main.map_or(duckify_app::AddAnswer::Nothing, |(_, answer)| *answer);
+            self.vm.read(cx).app().answer_add(answer);
+            return;
+        }
+        if self.vm.read(cx).duplicates_dialog(cx).is_some() {
+            self.vm.update(cx, |s, cx| {
+                if confirm {
+                    s.remove_duplicates(cx);
+                } else {
+                    s.close_duplicates(cx);
+                }
+            });
+            return;
+        }
         let Some(d) = self.vm.read(cx).auth_dialog() else {
             if confirm || !self.vm.update(cx, |s, cx| s.escape(cx)) {
                 cx.propagate();
@@ -786,6 +806,8 @@ impl Render for Shell {
                 || (vm.setup_dialog(cx).is_some() && !self.last_setup.is_open())
                 || (vm.player_choice(cx).is_some() && !self.last_choice.is_open())
                 || (vm.update_dialog(cx).is_some() && !self.last_update.is_open())
+                || (vm.duplicates_dialog(cx).is_some() && !self.last_duplicates.is_open())
+                || (vm.add_question(cx).is_some() && !self.last_question.is_open())
         };
         if opened {
             // Enter and Escape belong to the dialog, not to the search field.
@@ -849,9 +871,18 @@ impl Render for Shell {
         self.last_setup.follow(vm.setup_dialog(cx));
         self.last_choice.follow(vm.player_choice(cx));
         self.last_update.follow(vm.update_dialog(cx));
+        self.last_duplicates.follow(vm.duplicates_dialog(cx));
+        self.last_question.follow(vm.add_question(cx));
         let overlays = [
             self.last_menu.render(window, cx, |menu, closing| {
                 menu::render(menu, closing, &shell_vm, &t, cx)
+            }),
+            self.last_duplicates.render(window, cx, |d, closing| {
+                let height = window.viewport_size().height;
+                duplicates::render(d, closing, height, &shell_vm, &t, cx)
+            }),
+            self.last_question.render(window, cx, |d, closing| {
+                duplicates::question(d, closing, &shell_vm, &t, cx)
             }),
             self.last_auth.render(window, cx, |d, closing| {
                 auth::render(d, closing, &shell_vm, &t, cx)

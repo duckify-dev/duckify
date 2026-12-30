@@ -1,8 +1,8 @@
 //! Akcije: jedini način da se promeni `AppState`.
 
 use super::state::{
-    ArtistPage, CachedList, FollowAccess, HomeShelves, KeptPage, KeyCheck, LinkProblem, ListSource,
-    Loadable, RecentSearch, SessionStatus, Sleep,
+    AddQuestion, ArtistPage, CachedList, FollowAccess, HomeShelves, KeptPage, KeyCheck,
+    LinkProblem, ListSource, Loadable, RecentSearch, SessionStatus, Sleep,
 };
 use duckify_domain::ports::ApiKey;
 use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track};
@@ -67,6 +67,16 @@ pub enum Action {
         tracks: std::sync::Arc<Vec<Track>>,
         added: u32,
     },
+    /// Songs were taken out by their places (the open list takes over what is left).
+    PlacesRemoved {
+        source: ListSource,
+        tracks: std::sync::Arc<Vec<Track>>,
+        gone: u32,
+    },
+    /// Songs were not added, because they are in the playlist already.
+    AskToAdd(AddQuestion),
+    /// The first of these questions was answered.
+    AddAnswered,
     PlaylistRenamed {
         id: duckify_domain::PlaylistId,
         name: String,

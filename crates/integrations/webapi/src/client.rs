@@ -402,6 +402,23 @@ impl<A: AuthProvider, H: HttpTransport> PlaylistWriter for WebApiCatalog<A, H> {
         Ok(())
     }
 
+    /// The reference page of this request lists only URIs, which take out every copy.
+    /// Places are described in Spotify's guide to playlists.
+    async fn remove_places(
+        &self,
+        id: &PlaylistId,
+        places: &[u32],
+        snapshot: &str,
+    ) -> Result<Option<String>, CatalogError> {
+        let path = format!("playlists/{}/items", seg(id.as_str())?);
+        let body = serde_json::json!({ "positions": places, "snapshot_id": snapshot });
+        let r = self
+            .call(Method::Delete, &path, &[], Some(body.to_string()))
+            .await?;
+        // They are gone: an unreadable answer only leaves the new version unknown.
+        Ok(mapping::snapshot(&r.body).unwrap_or_default())
+    }
+
     async fn rename(&self, id: &PlaylistId, name: &str) -> Result<(), CatalogError> {
         let path = format!("playlists/{}", seg(id.as_str())?);
         let body = serde_json::json!({ "name": name }).to_string();

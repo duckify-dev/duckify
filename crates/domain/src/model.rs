@@ -2,6 +2,7 @@
 
 use crate::ids::{AlbumId, ArtistId, PlaylistId, TrackId, UserId};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::time::Duration;
 
 /// Slika (omot, avatar).
@@ -26,6 +27,13 @@ pub fn best_image(images: &[Image], min_width: u32) -> Option<&Image> {
 pub struct ArtistRef {
     pub id: ArtistId,
     pub name: String,
+}
+
+impl ArtistRef {
+    /// Artists of files on the computer have no ID, only a name.
+    fn is_same(&self, other: &Self) -> bool {
+        self.id == other.id && (!self.id.as_str().is_empty() || self.name == other.name)
+    }
 }
 
 /// Kratka referenca na album (unutar pesme).
@@ -73,8 +81,34 @@ impl Track {
                 && self
                     .artists
                     .iter()
-                    .any(|a| other.artists.iter().any(|b| a.id == b.id)))
+                    .any(|a| other.artists.iter().any(|b| a.is_same(b))))
     }
+}
+
+/// The songs that stand in the list more than once: for each its places, from the top.
+/// Besides copies these are other releases of it ([`Track::same_song`]), which only
+/// may be the same; the IDs tell them apart.
+pub fn duplicates(tracks: &[Track]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut by_id: HashMap<&TrackId, usize> = HashMap::new();
+    let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, t) in tracks.iter().enumerate() {
+        if let Some(&g) = by_id.get(&t.id) {
+            groups[g].push(i);
+            continue;
+        }
+        let titled = by_title.entry(plain_title(&t.name)).or_default();
+        let same = titled.iter().find(|&&g| tracks[groups[g][0]].same_song(t));
+        let g = same.copied().unwrap_or(groups.len());
+        if g == groups.len() {
+            groups.push(Vec::new());
+            titled.push(g);
+        }
+        groups[g].push(i);
+        by_id.insert(&t.id, g);
+    }
+    groups.retain(|g| g.len() > 1);
+    groups
 }
 
 /// How much the length of one recording differs between releases.
@@ -350,6 +384,34 @@ mod tests {
         ] {
             assert!(!original.same_song(&other), "{}", other.name);
         }
+    }
+
+    #[test]
+    fn duplicates_are_copies_and_other_releases() {
+        let song =
+            |id: &str, name: &str, artist: &str| crate::testing::fake_track(id, name, artist, "al");
+        let list = [
+            song("1", "Song", "a"),
+            song("2", "Other", "a"),
+            song("3", "Song - 2011 Remaster", "a"),
+            song("1", "Song", "a"),
+            song("4", "Song", "b"),
+            song("2", "Other", "a"),
+            song("5", "Alone", "a"),
+        ];
+        assert_eq!(duplicates(&list), [vec![0, 2, 3], vec![1, 5]]);
+        assert!(duplicates(&list[4..]).is_empty());
+    }
+
+    #[test]
+    fn files_of_other_artists_are_other_songs() {
+        let file = |id: &str, artist: &str| {
+            let mut t = crate::testing::fake_track(id, "Intro", artist, "al");
+            t.artists[0].id = ArtistId::new("");
+            t
+        };
+        assert!(!file("1", "a").same_song(&file("2", "b")));
+        assert!(file("1", "a").same_song(&file("2", "a")));
     }
 
     #[test]

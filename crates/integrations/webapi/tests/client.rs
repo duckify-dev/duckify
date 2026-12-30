@@ -593,3 +593,17 @@ async fn followed_artists_continue_after_the_last_one() {
     let page = catalog(&http).followed_artists(None).await.unwrap();
     assert!(page.items.is_empty() && page.next.is_none());
 }
+
+#[tokio::test]
+async fn one_copy_is_removed_by_its_place() {
+    let id = PlaylistId::new("3cEYpjA9oz9GiPac4AsH4n");
+    let items = format!("playlists/{id}/items");
+    let http = FakeHttp::default().route(Method::Delete, &items, ok(r#"{"snapshot_id":"s2"}"#));
+    let new = catalog(&http).remove_places(&id, &[4, 9], "s1").await;
+    assert_eq!(new.unwrap().as_deref(), Some("s2"));
+    let body = http.requests()[0].body.clone().unwrap();
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    // No URI: with one Spotify would remove every copy.
+    let expected = serde_json::json!({ "positions": [4, 9], "snapshot_id": "s1" });
+    assert_eq!(body, expected);
+}

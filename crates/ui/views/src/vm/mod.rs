@@ -7,6 +7,7 @@ mod api_key;
 mod artist;
 mod auth;
 mod collection;
+mod duplicates;
 mod equalizer;
 mod library;
 mod list_view;
@@ -28,6 +29,7 @@ pub use api_key::{key_line, ApiKeyPrompt, ApiKeyVm, KeyFormVm, KeyWaitVm, DASHBO
 pub use artist::{AlbumCard, ArtistCard, ArtistVm, Biography, MixCard, PartStatus, ReleasesVm};
 pub use auth::{failure_title, retry_label, AuthAction, AuthDialog, AuthDialogVm, AuthTone};
 pub use collection::{album_card, followed_artists, saved_albums, CollectionVm, LibraryTab};
+pub use duplicates::{AddAgainVm, DuplicateRow, DuplicateSearch, DuplicatesVm, Fate};
 pub use equalizer::{EqMatch, EqNameProblem, EqProfile, EqProfiles, EQ_PRESETS};
 pub use library::{Folder, LibraryLayout, PlaylistPlace};
 pub use list_view::{ListView, Sort, SortBy};

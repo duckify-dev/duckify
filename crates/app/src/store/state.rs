@@ -482,6 +482,20 @@ pub enum FollowAccess {
     Failed(AuthError),
 }
 
+/// Some of the songs to be added to a playlist are in it already: add them again?
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddQuestion {
+    pub playlist: PlaylistId,
+    /// Of the playlist.
+    pub name: String,
+    /// All that were to be added; none is yet.
+    pub tracks: Vec<TrackId>,
+    /// Those of them that are in the playlist.
+    pub there: Vec<TrackId>,
+    /// `false` = they are there only on other releases, so they may be other songs.
+    pub certain: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LibraryState {
     pub playlists: Loadable<Vec<Playlist>>,
@@ -502,6 +516,8 @@ pub struct LibraryState {
     pub follow_access: FollowAccess,
     /// Omiljene pesme za koje znamo (iz liste omiljenih, provere ili izmene).
     pub liked: Arc<HashSet<TrackId>>,
+    /// Songs wait for the answer whether to add them again, the oldest first.
+    pub add_questions: Vec<AddQuestion>,
     /// Spotify Connect devices on the account (read when the device picker opens).
     pub connect: Loadable<Vec<duckify_domain::ConnectDevice>>,
 }

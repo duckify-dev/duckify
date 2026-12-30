@@ -15,10 +15,11 @@ pub use settings::Dropdown;
 use crate::cover_colors::CoverColors;
 use crate::ui::selection::{ListId, Pick, TrackSelection};
 use crate::vm::{
-    ApiKeyPrompt, ApiKeyVm, AuthAction, AuthDialog, AuthDialogVm, DragOver, EqMatch, EqNameProblem,
-    EqProfiles, History, LibraryLayout, LibraryTab, ListView, PlayerChoiceVm, PlaylistDrag,
-    PlaylistPlace, Route, SetupAction, SetupDialogVm, ShareLink, SoloistSetup, Sort, UpdateAction,
-    UpdateDialogVm, UpdatePrompt, Words,
+    AddAgainVm, ApiKeyPrompt, ApiKeyVm, AuthAction, AuthDialog, AuthDialogVm, DragOver,
+    DuplicateSearch, DuplicatesVm, EqMatch, EqNameProblem, EqProfiles, History, LibraryLayout,
+    LibraryTab, ListView, PlayerChoiceVm, PlaylistDrag, PlaylistPlace, Route, SetupAction,
+    SetupDialogVm, ShareLink, SoloistSetup, Sort, UpdateAction, UpdateDialogVm, UpdatePrompt,
+    Words,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
@@ -81,6 +82,8 @@ pub struct ShellVm {
     playlist_drag: Option<PlaylistDrag>,
     /// Folder whose name is being edited in the sidebar.
     renaming: Option<u64>,
+    /// The user looks for duplicates in the open playlist.
+    duplicates: Option<DuplicateSearch>,
     /// Open context or create menu.
     menu: Option<Menu>,
     /// Lyrics fetched this run, per song.
@@ -389,6 +392,7 @@ impl ShellVm {
             library_shown: LIBRARY_STEP,
             playlist_drag: None,
             renaming: None,
+            duplicates: None,
             menu: None,
             lyrics: std::collections::HashMap::new(),
             lyrics_full: false,
@@ -489,6 +493,7 @@ impl ShellVm {
         self.ensure_lyrics(cx);
         self.sync_cover_colors(cx);
         self.try_pending_play();
+        self.follow_duplicates();
         self.load_rest(cx);
     }
 
@@ -609,7 +614,7 @@ impl ShellVm {
         if open.source != shown || open.complete {
             return;
         }
-        if self.list_view(cx).is_plain() {
+        if self.list_view(cx).is_plain() && self.duplicates.is_none() {
             self.app.load_quietly(shown);
         } else {
             self.app.load_whole(shown);
@@ -650,6 +655,7 @@ impl ShellVm {
         // Lyrics that fill the window would hide the new screen.
         self.lyrics_full = false;
         self.eq_naming = None;
+        self.duplicates = None;
         self.selection.forget();
         self.retry_lyrics();
         self.ensure_lyrics(cx);

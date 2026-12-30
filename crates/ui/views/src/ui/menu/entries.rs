@@ -374,6 +374,16 @@ fn playlist_entries(id: &PlaylistId, shell: &Entity<ShellVm>, cx: &App) -> Vec<E
     out.extend(radio_entry(radio, link.is_some(), shell, cx));
     out.extend(share_entries(link, shell, cx));
 
+    if vm.can_edit(id) {
+        let id = id.clone();
+        let label = t("menu.find_duplicates");
+        let find = item(label, IconName::Copies, shell, move |s, _, cx| {
+            s.find_duplicates(id.clone(), cx)
+        });
+        separate(&mut out);
+        out.push(find.into());
+    }
+
     let layout = vm.layout();
     let current = layout.folder_of(id);
     let others: Vec<_> = layout
