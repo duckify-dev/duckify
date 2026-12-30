@@ -73,4 +73,6 @@ Duckify  Copyright (C) 2026  Nikola Nedeljkovic
 
 Duckify is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it. If you share a changed version, you have to share its source code under the same license.
 
+Every package also has the licenses of the libraries that Duckify is built from. On Windows they are next to `Duckify.exe`; on macOS, right-click Duckify, choose **Show Package Contents** and open `Contents/Resources`.
+
 Spotify Soloist is a separate program by Spotify and is not covered by this license. Duckify downloads it from Spotify when you turn it on. The Spotify name and logo are trademarks of Spotify AB. Duckify is not affiliated with, endorsed by or sponsored by Spotify.
