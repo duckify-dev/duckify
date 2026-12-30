@@ -9,7 +9,7 @@ use super::{
     player_bar, player_choice, queue, search, settings, sidebar, soloist_setup, track_list, update,
 };
 use crate::last_page::{LastPage, PageScroll};
-use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
+use crate::shell_vm::{LinkOpened, LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{
     ArtistVm, ListView, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm, TrackListVm,
 };
@@ -290,6 +290,13 @@ impl Shell {
                     TextFieldEvent::Changed(q) => s.search(q.clone(), cx),
                     TextFieldEvent::Submitted(q) => s.search_submitted(q.clone(), cx),
                 });
+            }),
+            cx.subscribe_in(&vm, window, |this, _, _: &LinkOpened, window, cx| {
+                // Leaving the field closes the recent searches.
+                if this.search.focus_handle(cx).is_focused(window) {
+                    this.focus.focus(window, cx);
+                }
+                this.search.update(cx, |f, cx| f.set_text("", cx));
             }),
         ];
         let focus = cx.focus_handle();

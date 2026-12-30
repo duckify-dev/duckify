@@ -24,8 +24,8 @@ pub use handle::{AddAnswer, AppHandle};
 pub use services::{PlaylistMove, Radio};
 pub use store::{
     reduce, Action, AddQuestion, ApiKeyState, AppState, ArtistPage, FollowAccess, KeptPage,
-    KeyCheck, ListSource, Loadable, Notice, PlaybackState, PlaybackStatus, RecentSearch, Refusal,
-    Releases, SearchState, SessionStatus, Sleep, SleepTimer, TrackList,
+    KeyCheck, LinkProblem, ListSource, Loadable, Notice, PlaybackState, PlaybackStatus,
+    RecentSearch, Refusal, Releases, SearchState, SessionStatus, Sleep, SleepTimer, TrackList,
 };
 
 pub use duckify_player::{

@@ -20,6 +20,7 @@ mod memory;
 mod null_sink;
 mod proxy;
 mod settings;
+mod trouble;
 mod updates;
 mod wiring;
 
@@ -37,7 +38,16 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some(handover::FLAG) {
         return handover::take();
     }
+    let result = run();
+    if let Err(e) = &result {
+        // Nobody asked for a window or an alert when it starts with the system.
+        let quiet = |a: String| a == "--cli" || a == duckify_views::BACKGROUND_ARG;
+        trouble::not_started(e, !std::env::args().any(quiet));
+    }
+    result
+}
 
+fn run() -> anyhow::Result<()> {
     // The system starts Duckify this way, and the user may have been faster.
     let background = std::env::args().any(|a| a == duckify_views::BACKGROUND_ARG);
     #[cfg(target_os = "macos")]
@@ -53,6 +63,7 @@ fn main() -> anyhow::Result<()> {
 
     let args = wiring::Args::parse(std::env::args().skip(1))?;
     logging::init(args.verbose);
+    trouble::log_panics();
     // librespot uključuje rustls `ring`, a reqwest `aws-lc-rs`; kad su oba u
     // grafu, rustls ne može sam da izabere, pa ga biramo ovde, pre bilo kakve mreže.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();

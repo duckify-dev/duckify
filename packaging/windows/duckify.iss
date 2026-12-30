@@ -44,6 +44,9 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "..\..\target\release\duckify.exe"; DestDir: "{app}"; DestName: "{#AppExeName}"; Flags: ignoreversion
+; An update replaces these too (crates/integrations/update/src/install.rs).
+Source: "..\..\target\release\Duckify-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\release\Duckify-THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Duckify"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"
@@ -55,6 +58,9 @@ Filename: "{app}\{#AppExeName}"; Description: "Launch Duckify"; Flags: postinsta
 [UninstallDelete]
 ; The program that an update replaced; Duckify removes it at its next start.
 Type: files; Name: "{app}\Duckify.old.exe"
+; Not known to the uninstaller if an update added them.
+Type: files; Name: "{app}\Duckify-LICENSE.txt"
+Type: files; Name: "{app}\Duckify-THIRD-PARTY-NOTICES.txt"
 
 [Code]
 const

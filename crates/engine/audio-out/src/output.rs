@@ -145,6 +145,7 @@ pub struct AudioOutput {
 impl AudioOutput {
     /// Otvara izlaz. `input` je format koji će pozivalac pisati (format miksera);
     /// ako uređaj radi na drugom sample rate-u, unutra se koristi resampler.
+    /// Without a device it opens too, and plays once there is one.
     pub fn open(input: AudioFormat, config: OutputConfig) -> Result<Self, OutputError> {
         Self::with_backend(
             input,

@@ -49,7 +49,7 @@ impl<T> Retrying<T> {
         &self.inner
     }
 
-    async fn run<R, F, Fut>(&self, idempotent: bool, f: F) -> Result<R, CatalogError>
+    async fn run<R, F, Fut>(&self, name: &str, idempotent: bool, f: F) -> Result<R, CatalogError>
     where
         F: Fn() -> Fut,
         Fut: Future<Output = Result<R, CatalogError>>,
@@ -64,7 +64,7 @@ impl<T> Retrying<T> {
         loop {
             match f().await {
                 Err(e) if attempt < max && should_retry(&e) => {
-                    tracing::warn!(attempt, error = %e, ?delay, "web api: retrying request");
+                    tracing::warn!(name, attempt, error = %e, ?delay, "web api: retrying request");
                     tokio::time::sleep(delay).await;
                     delay = (delay * 2).min(self.policy.max_delay);
                     attempt += 1;

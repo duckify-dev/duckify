@@ -128,7 +128,13 @@ impl LibrespotAuth {
         };
         let token = match web.obtain().await {
             Ok(token) => token,
-            Err(e @ AuthError::UnknownApiKey) => return refused(e),
+            // Playback works without the key, and the user can try again with it later.
+            Err(
+                e @ (AuthError::UnknownApiKey
+                | AuthError::Denied
+                | AuthError::TimedOut
+                | AuthError::PortBusy(_)),
+            ) => return refused(e),
             Err(e) => return Err(e),
         };
         let name = match probe(&token.access_token, web.proxy()).await {

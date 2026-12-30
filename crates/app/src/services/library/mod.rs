@@ -41,7 +41,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use undo::Removal;
 
-const PAGE: u32 = 50;
+pub(super) const PAGE: u32 = 50;
 /// A playlist list load this recent is reused instead of loading again.
 const PLAYLISTS_DEDUPE: Duration = Duration::from_secs(30);
 /// Pause before a failed refresh is tried again while the saved playlist list is shown.
@@ -371,11 +371,8 @@ where
             // The list on screen is from an earlier load: refresh it once Spotify allows.
             Err(e) if self.playlists.is_some() => {
                 let wait = match e {
-                    CatalogError::RateLimited {
-                        retry_after: Some(d),
-                    } => d.max(PLAYLISTS_RETRY),
                     CatalogError::Unauthorized | CatalogError::NeedsApiKey => return,
-                    _ => PLAYLISTS_RETRY,
+                    _ => e.retry_after().unwrap_or_default().max(PLAYLISTS_RETRY),
                 };
                 tracing::warn!(error = %e, ?wait, "playlists not refreshed, showing the saved list");
                 self.playlists_again = Some(tokio::time::Instant::now() + wait);

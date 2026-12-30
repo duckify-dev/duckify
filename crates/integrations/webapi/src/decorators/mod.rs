@@ -10,7 +10,7 @@ pub use rate_limited::{RateLimitConfig, RateLimited};
 pub use retrying::{RetryPolicy, Retrying};
 
 /// Implementira sve portove kataloga i biblioteke za dekorator koji ima metodu
-/// `async fn run(&self, idempotent: bool, f: impl Fn() -> Fut) -> Result<R, CatalogError>`
+/// `async fn run(&self, name: &'static str, idempotent: bool, f: impl Fn() -> Fut) -> Result<R, CatalogError>`
 /// i polje `inner`.
 macro_rules! delegate_ports {
     ($ty:ident) => {
@@ -23,7 +23,7 @@ macro_rules! delegate_ports {
                 kinds: duckify_domain::SearchKinds,
                 page: duckify_domain::PageReq,
             ) -> Result<duckify_domain::SearchResults, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.search(query, kinds, page)).await
+                self.run("search", true, || self.inner.search(query, kinds, page)).await
             }
         }
 
@@ -32,7 +32,7 @@ macro_rules! delegate_ports {
                 &self,
                 ids: &[duckify_domain::TrackId],
             ) -> Result<Vec<duckify_domain::Track>, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.tracks(ids)).await
+                self.run("tracks", true, || self.inner.tracks(ids)).await
             }
         }
 
@@ -41,7 +41,7 @@ macro_rules! delegate_ports {
                 &self,
                 id: &duckify_domain::AlbumId,
             ) -> Result<duckify_domain::AlbumDetails, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.album(id)).await
+                self.run("album", true, || self.inner.album(id)).await
             }
 
             async fn album_tracks(
@@ -50,7 +50,7 @@ macro_rules! delegate_ports {
                 page: duckify_domain::PageReq,
             ) -> Result<duckify_domain::Page<duckify_domain::Track>, duckify_domain::CatalogError>
             {
-                self.run(true, || self.inner.album_tracks(album, page)).await
+                self.run("album_tracks", true, || self.inner.album_tracks(album, page)).await
             }
         }
 
@@ -61,7 +61,7 @@ macro_rules! delegate_ports {
                 &self,
                 id: &duckify_domain::ArtistId,
             ) -> Result<duckify_domain::Artist, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.artist(id)).await
+                self.run("artist", true, || self.inner.artist(id)).await
             }
 
             async fn top_tracks(
@@ -69,7 +69,7 @@ macro_rules! delegate_ports {
                 artist: &duckify_domain::Artist,
                 page: duckify_domain::PageReq,
             ) -> Result<duckify_domain::ArtistSongs, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.top_tracks(artist, page)).await
+                self.run("top_tracks", true, || self.inner.top_tracks(artist, page)).await
             }
 
             async fn artist_albums(
@@ -79,7 +79,7 @@ macro_rules! delegate_ports {
                 page: duckify_domain::PageReq,
             ) -> Result<duckify_domain::Page<duckify_domain::Album>, duckify_domain::CatalogError>
             {
-                self.run(true, || self.inner.artist_albums(id, kind, page)).await
+                self.run("artist_albums", true, || self.inner.artist_albums(id, kind, page)).await
             }
         }
 
@@ -93,14 +93,14 @@ macro_rules! delegate_ports {
                 duckify_domain::Page<duckify_domain::Playlist>,
                 duckify_domain::CatalogError,
             > {
-                self.run(true, || self.inner.my_playlists(page)).await
+                self.run("my_playlists", true, || self.inner.my_playlists(page)).await
             }
 
             async fn playlist(
                 &self,
                 id: &duckify_domain::PlaylistId,
             ) -> Result<duckify_domain::Playlist, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.playlist(id)).await
+                self.run("playlist", true, || self.inner.playlist(id)).await
             }
 
             async fn tracks(
@@ -109,7 +109,7 @@ macro_rules! delegate_ports {
                 page: duckify_domain::PageReq,
             ) -> Result<duckify_domain::Page<duckify_domain::Track>, duckify_domain::CatalogError>
             {
-                self.run(true, || {
+                self.run("playlist_tracks", true, || {
                     duckify_domain::ports::PlaylistReader::tracks(&self.inner, id, page)
                 })
                 .await
@@ -121,7 +121,7 @@ macro_rules! delegate_ports {
                 offset: u32,
                 count: u32,
             ) -> Result<Vec<Option<duckify_domain::TrackId>>, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.places(id, offset, count))
+                self.run("places", true, || self.inner.places(id, offset, count))
                     .await
             }
 
@@ -129,7 +129,7 @@ macro_rules! delegate_ports {
                 &self,
                 id: &duckify_domain::PlaylistId,
             ) -> Result<Option<String>, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.snapshot(id)).await
+                self.run("snapshot", true, || self.inner.snapshot(id)).await
             }
         }
 
@@ -141,7 +141,7 @@ macro_rules! delegate_ports {
                 &self,
                 name: &str,
             ) -> Result<duckify_domain::Playlist, duckify_domain::CatalogError> {
-                self.run(false, || self.inner.create(name)).await
+                self.run("create", false, || self.inner.create(name)).await
             }
 
             /// Dodavanje nije idempotentno (ponavljanje bi dodalo duplikate).
@@ -150,7 +150,7 @@ macro_rules! delegate_ports {
                 id: &duckify_domain::PlaylistId,
                 tracks: &[duckify_domain::TrackId],
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run(false, || self.inner.add(id, tracks)).await
+                self.run("add", false, || self.inner.add(id, tracks)).await
             }
 
             /// Not idempotent, like `add`.
@@ -160,7 +160,7 @@ macro_rules! delegate_ports {
                 at: u32,
                 tracks: &[duckify_domain::TrackId],
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run(false, || self.inner.insert(id, at, tracks)).await
+                self.run("insert", false, || self.inner.insert(id, at, tracks)).await
             }
 
             async fn remove(
@@ -168,7 +168,7 @@ macro_rules! delegate_ports {
                 id: &duckify_domain::PlaylistId,
                 tracks: &[duckify_domain::TrackId],
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run(true, || self.inner.remove(id, tracks)).await
+                self.run("remove", true, || self.inner.remove(id, tracks)).await
             }
 
             /// Not idempotent: other songs stand at those places afterwards.
@@ -178,7 +178,7 @@ macro_rules! delegate_ports {
                 places: &[u32],
                 snapshot: &str,
             ) -> Result<Option<String>, duckify_domain::CatalogError> {
-                self.run(false, || self.inner.remove_places(id, places, snapshot))
+                self.run("remove_places", false, || self.inner.remove_places(id, places, snapshot))
                     .await
             }
 
@@ -187,7 +187,7 @@ macro_rules! delegate_ports {
                 id: &duckify_domain::PlaylistId,
                 name: &str,
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run(true, || self.inner.rename(id, name)).await
+                self.run("rename", true, || self.inner.rename(id, name)).await
             }
 
             /// Not idempotent: a repeated move would take the song now at that place.
@@ -198,7 +198,7 @@ macro_rules! delegate_ports {
                 before: u32,
                 snapshot: Option<&str>,
             ) -> Result<Option<String>, duckify_domain::CatalogError> {
-                self.run(false, || self.inner.reorder(id, from, before, snapshot))
+                self.run("reorder", false, || self.inner.reorder(id, from, before, snapshot))
                     .await
             }
 
@@ -206,7 +206,7 @@ macro_rules! delegate_ports {
                 &self,
                 id: &duckify_domain::PlaylistId,
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run(true, || self.inner.unfollow(id)).await
+                self.run("unfollow", true, || self.inner.unfollow(id)).await
             }
         }
 
@@ -216,7 +216,7 @@ macro_rules! delegate_ports {
                 page: duckify_domain::PageReq,
             ) -> Result<duckify_domain::Page<duckify_domain::Artist>, duckify_domain::CatalogError>
             {
-                self.run(true, || self.inner.my_top_artists(page)).await
+                self.run("my_top_artists", true, || self.inner.my_top_artists(page)).await
             }
 
             async fn my_top_songs(
@@ -224,7 +224,7 @@ macro_rules! delegate_ports {
                 page: duckify_domain::PageReq,
             ) -> Result<duckify_domain::Page<duckify_domain::Track>, duckify_domain::CatalogError>
             {
-                self.run(true, || self.inner.my_top_songs(page)).await
+                self.run("my_top_songs", true, || self.inner.my_top_songs(page)).await
             }
         }
 
@@ -234,7 +234,7 @@ macro_rules! delegate_ports {
                 page: duckify_domain::PageReq,
             ) -> Result<duckify_domain::Page<duckify_domain::Album>, duckify_domain::CatalogError>
             {
-                self.run(true, || self.inner.saved_albums(page)).await
+                self.run("saved_albums", true, || self.inner.saved_albums(page)).await
             }
 
             async fn set_album_saved(
@@ -242,7 +242,7 @@ macro_rules! delegate_ports {
                 id: &duckify_domain::AlbumId,
                 saved: bool,
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run(true, || self.inner.set_album_saved(id, saved))
+                self.run("set_album_saved", true, || self.inner.set_album_saved(id, saved))
                     .await
             }
 
@@ -250,7 +250,7 @@ macro_rules! delegate_ports {
                 &self,
                 after: Option<&duckify_domain::ArtistId>,
             ) -> Result<duckify_domain::ports::FollowedArtists, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.followed_artists(after)).await
+                self.run("followed_artists", true, || self.inner.followed_artists(after)).await
             }
 
             async fn set_followed(
@@ -258,7 +258,7 @@ macro_rules! delegate_ports {
                 id: &duckify_domain::ArtistId,
                 followed: bool,
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run(true, || self.inner.set_followed(id, followed))
+                self.run("set_followed", true, || self.inner.set_followed(id, followed))
                     .await
             }
         }
@@ -269,28 +269,28 @@ macro_rules! delegate_ports {
                 page: duckify_domain::PageReq,
             ) -> Result<duckify_domain::Page<duckify_domain::Track>, duckify_domain::CatalogError>
             {
-                self.run(true, || self.inner.saved(page)).await
+                self.run("saved", true, || self.inner.saved(page)).await
             }
 
             async fn save(
                 &self,
                 ids: &[duckify_domain::TrackId],
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run(true, || self.inner.save(ids)).await
+                self.run("save", true, || self.inner.save(ids)).await
             }
 
             async fn unsave(
                 &self,
                 ids: &[duckify_domain::TrackId],
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run(true, || self.inner.unsave(ids)).await
+                self.run("unsave", true, || self.inner.unsave(ids)).await
             }
 
             async fn contains(
                 &self,
                 ids: &[duckify_domain::TrackId],
             ) -> Result<Vec<bool>, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.contains(ids)).await
+                self.run("contains", true, || self.inner.contains(ids)).await
             }
         }
 
@@ -300,7 +300,7 @@ macro_rules! delegate_ports {
             async fn devices(
                 &self,
             ) -> Result<Vec<duckify_domain::ConnectDevice>, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.devices()).await
+                self.run("devices", true, || self.inner.devices()).await
             }
 
             async fn play_on(
@@ -309,7 +309,7 @@ macro_rules! delegate_ports {
                 tracks: &[duckify_domain::TrackId],
                 position: std::time::Duration,
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run(true, || self.inner.play_on(device_id, tracks, position))
+                self.run("play_on", true, || self.inner.play_on(device_id, tracks, position))
                     .await
             }
 
@@ -317,7 +317,7 @@ macro_rules! delegate_ports {
                 &self,
                 command: &duckify_domain::ports::ConnectCommand,
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run(command.is_idempotent(), || self.inner.control(command))
+                self.run("control", command.is_idempotent(), || self.inner.control(command))
                     .await
             }
         }

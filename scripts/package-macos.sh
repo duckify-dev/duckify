@@ -24,6 +24,9 @@ fi
 
 cp "$root/packaging/macos/Info.plist" "$bundle/Contents/Info.plist"
 cp "$root/packaging/icons/Duckify.icns" "$bundle/Contents/Resources/Duckify.icns"
+# Before signing, so the signature covers them too.
+cp "$root/LICENSE" "$bundle/Contents/Resources/LICENSE.txt"
+"$root/scripts/third-party-notices.py" "$bundle/Contents/Resources/THIRD-PARTY-NOTICES.txt"
 chmod +x "$bundle/Contents/MacOS/Duckify"
 
 # Signing. With MACOS_SIGN_P12 (base64 .p12 from scripts/make-signing-cert.sh) and

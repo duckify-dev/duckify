@@ -3,7 +3,7 @@
 use super::action::Action;
 use super::state::*;
 use duckify_domain::ports::ConnectCommand;
-use duckify_domain::{CatalogError, SourceError, Track, TrackId};
+use duckify_domain::{CatalogError, Page, SearchResults, SourceError, Track, TrackId};
 use duckify_player::{Elsewhere, PlaybackError, PlayerEvent, PlayerState};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -51,6 +51,8 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.search.query = query;
             state.search.loading = true;
             state.search.error = None;
+            state.search.opens = None;
+            state.search.link_problem = None;
         }
         Action::SearchFinished { query, result } => {
             // Rezultat za stari upit se odbacuje.
@@ -67,6 +69,26 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 Err(e) => {
                     state.search.error = Some(e.to_string());
                     failed_load(state, &e);
+                }
+            }
+        }
+        Action::LinkFollowed { query, result } => {
+            if query != state.search.query {
+                return;
+            }
+            state.search.loading = false;
+            match result {
+                Ok(found) => {
+                    let results = only(found.clone());
+                    remember_tracks(state, results.tracks.items.iter().cloned());
+                    state.search.results = Some(results);
+                    // A song has no page of its own: it is there to be played.
+                    let page = !matches!(found, RecentSearch::Track(_));
+                    state.search.opens = page.then_some(found);
+                }
+                Err(problem) => {
+                    state.search.results = None;
+                    state.search.link_problem = Some(problem);
                 }
             }
         }
@@ -412,6 +434,27 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
     }
 }
 
+/// Search results with nothing else in them.
+fn only(found: RecentSearch) -> SearchResults {
+    fn page<T>(item: T) -> Page<T> {
+        Page {
+            items: vec![item],
+            offset: 0,
+            limit: 1,
+            total: 1,
+        }
+    }
+    let mut results = SearchResults::default();
+    match found {
+        RecentSearch::Query(_) => {}
+        RecentSearch::Track(t) => results.tracks = page(*t),
+        RecentSearch::Album(a) => results.albums = page(a),
+        RecentSearch::Artist(a) => results.artists = page(a),
+        RecentSearch::Playlist(p) => results.playlists = page(p),
+    }
+    results
+}
+
 /// The user did not do anything that failed. That there is no API key yet is on screen
 /// all the time, so it is not said again for every list.
 fn failed_load(state: &mut AppState, e: &CatalogError) {
@@ -494,7 +537,7 @@ fn push_notice(state: &mut AppState, text: String) {
 mod tests {
     use super::*;
     use duckify_domain::testing::fake_track;
-    use duckify_domain::{AudioQuality, CatalogError, Page, SearchResults};
+    use duckify_domain::AudioQuality;
 
     #[test]
     fn stale_search_results_are_dropped() {

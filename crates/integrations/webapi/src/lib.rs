@@ -19,7 +19,9 @@ mod client;
 pub mod decorators;
 pub mod http;
 mod mapping;
+mod short_links;
 
 pub use client::{WebApiCatalog, DEFAULT_BASE_URL};
 pub use decorators::{CacheConfig, Cached, RateLimitConfig, RateLimited, RetryPolicy, Retrying};
 pub use http::{HttpRequest, HttpResponse, HttpTransport, Method, ReqwestTransport};
+pub use short_links::SpotifyShortLinks;

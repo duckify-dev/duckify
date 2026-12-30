@@ -8,11 +8,15 @@
 //! (ne samo onaj koji je dobio 429), pa se zahtev ponovi. Ako servis traži
 //! čekanje duže od `max_wait`, greška se odmah vraća pozivaocu, a novi zahtevi
 //! do isteka blokade ne idu na mrežu.
+//!
+//! A used up quota (`QuotaExceeded`) is about one kind of request: only that one is held
+//! back, and it is not repeated.
 
 use super::delegate_ports;
 use duckify_domain::CatalogError;
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -46,6 +50,8 @@ pub struct RateLimited<T> {
     inner: T,
     config: RateLimitConfig,
     blocked_until: Mutex<Option<Instant>>,
+    /// Operations whose quota is used up, and until when.
+    used_up: Mutex<HashMap<&'static str, Instant>>,
     bucket: Mutex<Bucket>,
 }
 
@@ -65,6 +71,7 @@ impl<T> RateLimited<T> {
             inner,
             config,
             blocked_until: Mutex::new(None),
+            used_up: Mutex::default(),
             bucket: Mutex::new(Bucket {
                 tokens: config.burst,
                 last: Instant::now(),
@@ -74,6 +81,23 @@ impl<T> RateLimited<T> {
 
     pub fn inner(&self) -> &T {
         &self.inner
+    }
+
+    /// Another API key is in use: Spotify's blocks were about the previous one.
+    pub fn lift_blocks(&self) {
+        *self.blocked_until.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.quotas().clear();
+    }
+
+    fn quotas(&self) -> MutexGuard<'_, HashMap<&'static str, Instant>> {
+        self.used_up.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Time until `name` has a quota again.
+    fn quota_wait(&self, name: &str) -> Option<Duration> {
+        let until = *self.quotas().get(name)?;
+        let left = until.checked_duration_since(Instant::now())?;
+        (!left.is_zero()).then_some(left)
     }
 
     /// Preostalo vreme blokade, ako postoji.
@@ -114,14 +138,25 @@ impl<T> RateLimited<T> {
         }
     }
 
-    async fn run<R, F, Fut>(&self, _idempotent: bool, f: F) -> Result<R, CatalogError>
+    async fn run<R, F, Fut>(
+        &self,
+        name: &'static str,
+        _idempotent: bool,
+        f: F,
+    ) -> Result<R, CatalogError>
     where
         F: Fn() -> Fut,
         Fut: Future<Output = Result<R, CatalogError>>,
     {
         // 429 znači da zahtev nije obrađen, pa je ponavljanje bezbedno i za izmene.
         let mut retries = 0;
+        let mut allowed = false;
         loop {
+            if let Some(left) = self.quota_wait(name) {
+                return Err(CatalogError::QuotaExceeded {
+                    retry_after: Some(left),
+                });
+            }
             if let Some(left) = self.remaining() {
                 if left > self.config.max_wait {
                     return Err(CatalogError::RateLimited {
@@ -129,8 +164,15 @@ impl<T> RateLimited<T> {
                     });
                 }
                 tokio::time::sleep(left).await;
+                continue;
             }
-            self.acquire().await;
+            if !allowed {
+                // Spotify may block everything while this one waits for its turn.
+                self.acquire().await;
+                allowed = true;
+                continue;
+            }
+            allowed = false;
             match f().await {
                 Err(CatalogError::RateLimited { retry_after }) => {
                     let wait = retry_after.unwrap_or(self.config.default_wait);
@@ -140,6 +182,13 @@ impl<T> RateLimited<T> {
                     }
                     tracing::warn!(?wait, "web api: 429, waiting");
                     retries += 1;
+                }
+                Err(CatalogError::QuotaExceeded { retry_after }) => {
+                    tracing::warn!(name, ?retry_after, "web api: quota used up");
+                    if let Some(wait) = retry_after {
+                        self.quotas().insert(name, Instant::now() + wait);
+                    }
+                    return Err(CatalogError::QuotaExceeded { retry_after });
                 }
                 r => return r,
             }
