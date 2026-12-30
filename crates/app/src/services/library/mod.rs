@@ -357,11 +357,8 @@ where
             // The list on screen is from an earlier load: refresh it once Spotify allows.
             Err(e) if self.playlists.is_some() => {
                 let wait = match e {
-                    CatalogError::RateLimited {
-                        retry_after: Some(d),
-                    } => d.max(PLAYLISTS_RETRY),
                     CatalogError::Unauthorized | CatalogError::NeedsApiKey => return,
-                    _ => PLAYLISTS_RETRY,
+                    _ => e.retry_after().unwrap_or_default().max(PLAYLISTS_RETRY),
                 };
                 tracing::warn!(error = %e, ?wait, "playlists not refreshed, showing the saved list");
                 self.playlists_again = Some(tokio::time::Instant::now() + wait);
