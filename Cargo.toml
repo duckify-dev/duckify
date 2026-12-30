@@ -12,6 +12,7 @@ members = [
     "crates/integrations/storage",
     "crates/integrations/images",
     "crates/integrations/lyrics",
+    "crates/integrations/listenbrainz",
     "crates/integrations/net",
     "crates/integrations/update",
     "crates/integrations/autostart",
@@ -44,6 +45,7 @@ duckify-media-keys = { path = "crates/integrations/media-keys" }
 duckify-storage = { path = "crates/integrations/storage" }
 duckify-images = { path = "crates/integrations/images" }
 duckify-lyrics = { path = "crates/integrations/lyrics" }
+duckify-listenbrainz = { path = "crates/integrations/listenbrainz" }
 duckify-net = { path = "crates/integrations/net" }
 duckify-autostart = { path = "crates/integrations/autostart" }
 duckify-share = { path = "crates/integrations/share" }

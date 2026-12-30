@@ -13,6 +13,7 @@ mod direct_output;
 mod handover;
 #[cfg(target_os = "windows")]
 mod instance;
+mod listenbrainz;
 mod logging;
 mod media;
 #[cfg(target_os = "macos")]
