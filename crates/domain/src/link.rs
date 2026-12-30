@@ -8,12 +8,12 @@ const ID_CHARS: usize = 22;
 /// What a link leads to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpotifyLink {
+    /// A song, or an episode of a podcast.
     Track(TrackId),
+    /// An album, or a podcast.
     Album(AlbumId),
     Artist(ArtistId),
     Playlist(PlaylistId),
-    /// A podcast or one of its episodes.
-    Podcast,
     /// A short link from the phone app. Only Spotify knows where it leads.
     Short(String),
     /// Some other page of Spotify, or a link that is cut off.
@@ -65,7 +65,8 @@ impl SpotifyLink {
             (Some("album"), Some(id)) => Self::Album(id.into()),
             (Some("artist"), Some(id)) => Self::Artist(id.into()),
             (Some("playlist"), Some(id)) => Self::Playlist(id.into()),
-            (Some("episode" | "show"), Some(_)) => Self::Podcast,
+            (Some("episode"), Some(id)) => Self::Track(TrackId::episode(id)),
+            (Some("show"), Some(id)) => Self::Album(AlbumId::show(id)),
             _ => Self::Other,
         }
     }
@@ -129,8 +130,11 @@ mod tests {
                 "https://open.spotify.com/user/some.one/playlist/ID?si=x",
                 SpotifyLink::Playlist(ID.into()),
             ),
-            ("https://open.spotify.com/episode/ID", SpotifyLink::Podcast),
-            ("spotify:show:ID", SpotifyLink::Podcast),
+            (
+                "https://open.spotify.com/episode/ID?si=x",
+                SpotifyLink::Track(TrackId::episode(ID)),
+            ),
+            ("spotify:show:ID", SpotifyLink::Album(AlbumId::show(ID))),
             (
                 "https://spotify.link/hRkBrwub9xb?_p=x",
                 SpotifyLink::Short("https://spotify.link/hRkBrwub9xb".into()),

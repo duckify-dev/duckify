@@ -255,8 +255,15 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> im
         return col.child(message(t, msg));
     }
     if !vm.rows.is_empty() {
+        // Only a link finds an episode, and nothing else with it.
+        let episode = vm.tracks.iter().all(|t| t.id.is_episode());
+        let label = if episode {
+            "search.episode"
+        } else {
+            "search.tracks"
+        };
         col = col
-            .child(section_label(t, duckify_i18n::t("search.tracks")))
+            .child(section_label(t, duckify_i18n::t(label)))
             .child(track_list::rows(
                 "search",
                 &vm.rows,

@@ -137,7 +137,6 @@ where
             SpotifyLink::Album(id) => RecentSearch::Album(c.album(&id).await?.album),
             SpotifyLink::Artist(id) => RecentSearch::Artist(c.artist(&id).await?),
             SpotifyLink::Playlist(id) => self.playlist(id).await?,
-            SpotifyLink::Podcast => return Err(LinkProblem::Podcast.into()),
             SpotifyLink::Short(_) | SpotifyLink::Other => {
                 return Err(LinkProblem::Unsupported.into())
             }

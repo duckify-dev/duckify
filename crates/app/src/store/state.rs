@@ -251,7 +251,6 @@ pub enum LinkProblem {
     Missing,
     /// One of Spotify's own playlists: the Web API does not give them.
     SpotifysPlaylist,
-    Podcast,
     /// Not a page that Duckify has.
     Unsupported,
 }

@@ -144,7 +144,6 @@ impl SearchVm {
             let text = match problem {
                 LinkProblem::Missing => "search.link_missing",
                 LinkProblem::SpotifysPlaylist => "search.link_spotifys_playlist",
-                LinkProblem::Podcast => "search.link_podcast",
                 LinkProblem::Unsupported => "search.link_unsupported",
             };
             return Some(duckify_i18n::t(text));
@@ -205,10 +204,10 @@ mod tests {
     #[test]
     fn a_link_that_does_not_open_says_why() {
         let mut s = AppState::default();
-        s.search.query = "https://open.spotify.com/show/x".into();
-        s.search.link_problem = Some(LinkProblem::Podcast);
+        s.search.query = "https://open.spotify.com/genre/x".into();
+        s.search.link_problem = Some(LinkProblem::Unsupported);
         let vm = SearchVm::from_state(&s, &HashSet::new());
-        let text = duckify_i18n::t("search.link_podcast");
+        let text = duckify_i18n::t("search.link_unsupported");
         assert_eq!(vm.empty_message(), Some(text));
     }
 
