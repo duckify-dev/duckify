@@ -4,10 +4,12 @@
 //! take a minute, and lists must still open meanwhile. The order stays the one they
 //! were asked for, so a move or an undo never runs into a removal under way.
 
+use super::cache::ListCache;
+use super::duplicates::{already_there, remove_copies, CopiesError, There};
 use super::order::{Move, Moved, Mover};
 use super::undo::{restore, Before, Removal};
 use duckify_domain::ports::{PlaylistReader, PlaylistWriter, SavedTracks};
-use duckify_domain::{CatalogError, Playlist, PlaylistId, TrackId};
+use duckify_domain::{CatalogError, Playlist, PlaylistId, Track, TrackId};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -27,6 +29,9 @@ pub(super) enum Edit {
     Add {
         playlist: PlaylistId,
         tracks: Vec<TrackId>,
+        /// Ask first if some are there already; with those of them whose names are
+        /// known. `None` = the user wants them there anyway.
+        ask: Option<Vec<Track>>,
     },
     Create {
         name: String,
@@ -37,6 +42,12 @@ pub(super) enum Edit {
         tracks: Vec<TrackId>,
         /// The list as it was when the user asked for this.
         before: Option<Before>,
+    },
+    /// Only what stands at these places, rising.
+    RemovePlaces {
+        playlist: PlaylistId,
+        before: Before,
+        places: Vec<usize>,
     },
     Delete(PlaylistId),
     Rename {
@@ -56,6 +67,12 @@ pub(super) enum Edited {
     /// The removal, after an error only with what is still missing.
     Restored(Removal, Saved),
     Added(PlaylistId, Saved),
+    /// None of the songs was added, because some are there already.
+    AlreadyThere {
+        playlist: PlaylistId,
+        tracks: Vec<TrackId>,
+        there: There,
+    },
     Created(Playlist),
     /// The new playlist has its songs, or it was not made at all.
     CreateDone {
@@ -69,6 +86,13 @@ pub(super) enum Edited {
         gone: Vec<TrackId>,
         before: Option<Before>,
         result: Saved,
+    },
+    PlacesRemoved {
+        playlist: PlaylistId,
+        before: Before,
+        /// Those that are really gone.
+        gone: Vec<usize>,
+        result: Result<(), CopiesError>,
     },
     Deleted(PlaylistId, Saved),
     Renamed {
@@ -93,7 +117,7 @@ pub(super) struct Editor {
 }
 
 impl Editor {
-    pub fn start<C>(catalog: Arc<C>) -> Self
+    pub fn start<C>(catalog: Arc<C>, cache: ListCache) -> Self
     where
         C: PlaylistReader + PlaylistWriter + SavedTracks + 'static,
     {
@@ -102,6 +126,7 @@ impl Editor {
         let worker = Worker {
             mover: Mover::default(),
             catalog,
+            cache,
             done: sender,
         };
         Self {
@@ -129,6 +154,7 @@ impl Drop for Editor {
 
 struct Worker<C> {
     catalog: Arc<C>,
+    cache: ListCache,
     mover: Mover,
     done: mpsc::UnboundedSender<Edited>,
 }
@@ -157,7 +183,22 @@ impl<C: PlaylistReader + PlaylistWriter + SavedTracks> Worker<C> {
                 let result = restore(&*self.catalog, &mut removal).await;
                 Edited::Restored(removal, result)
             }
-            Edit::Add { playlist, tracks } => {
+            Edit::Add {
+                playlist,
+                tracks,
+                ask,
+            } => {
+                if let Some(known) = ask {
+                    let (catalog, cache) = (&*self.catalog, &self.cache);
+                    let there = already_there(catalog, cache, &playlist, &tracks, &known);
+                    if let Some(there) = there.await {
+                        return Edited::AlreadyThere {
+                            playlist,
+                            tracks,
+                            there,
+                        };
+                    }
+                }
                 let result = self.add(&playlist, &tracks).await;
                 Edited::Added(playlist, result)
             }
@@ -191,6 +232,20 @@ impl<C: PlaylistReader + PlaylistWriter + SavedTracks> Worker<C> {
                     playlist,
                     gone: tracks,
                     before,
+                    result,
+                }
+            }
+            Edit::RemovePlaces {
+                playlist,
+                before,
+                places: mut gone,
+            } => {
+                let removed = remove_copies(&*self.catalog, &playlist, &before, &mut gone);
+                let result = removed.await;
+                Edited::PlacesRemoved {
+                    playlist,
+                    before,
+                    gone,
                     result,
                 }
             }

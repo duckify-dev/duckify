@@ -121,6 +121,10 @@ fn swap(app: &Path, new: &Path, old: &Path) -> Result<(), UpdateError> {
 #[cfg(windows)]
 const OLD_EXE: &str = "Duckify.old.exe";
 
+/// Next to the program, in the package and where it is installed.
+#[cfg(windows)]
+const LICENSES: [&str; 2] = ["Duckify-LICENSE.txt", "Duckify-THIRD-PARTY-NOTICES.txt"];
+
 /// A running program cannot be overwritten on Windows, but it can be renamed.
 #[cfg(windows)]
 pub(crate) fn install(zip: &Path, _dir: &Path, version: &str) -> Result<(), UpdateError> {
@@ -130,21 +134,26 @@ pub(crate) fn install(zip: &Path, _dir: &Path, version: &str) -> Result<(), Upda
         exe.with_file_name(OLD_EXE),
     );
     let _ = std::fs::remove_file(&old);
-    let result = unzip(zip, &new).and_then(|()| swap(&exe, &new, &old));
+    let result = unzip(zip, "Duckify.exe", &new).and_then(|()| swap(&exe, &new, &old));
     let _ = std::fs::remove_file(&new);
     result?;
+    for name in LICENSES {
+        if let Err(e) = unzip(zip, name, &exe.with_file_name(name)) {
+            tracing::warn!(error = %e, name, "the license file was not updated");
+        }
+    }
     if let Err(e) = crate::registry::set_version(&exe, version) {
         tracing::warn!(error = %e, "Windows' list of apps shows the old version");
     }
     Ok(())
 }
 
-/// Takes the program out of the package; there is nothing else in it.
+/// Takes one file out of the package.
 #[cfg(any(windows, test))]
-fn unzip(package: &Path, to: &Path) -> Result<(), UpdateError> {
+fn unzip(package: &Path, name: &str, to: &Path) -> Result<(), UpdateError> {
     let failed = |e: zip::result::ZipError| UpdateError::Install(e.to_string());
     let mut archive = zip::ZipArchive::new(std::fs::File::open(package)?).map_err(failed)?;
-    let mut entry = archive.by_name("Duckify.exe").map_err(failed)?;
+    let mut entry = archive.by_name(name).map_err(failed)?;
     let mut file = std::fs::File::create(to)?;
     std::io::copy(&mut entry, &mut file)?;
     Ok(file.sync_all()?)
@@ -208,10 +217,10 @@ mod tests {
             zip.finish().unwrap();
         };
         pack("Duckify.exe");
-        unzip(&package, &exe).unwrap();
+        unzip(&package, "Duckify.exe", &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"program");
         pack("other.exe");
-        assert!(unzip(&package, &exe).is_err());
+        assert!(unzip(&package, "Duckify.exe", &exe).is_err());
     }
 
     #[test]

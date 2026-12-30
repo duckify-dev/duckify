@@ -9,6 +9,7 @@ on:
       - .github/workflows/desktop-release.yml
       - .github/workflows/windows-*.yml
       - packaging/windows/**
+      - scripts/third-party-notices.py
 
 permissions:
   contents: read
@@ -61,6 +62,16 @@ jobs:
           $p.WaitForExit()
           Get-Content setup.log
           if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode)" }
+
+      - name: Check the licenses
+        run: |
+          Expand-Archive (Get-ChildItem assets -Filter *.zip).FullName unpacked
+          foreach ($folder in 'unpacked', "$env:LOCALAPPDATA\Programs\Duckify") {
+            Get-ChildItem $folder | Format-Table Name, Length
+            foreach ($name in 'Duckify-LICENSE.txt', 'Duckify-THIRD-PARTY-NOTICES.txt') {
+              if ((Get-Item "$folder\$name").Length -lt 10000) { throw "$name is too short" }
+            }
+          }
 
       - name: Check what the program was built for
         env:
@@ -130,7 +141,7 @@ jobs:
           $p = Start-Process "$folder\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru
           $p.WaitForExit()
           Start-Sleep 5
-          if (Test-Path "$folder\Duckify.exe") { throw 'Duckify.exe is still there' }
+          if (Test-Path "$folder\Duckify*") { throw 'Some of the files are still there' }
 
   updater:
     name: Updater tests on ${{ matrix.runner }}

@@ -18,7 +18,9 @@ use duckify_storage::{
     RedbStore,
 };
 use duckify_theme::AppearanceMode;
-use duckify_webapi::{Cached, RateLimited, ReqwestTransport, Retrying, WebApiCatalog};
+use duckify_webapi::{
+    Cached, RateLimited, ReqwestTransport, Retrying, SpotifyShortLinks, WebApiCatalog,
+};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
@@ -286,18 +288,23 @@ pub fn build(
     };
     let spotify = duckify_librespot::connect(ls_cfg, secrets)?;
     let auth = Arc::new(spotify.auth);
+    let short_links = SpotifyShortLinks::through(proxy.for_requests()?)?;
     let http = ReqwestTransport::through(proxy.for_requests()?)?;
     let catalog = WebApiCatalog::with_transport(auth.clone(), http);
     let catalog = Cached::new(RateLimited::new(Retrying::new(catalog)));
     let catalog = Arc::new(catalog);
-    let account_cache = catalog.clone();
+    let (account_cache, limits) = (catalog.clone(), catalog.clone());
     let mut builder = App::builder(spotify.source, output, catalog, auth)
         .player_config(player)
         .recommendations(Arc::new(spotify.recommendations))
         .personal_playlists(Arc::new(spotify.personal))
         .artist_profiles(Arc::new(spotify.profiles))
+        .short_links(Arc::new(short_links))
         .clear_api_cache(Arc::new(move || account_cache.clear()))
-        .keep_api_key(Arc::new(settings::save_api_key));
+        .keep_api_key(Arc::new(move |id: &str| {
+            limits.inner().lift_blocks();
+            settings::save_api_key(id);
+        }));
     // Keš na disku: liste za trenutni prikaz i sesija plejera (bez tajni).
     if let Some(p) = &paths {
         match RedbStore::open(p.cache_file()) {

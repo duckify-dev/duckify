@@ -68,6 +68,7 @@ icons! {
     Pencil => "pencil", r#"<path d="M4 20l1-4.5L15.5 5a2 2 0 0 1 3 3L8 18.5z" fill="none" stroke="black" stroke-width="1.8" stroke-linejoin="round"/>"#;
     Share => "share", r#"<circle cx="18" cy="5" r="2.8" fill="none" stroke="black" stroke-width="1.8"/><circle cx="6" cy="12" r="2.8" fill="none" stroke="black" stroke-width="1.8"/><circle cx="18" cy="19" r="2.8" fill="none" stroke="black" stroke-width="1.8"/><path d="M8.5 13.5l7 4M15.5 6.5l-7 4" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
     Link => "link", r#"<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3A4.5 4.5 0 0 0 13 4.6l-1.2 1.2M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    Copies => "copies", r#"<rect x="8.5" y="8.5" width="12" height="12" rx="2" fill="none" stroke="black" stroke-width="1.8"/><path d="M15.5 5.5v-.5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v9A1.5 1.5 0 0 0 5 15.5h.5" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
     Plus => "plus", r#"<path d="M12 5v14M5 12h14" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
     More => "more", r#"<circle cx="5" cy="12" r="1.8" fill="black"/><circle cx="12" cy="12" r="1.8" fill="black"/><circle cx="19" cy="12" r="1.8" fill="black"/>"#;
     Warning => "warning", r#"<path fill-rule="evenodd" d="M10.3 4.2a2 2 0 0 1 3.4 0l8.3 14.3a2 2 0 0 1-1.7 3H3.7a2 2 0 0 1-1.7-3zM11 9h2v6h-2zM12 16.7a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z" fill="black"/>"#;

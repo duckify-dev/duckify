@@ -2335,3 +2335,148 @@ async fn a_key_that_works_is_kept_and_one_that_does_not_changes_nothing() {
     until(&h, |s| s.session == SessionStatus::LoggedOut).await;
     assert_eq!(h.state().api_key, Default::default());
 }
+
+fn remove_places(h: &AppHandle, places: &[usize]) {
+    let seen = h.state().library.open.unwrap().tracks;
+    h.remove_places("p".into(), seen, places.to_vec());
+}
+
+async fn told(h: &AppHandle, key: &str) {
+    let text = duckify_i18n::t(key);
+    until(h, |s| s.notices.iter().any(|n| n.text == text)).await;
+}
+
+#[tokio::test]
+async fn a_duplicate_goes_and_the_other_copy_stays() {
+    let ids = ["e1", "a", "x", "e2", "b", "x", "a", "x"];
+    let (c, app) = open_editable(&ids).await;
+    let h = &app.handle();
+    // The songs are a x b x a x.
+    remove_places(h, &[5, 3]);
+    until(h, |s| shown(s) == ["a", "x", "b", "a"]).await;
+    on_server(&c, &["e1", "a", "x", "e2", "b", "a"]).await;
+    let (text, undo) = undo_offered(h).await;
+    assert_eq!(text, duckify_i18n::tn("notice.duplicates_removed", 2));
+    assert_eq!(h.state().library.open.unwrap().total, 6);
+    h.undo_removal(undo);
+    on_server(&c, &ids).await;
+    until(h, |s| shown(s) == ["a", "x", "b", "x", "a", "x"]).await;
+}
+
+#[tokio::test]
+async fn many_duplicates_go_in_parts() {
+    let ids: Vec<String> = (0..260).map(|i| format!("t{}", i % 20)).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let (c, app) = open_editable(&ids).await;
+    let h = &app.handle();
+    h.load_whole(ListSource::Playlist("p".into()));
+    until(h, |s| s.library.open.as_ref().unwrap().complete).await;
+    remove_places(h, &(20..260).collect::<Vec<_>>());
+    on_server(&c, &ids[..20]).await;
+    until(h, |s| shown(s) == ids[..20]).await;
+}
+
+#[tokio::test]
+async fn duplicates_stay_when_the_playlist_is_not_the_one_seen() {
+    use duckify_domain::ports::PlaylistWriter;
+    // Changed elsewhere: the places are those of other songs now.
+    let (c, app) = open_editable(&["a", "x", "b", "x"]).await;
+    let h = &app.handle();
+    c.insert(&"p".into(), 0, &["b".into()]).await.unwrap();
+    remove_places(h, &[3]);
+    told(h, "notice.duplicates_changed").await;
+    on_server(&c, &["b", "a", "x", "b", "x"]).await;
+    // The page shows the playlist as it is now.
+    until(h, |s| shown(s) == ["b", "a", "x", "b", "x"]).await;
+
+    // Something was only added at the end.
+    let (c, app) = open_editable(&["a", "x", "x"]).await;
+    let h = &app.handle();
+    c.add(&"p".into(), &["a".into()]).await.unwrap();
+    remove_places(h, &[2]);
+    told(h, "notice.duplicates_changed").await;
+    on_server(&c, &["a", "x", "x", "a"]).await;
+
+    // Not loaded to its end.
+    let ids: Vec<String> = (0..80).map(|i| format!("t{}", i % 40)).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let (c, app) = open_editable(&ids).await;
+    let h = &app.handle();
+    remove_places(h, &[45]);
+    told(h, "notice.duplicates_changed").await;
+    on_server(&c, &ids).await;
+}
+
+#[tokio::test]
+async fn refused_removal_of_duplicates_leaves_the_list() {
+    let (c, app) = open_editable(&["a", "x", "x"]).await;
+    let h = &app.handle();
+    *c.edits_fail.lock().unwrap() = Some(CatalogError::Forbidden);
+    remove_places(h, &[2]);
+    until(h, |s| !s.notices.is_empty()).await;
+    until(h, |s| shown(s) == ["a", "x", "x"]).await;
+    assert!(h.state().notices.iter().all(|n| n.undo.is_none()));
+}
+
+async fn asked(h: &AppHandle) -> duckify_app::AddQuestion {
+    let s = until(h, |s| !s.library.add_questions.is_empty()).await;
+    s.library.add_questions[0].clone()
+}
+
+#[tokio::test]
+async fn songs_that_are_there_are_added_only_if_the_user_says_so() {
+    use duckify_app::AddAnswer;
+    let (c, app) = open_editable(&["a", "b", "c", "d"]).await;
+    let h = &app.handle();
+    c.add_playlist(fake_playlist("q", "Q"), vec!["a".into(), "b".into()]);
+    let q = || c.playlist_ids(&"q".into()).unwrap();
+    let ids = |all: &[&str]| all.iter().map(|id| TrackId::new(*id)).collect::<Vec<_>>();
+
+    h.add_to_playlist("q".into(), ids(&["b", "c"]));
+    let question = asked(h).await;
+    assert_eq!(question.there, ids(&["b"]));
+    assert!(question.certain);
+    assert_eq!(q(), ids(&["a", "b"]), "nothing before the answer");
+    h.answer_add(AddAnswer::New);
+    until(h, |s| s.notices.iter().any(|n| n.brief)).await;
+    assert_eq!(q(), ids(&["a", "b", "c"]));
+
+    // What was added a moment ago is known too.
+    h.add_to_playlist("q".into(), ids(&["c"]));
+    asked(h).await;
+    h.answer_add(AddAnswer::Nothing);
+    until(h, |s| s.library.add_questions.is_empty()).await;
+    assert_eq!(q(), ids(&["a", "b", "c"]));
+
+    h.add_to_playlist("q".into(), ids(&["c", "d"]));
+    asked(h).await;
+    h.answer_add(AddAnswer::All);
+    until(h, |_| q().len() == 5).await;
+    assert_eq!(q(), ids(&["a", "b", "c", "c", "d"]));
+}
+
+#[tokio::test]
+async fn a_song_from_another_release_may_be_there() {
+    let mut c = FakeCatalog::with_tracks(vec![
+        fake_track("single", "Song", "a", "Single"),
+        fake_track("album", "Song", "a", "Album"),
+        fake_track("other", "Song", "b", "Album"),
+    ]);
+    c.saved = std::sync::Mutex::new(vec!["album".into(), "other".into()]);
+    c.add_playlist(fake_playlist("q", "Q"), vec!["single".into()]);
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        Arc::new(c),
+        Arc::new(FakeAuth::default()),
+    )
+    .build()
+    .unwrap();
+    let h = &app.handle();
+    h.open_saved_tracks();
+    until(h, |s| s.tracks.len() == 2).await;
+    h.add_to_playlist("q".into(), vec!["album".into(), "other".into()]);
+    let question = asked(h).await;
+    assert_eq!(question.there, [TrackId::new("album")]);
+    assert!(!question.certain);
+}

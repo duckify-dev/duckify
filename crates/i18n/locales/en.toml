@@ -11,9 +11,13 @@ settings = "Settings"
 [common]
 load_failed = "Couldn't load."
 
+[start]
+failed = "Duckify could not start"
+failed_log = "{error}\n\nThe log file has more details:\n{log}"
+
 [search]
 placeholder = "Songs, albums, artists"
-hint = "Type the name of a song, album, artist or podcast."
+hint = "Type the name of a song, album, artist or podcast, or paste a Spotify link."
 no_results = "No results for “{query}”."
 tracks = "Songs"
 albums_playlists = "Albums and playlists"
@@ -23,6 +27,10 @@ recent = "Recent searches"
 clear_recent = "Clear all"
 kind_song = "Song"
 kind_artist = "Artist"
+link_missing = "This link leads to something that does not exist or is private."
+link_spotifys_playlist = "Spotify does not let other apps open the playlists it makes itself."
+link_podcast = "Duckify does not play podcasts."
+link_unsupported = "Duckify cannot open this Spotify link. It opens songs, albums, artists and playlists."
 
 [date]
 months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
@@ -162,6 +170,7 @@ share = "Share…"
 copy_link = "Copy link"
 back = "Back"
 no_playlists = "No playlists of yours yet."
+find_duplicates = "Find duplicates"
 delete_playlist = "Delete playlist"
 save_to_library = "Save to Your Library"
 follow = "Follow artist"
@@ -178,6 +187,27 @@ save = "Save"
 playlist_name = "Playlist name"
 selected = "Selected: {songs}"
 remove_copies_hint = "Spotify also removes the other copies of these songs."
+
+[duplicates]
+title = "Duplicates"
+loading = "Loading the playlist…"
+none = "No song is in this playlist more than once."
+hint = "The marked songs will be removed, and one of each stays. The same song from another release is not marked, so mark it if you don't need it."
+stays = "Stays"
+goes = "Will be removed"
+maybe = "Maybe the same"
+place = "No. {n} in the playlist"
+remove = "Remove ({n})"
+close = "Close"
+already = "Already in the playlist"
+maybe_already = "Maybe already in the playlist"
+already_song = "“{song}” is already in “{name}”."
+maybe_already_song = "“{song}” is in “{name}” from another album or single."
+already_songs = "Already in “{name}”: {songs} of the {total} selected."
+add_anyway = "Add anyway"
+add_all = "Add all"
+add_new = "Add only new ones"
+do_not_add = "Don't add"
 
 [menu.remove_songs]
 one = "Remove {n} song from this playlist?"
@@ -478,6 +508,12 @@ undo = "Undo"
 songs_back = "Put back in {name}"
 not_all_back = "Not everything could be put back. Files from your computer, and copies further down a playlist that wasn't fully loaded, have to be added again by hand."
 action_undo_removal = "Putting the songs back"
+
+duplicates_changed = "The playlist has changed meanwhile, so the duplicates were not removed. Look for them again."
+
+[notice.duplicates_removed]
+one = "Removed {n} duplicate"
+other = "Removed {n} duplicates"
 
 [notice.songs_removed]
 one = "Removed {n} song"

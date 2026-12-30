@@ -292,11 +292,10 @@ pub(super) async fn fetch_page(ctx: &PageCtx, gen: u64, req: PageReq, fetch: &Pa
                 tracing::warn!(error = %e, offset = req.offset, "list page failed");
                 cur.failed_at = Some(std::time::Instant::now());
                 cur.fails += 1;
-                let asked = match e {
-                    CatalogError::RateLimited { retry_after } => *retry_after,
-                    _ => None,
-                };
-                if cur.rest == Rest::Wanted && !first {
+                let asked = e.retry_after();
+                // Asking for a playlist that is gone or not allowed would never end.
+                let may_pass = e.is_retryable() || asked.is_some();
+                if cur.rest == Rest::Wanted && !first && may_pass {
                     cur.loading = true;
                     after = After::Failed(asked);
                 } else if asked.is_some_and(|d| d > WHOLE_RETRY_MAX) {
@@ -411,6 +410,23 @@ mod tests {
             cursor: Arc::new(Mutex::new(Some(c))),
             catalog_liked: Arc::new(|_| {}),
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wanted_list_stops_at_an_error_that_stays() {
+        let mut c = cursor(&cached(50, 50, 80));
+        c.rest = Rest::Wanted;
+        let (gen, next) = (c.gen, c.next.unwrap());
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let fetch: PageFetch = Arc::new(move |_| {
+            count.fetch_add(1, Relaxed);
+            Box::pin(async { Err(CatalogError::NotFound) })
+        });
+        let ctx = ctx(c);
+        fetch_pages(ctx.clone(), gen, After::Page(next), fetch).await;
+        assert_eq!(asked.load(Relaxed), 1);
+        assert!(!ctx.cursor.lock().unwrap().as_ref().unwrap().loading);
     }
 
     /// 80 songs, 50 of them loaded; the others come quietly, if `answer` allows.

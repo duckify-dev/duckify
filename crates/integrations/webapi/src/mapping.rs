@@ -27,6 +27,8 @@ struct ErrorEnvelope {
 struct ErrorBody {
     #[serde(default)]
     message: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -79,9 +81,16 @@ pub(crate) fn check_status(resp: &HttpResponse) -> Result<(), CatalogError> {
         401 => Err(CatalogError::Unauthorized),
         403 => Err(CatalogError::Forbidden),
         404 => Err(CatalogError::NotFound),
-        429 => Err(CatalogError::RateLimited {
-            retry_after: resp.retry_after,
-        }),
+        429 => {
+            let retry_after = resp.retry_after;
+            let reason = serde_json::from_str::<ErrorEnvelope>(&resp.body)
+                .ok()
+                .and_then(|e| e.error.reason);
+            Err(match reason.as_deref() {
+                Some("QUOTA_EXCEEDED") => CatalogError::QuotaExceeded { retry_after },
+                _ => CatalogError::RateLimited { retry_after },
+            })
+        }
         s @ 500..=599 => Err(CatalogError::Server { status: s }),
         s => {
             let msg = serde_json::from_str::<ErrorEnvelope>(&resp.body)
@@ -843,6 +852,13 @@ mod tests {
         assert_eq!(
             check_status(&r),
             Err(CatalogError::RateLimited {
+                retry_after: Some(Duration::from_secs(3))
+            })
+        );
+        r.body = r#"{"error":{"status":429,"message":"m","reason":"QUOTA_EXCEEDED"}}"#.into();
+        assert_eq!(
+            check_status(&r),
+            Err(CatalogError::QuotaExceeded {
                 retry_after: Some(Duration::from_secs(3))
             })
         );

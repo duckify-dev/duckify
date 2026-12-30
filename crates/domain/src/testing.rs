@@ -639,6 +639,35 @@ impl PlaylistWriter for FakeCatalog {
         Ok(())
     }
 
+    /// A version other than the current one is refused, which Spotify does not do.
+    async fn remove_places(
+        &self,
+        id: &PlaylistId,
+        places: &[u32],
+        snapshot: &str,
+    ) -> Result<Option<String>, CatalogError> {
+        if let Some(e) = self.edits_fail.lock().expect("lock").clone() {
+            return Err(e);
+        }
+        let mut g = self.playlists.lock().expect("lock");
+        let (p, t) = g
+            .iter_mut()
+            .find(|(p, _)| &p.id == id)
+            .ok_or(CatalogError::NotFound)?;
+        let there = places.iter().all(|&at| (at as usize) < t.len());
+        if p.snapshot_id.as_deref() != Some(snapshot) || !there {
+            return Err(CatalogError::Server { status: 400 });
+        }
+        let mut at = 0;
+        t.retain(|_| {
+            at += 1;
+            !places.contains(&(at - 1))
+        });
+        p.total_tracks = t.len() as u32;
+        p.snapshot_id = Some(format!("{snapshot}'"));
+        Ok(p.snapshot_id.clone())
+    }
+
     async fn unfollow(&self, id: &PlaylistId) -> Result<(), CatalogError> {
         let mut g = self.playlists.lock().expect("lock");
         let before = g.len();

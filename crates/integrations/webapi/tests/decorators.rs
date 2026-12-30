@@ -142,6 +142,67 @@ async fn rate_limited_gives_up_after_max_retries() {
     assert_eq!(http.count(), 3);
 }
 
+fn quota(secs: u64) -> duckify_webapi::HttpResponse {
+    let mut resp = too_many(secs);
+    resp.body = r#"{"error":{"status":429,"message":"m","reason":"QUOTA_EXCEEDED"}}"#.into();
+    resp
+}
+
+/// Spotify counts requests of some kinds only, so the others go on.
+#[tokio::test(start_paused = true)]
+async fn used_up_quota_holds_back_only_its_own_requests() {
+    let http = album_route(FakeHttp::default(), quota(3600));
+    let http = album_route(http, ok(fixture("album.json")));
+    let http = http.route(Method::Get, "search", ok(fixture("search.json")));
+    let api = RateLimited::new(Retrying::new(catalog(&http)));
+    let (id, page) = (AlbumId::new(ALBUM), PageReq::first(10));
+
+    for _ in 0..2 {
+        let r = api.album(&id).await;
+        assert!(
+            matches!(r, Err(CatalogError::QuotaExceeded { .. })),
+            "{r:?}"
+        );
+    }
+    assert_eq!(http.count(), 1, "asked once, and not again before its time");
+    assert!(api.search("x", SearchKinds::ALL, page).await.is_ok());
+
+    tokio::time::advance(Duration::from_secs(3601)).await;
+    assert!(api.album(&id).await.is_ok());
+}
+
+/// A block that comes while requests wait for their turn holds for them too.
+#[tokio::test(start_paused = true)]
+async fn waiting_requests_see_a_new_block() {
+    let http = album_route(FakeHttp::default(), too_many(3600));
+    let config = RateLimitConfig {
+        rate_per_sec: 1.0,
+        burst: 1.0,
+        ..RateLimitConfig::default()
+    };
+    let api = RateLimited::with_config(catalog(&http), config);
+    let id = AlbumId::new(ALBUM);
+    let (a, b, c) = tokio::join!(api.album(&id), api.album(&id), api.album(&id));
+    for r in [a, b, c] {
+        assert!(matches!(r, Err(CatalogError::RateLimited { .. })), "{r:?}");
+    }
+    assert_eq!(http.count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_api_key_starts_without_blocks() {
+    let http = album_route(FakeHttp::default(), too_many(3600));
+    let http = album_route(http, quota(3600));
+    let http = album_route(http, ok(fixture("album.json")));
+    let api = RateLimited::new(catalog(&http));
+    let id = AlbumId::new(ALBUM);
+    for _ in 0..2 {
+        assert!(api.album(&id).await.is_err());
+        api.lift_blocks();
+    }
+    assert!(api.album(&id).await.is_ok());
+}
+
 #[tokio::test(start_paused = true)]
 async fn cached_serves_repeats_until_ttl_expires() {
     let http = FakeHttp::default().route(Method::Get, "search", ok(fixture("search.json")));

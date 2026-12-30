@@ -326,6 +326,25 @@ impl ShellVm {
         self.update.dialog(&Self::update_hook(cx)?.status())
     }
 
+    /// The user opened it; only what the app cannot go on without goes first.
+    pub fn duplicates_dialog(&self, cx: &gpui::App) -> Option<DuplicatesVm> {
+        let search = self.duplicates.as_ref()?;
+        (!self.busy(cx)).then(|| DuplicatesVm::new(search, &self.state))
+    }
+
+    pub fn add_question(&self, cx: &gpui::App) -> Option<AddAgainVm> {
+        let question = self.state.library.add_questions.first()?;
+        (!self.busy(cx)).then(|| AddAgainVm::new(question, &self.state.tracks))
+    }
+
+    fn busy(&self, cx: &gpui::App) -> bool {
+        self.auth_dialog().is_some()
+            || self.api_key_dialog(cx).is_some()
+            || self.setup_dialog(cx).is_some()
+            || self.player_choice(cx).is_some()
+            || self.update_dialog(cx).is_some()
+    }
+
     /// A button of the dialog about the new version.
     pub fn update_action(&mut self, action: UpdateAction, cx: &mut Context<Self>) {
         let Some(updates) = Self::update_hook(cx) else {

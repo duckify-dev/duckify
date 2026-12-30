@@ -56,11 +56,16 @@ impl Removal {
     /// `gone`: the songs that are really removed, each with all its copies.
     pub fn new(playlist: PlaylistId, before: &Before, gone: &[TrackId]) -> Self {
         let gone: HashSet<&TrackId> = gone.iter().collect();
+        Self::of_places(playlist, before, |i| gone.contains(&before.tracks[i].id))
+    }
+
+    /// `gone`: whether the song at this place is removed; its copies may stay.
+    pub fn of_places(playlist: PlaylistId, before: &Before, gone: impl Fn(usize) -> bool) -> Self {
         let mut kept = Vec::with_capacity(before.tracks.len());
         let mut runs: Vec<Run> = Vec::new();
         let mut partly = false;
-        for t in before.tracks.iter() {
-            if !gone.contains(&t.id) {
+        for (i, t) in before.tracks.iter().enumerate() {
+            if !gone(i) {
                 kept.push(t.id.clone());
             } else if !can_be_added(&t.id) {
                 partly = true;
@@ -233,6 +238,20 @@ mod tests {
         // Behind the second "a", not the first one.
         let r = removal("a b a x", "x");
         assert_eq!(put(&r, "a b a").as_deref(), Some("a b a x"));
+    }
+
+    #[test]
+    fn a_copy_returns_while_the_others_stayed() {
+        let list = tracks("x a x x b");
+        let before = Before {
+            total: 5,
+            scanned: 5,
+            tracks: Arc::new(list),
+        };
+        let r = Removal::of_places("p".into(), &before, |i| i == 2 || i == 3);
+        assert_eq!(put(&r, "x a b").as_deref(), Some("x a x x b"));
+        let r = Removal::of_places("p".into(), &before, |i| i == 0);
+        assert_eq!(put(&r, "a x x b").as_deref(), Some("x a x x b"));
     }
 
     #[test]

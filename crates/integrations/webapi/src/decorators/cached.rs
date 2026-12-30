@@ -393,6 +393,17 @@ impl<T: PlaylistWriter> PlaylistWriter for Cached<T> {
         r
     }
 
+    async fn remove_places(
+        &self,
+        id: &PlaylistId,
+        places: &[u32],
+        snapshot: &str,
+    ) -> Result<Option<String>, CatalogError> {
+        let r = self.inner.remove_places(id, places, snapshot).await;
+        self.invalidate_playlist(id);
+        r
+    }
+
     async fn rename(&self, id: &PlaylistId, name: &str) -> Result<(), CatalogError> {
         let r = self.inner.rename(id, name).await;
         self.invalidate_playlist(id);

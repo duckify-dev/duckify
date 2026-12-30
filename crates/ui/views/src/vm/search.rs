@@ -1,7 +1,7 @@
 //! Ekran pretrage.
 
 use super::track_row;
-use duckify_app::{AppState, RecentSearch};
+use duckify_app::{AppState, LinkProblem, RecentSearch};
 use duckify_components::TrackRowData;
 use duckify_domain::{Artist, ArtistRef, Track, TrackId};
 use std::collections::HashSet;
@@ -81,6 +81,8 @@ pub struct SearchVm {
     pub query: String,
     pub loading: bool,
     pub error: Option<String>,
+    /// The query is a link that does not open.
+    pub link_problem: Option<LinkProblem>,
     pub rows: Vec<TrackRowData>,
     pub tracks: Arc<Vec<Track>>,
     pub artists: Vec<Artist>,
@@ -113,6 +115,7 @@ impl SearchVm {
             query: sr.query.clone(),
             loading: sr.loading,
             error: sr.error.clone(),
+            link_problem: sr.link_problem,
             rows: tracks
                 .iter()
                 .enumerate()
@@ -136,6 +139,15 @@ impl SearchVm {
     pub fn empty_message(&self) -> Option<String> {
         if self.loading || self.error.is_some() {
             return None;
+        }
+        if let Some(problem) = self.link_problem {
+            let text = match problem {
+                LinkProblem::Missing => "search.link_missing",
+                LinkProblem::SpotifysPlaylist => "search.link_spotifys_playlist",
+                LinkProblem::Podcast => "search.link_podcast",
+                LinkProblem::Unsupported => "search.link_unsupported",
+            };
+            return Some(duckify_i18n::t(text));
         }
         if self.query.trim().is_empty() {
             Some(duckify_i18n::t("search.hint"))
@@ -189,6 +201,17 @@ mod tests {
             duckify_i18n::tf("search.no_results", &[("query", &"pr")])
         );
     }
+
+    #[test]
+    fn a_link_that_does_not_open_says_why() {
+        let mut s = AppState::default();
+        s.search.query = "https://open.spotify.com/show/x".into();
+        s.search.link_problem = Some(LinkProblem::Podcast);
+        let vm = SearchVm::from_state(&s, &HashSet::new());
+        let text = duckify_i18n::t("search.link_podcast");
+        assert_eq!(vm.empty_message(), Some(text));
+    }
+
     #[test]
     fn recent_ones_say_what_they_are() {
         let recent = |found| SearchItem::recent(&found);

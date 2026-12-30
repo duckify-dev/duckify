@@ -349,4 +349,42 @@ impl ShellVm {
         self.app.remove_from_playlist(playlist, tracks);
         cx.notify();
     }
+    /// Opens the playlist, loads it whole and shows what is in it more than once.
+    pub fn find_duplicates(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.navigate(Route::Playlist(id.clone()), cx);
+        self.duplicates = Some(DuplicateSearch::new(id));
+        self.follow_duplicates();
+        self.load_rest(cx);
+        cx.notify();
+    }
+
+    pub(super) fn follow_duplicates(&mut self) {
+        if let Some(search) = &mut self.duplicates {
+            search.follow(&self.state);
+        }
+    }
+
+    pub fn close_duplicates(&mut self, cx: &mut Context<Self>) {
+        self.duplicates = None;
+        cx.notify();
+    }
+
+    pub fn toggle_duplicate(&mut self, place: usize, cx: &mut Context<Self>) {
+        if let Some(search) = &mut self.duplicates {
+            search.toggle(place);
+            cx.notify();
+        }
+    }
+
+    pub fn remove_duplicates(&mut self, cx: &mut Context<Self>) {
+        let Some(search) = &self.duplicates else {
+            return;
+        };
+        if let Some((seen, places)) = search.picked() {
+            self.app
+                .remove_places(search.playlist.clone(), seen, places);
+            self.close_duplicates(cx);
+        }
+    }
 }

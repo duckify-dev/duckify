@@ -15,10 +15,11 @@ pub use settings::Dropdown;
 use crate::cover_colors::CoverColors;
 use crate::ui::selection::{ListId, Pick, TrackSelection};
 use crate::vm::{
-    ApiKeyPrompt, ApiKeyVm, AuthAction, AuthDialog, AuthDialogVm, DragOver, EqMatch, EqNameProblem,
-    EqProfiles, History, LibraryLayout, LibraryTab, ListView, PlayerChoiceVm, PlaylistDrag,
-    PlaylistPlace, Route, SetupAction, SetupDialogVm, ShareLink, SoloistSetup, Sort, UpdateAction,
-    UpdateDialogVm, UpdatePrompt, Words,
+    AddAgainVm, ApiKeyPrompt, ApiKeyVm, AuthAction, AuthDialog, AuthDialogVm, DragOver,
+    DuplicateSearch, DuplicatesVm, EqMatch, EqNameProblem, EqProfiles, History, LibraryLayout,
+    LibraryTab, ListView, PlayerChoiceVm, PlaylistDrag, PlaylistPlace, Route, SetupAction,
+    SetupDialogVm, ShareLink, SoloistSetup, Sort, UpdateAction, UpdateDialogVm, UpdatePrompt,
+    Words,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
@@ -27,16 +28,21 @@ use duckify_app::{
 };
 use duckify_components::{TextField, TextFieldEvent};
 use duckify_domain::ports::OutputSelector;
-use duckify_domain::{AlbumId, ArtistId, AuthError, PlaylistId, Track, TrackId};
+use duckify_domain::{AlbumId, ArtistId, AuthError, PlaylistId, SpotifyLink, Track, TrackId};
 use duckify_theme::{AccentPalette, Appearance, AppearanceMode, Theme};
 use gpui::{
-    AppContext, ClipboardItem, Context, Entity, Focusable, Pixels, Point, Subscription, Task,
-    Window,
+    AppContext, ClipboardItem, Context, Entity, EventEmitter, Focusable, Pixels, Point,
+    Subscription, Task, Window,
 };
 use raw_window_handle::HasWindowHandle;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// The page behind a pasted link has opened, so the search field is done with it.
+pub struct LinkOpened;
+
+impl EventEmitter<LinkOpened> for ShellVm {}
 
 /// Korak za ← / →.
 pub const SEEK_STEP: Duration = Duration::from_secs(5);
@@ -76,6 +82,8 @@ pub struct ShellVm {
     playlist_drag: Option<PlaylistDrag>,
     /// Folder whose name is being edited in the sidebar.
     renaming: Option<u64>,
+    /// The user looks for duplicates in the open playlist.
+    duplicates: Option<DuplicateSearch>,
     /// Open context or create menu.
     menu: Option<Menu>,
     /// Lyrics fetched this run, per song.
@@ -336,6 +344,16 @@ fn dir_size(path: &std::path::Path) -> u64 {
         .sum()
 }
 
+/// Songs and searches have no page of their own.
+fn page_of(found: &RecentSearch) -> Option<Route> {
+    match found {
+        RecentSearch::Query(_) | RecentSearch::Track(_) => None,
+        RecentSearch::Album(a) => Some(Route::Album(a.id.clone())),
+        RecentSearch::Artist(a) => Some(Route::Artist(a.id.clone())),
+        RecentSearch::Playlist(p) => Some(Route::Playlist(p.id.clone())),
+    }
+}
+
 fn eq_not_saved(error: String) -> String {
     duckify_i18n::tf("eq.not_saved", &[("error", &error)])
 }
@@ -374,6 +392,7 @@ impl ShellVm {
             library_shown: LIBRARY_STEP,
             playlist_drag: None,
             renaming: None,
+            duplicates: None,
             menu: None,
             lyrics: std::collections::HashMap::new(),
             lyrics_full: false,
@@ -455,7 +474,14 @@ impl ShellVm {
             self.refusal_changed(state.refusal, cx);
         }
         let output_changed = self.state.playback.device != state.playback.device;
+        let link = match self.state.search.opens {
+            None => state.search.opens.clone(),
+            Some(_) => None,
+        };
         self.state = state;
+        if let Some(found) = link {
+            self.open_link(found, cx);
+        }
         if let Some(check) = check {
             self.key_check_changed(&check, cx);
         }
@@ -467,6 +493,7 @@ impl ShellVm {
         self.ensure_lyrics(cx);
         self.sync_cover_colors(cx);
         self.try_pending_play();
+        self.follow_duplicates();
         self.load_rest(cx);
     }
 
@@ -588,7 +615,7 @@ impl ShellVm {
         if open.source != shown || open.complete {
             return;
         }
-        if self.list_view(cx).is_plain() {
+        if self.list_view(cx).is_plain() && self.duplicates.is_none() {
             // A podcast can have thousands of episodes, and its length is not shown.
             if !matches!(self.route(), Route::Album(id) if id.is_show()) {
                 self.app.load_quietly(shown);
@@ -632,6 +659,7 @@ impl ShellVm {
         // Lyrics that fill the window would hide the new screen.
         self.lyrics_full = false;
         self.eq_naming = None;
+        self.duplicates = None;
         self.selection.forget();
         self.retry_lyrics();
         self.ensure_lyrics(cx);
@@ -680,14 +708,29 @@ impl ShellVm {
     /// Opens what was found, now or lately; a song plays by itself.
     pub fn open_found(&mut self, found: RecentSearch, cx: &mut Context<Self>) {
         self.app.remember_search(found.clone());
-        let route = match found {
-            RecentSearch::Query(q) => return self.search(q, cx),
-            RecentSearch::Track(t) => return self.play(&[*t], 0, PlayContext::None),
-            RecentSearch::Album(a) => Route::Album(a.id),
-            RecentSearch::Artist(a) => Route::Artist(a.id),
-            RecentSearch::Playlist(p) => Route::Playlist(p.id),
+        if let Some(route) = page_of(&found) {
+            return self.navigate(route, cx);
+        }
+        match found {
+            RecentSearch::Query(q) => self.search(q, cx),
+            RecentSearch::Track(t) => self.play(&[*t], 0, PlayContext::None),
+            _ => {}
+        }
+    }
+
+    /// Opens what a pasted link leads to, unless the user has left the search meanwhile.
+    fn open_link(&mut self, found: RecentSearch, cx: &mut Context<Self>) {
+        if self.route() != &Route::Search {
+            return;
+        }
+        let Some(route) = page_of(&found) else {
+            return;
         };
-        self.navigate(route, cx);
+        self.app.remember_search(found);
+        self.history.replace(route);
+        self.enter_current(cx);
+        cx.emit(LinkOpened);
+        cx.notify();
     }
 
     /// Plays a list from its beginning, or shuffled if shuffle is on.
@@ -746,10 +789,10 @@ impl ShellVm {
     }
 
     /// Enter: only whole searches are remembered, not every pause
-    /// in typing.
+    /// in typing. A link is remembered as what it leads to.
     pub fn search_submitted(&mut self, query: String, cx: &mut Context<Self>) {
         let whole = query.trim();
-        if !whole.is_empty() {
+        if !whole.is_empty() && SpotifyLink::parse(whole).is_none() {
             self.app
                 .remember_search(RecentSearch::Query(whole.to_string()));
         }

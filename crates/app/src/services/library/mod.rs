@@ -3,12 +3,14 @@
 //! - [`open`]: opening a list and loading its pages (their state is in [`paging`]).
 //! - [`changes`]: what the user changes; [`edits`] saves it on the server, one thing after
 //!   another, with [`order`] for moves and [`undo`] for songs that return.
+//! - [`duplicates`]: songs that are in a playlist more than once.
 //! - [`cache`]: whole lists in memory and on disk.
 //!
 //! Here is what holds them together: the account, the list of playlists and the requests.
 
 mod cache;
 mod changes;
+mod duplicates;
 mod edits;
 mod open;
 mod order;
@@ -24,7 +26,9 @@ use changes::{Moving, Restoring};
 use duckify_domain::ports::{
     AlbumReader, PersonalPlaylists, PlaylistReader, PlaylistWriter, SavedTracks,
 };
-use duckify_domain::{AlbumId, CatalogError, Page, PageReq, Playlist, PlaylistId, TrackId, UserId};
+use duckify_domain::{
+    AlbumId, CatalogError, Page, PageReq, Playlist, PlaylistId, Track, TrackId, UserId,
+};
 use duckify_player::PlayerEvent;
 use edits::{Edit, Editor};
 use paging::{Cursor, Rest};
@@ -37,7 +41,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use undo::Removal;
 
-const PAGE: u32 = 50;
+pub(super) const PAGE: u32 = 50;
 /// A playlist list load this recent is reused instead of loading again.
 const PLAYLISTS_DEDUPE: Duration = Duration::from_secs(30);
 /// Pause before a failed refresh is tried again while the saved playlist list is shown.
@@ -78,6 +82,9 @@ pub enum LibraryRequest {
     AddToPlaylist {
         playlist: PlaylistId,
         tracks: Vec<TrackId>,
+        /// Ask first if some are there already (`Action::AskToAdd`); with those of them
+        /// whose names are known. `None` = add them anyway.
+        ask: Option<Vec<Track>>,
     },
     /// New empty private playlist; `tracks` are added to it right away.
     CreatePlaylist {
@@ -87,6 +94,13 @@ pub enum LibraryRequest {
     RemoveFromPlaylist {
         playlist: PlaylistId,
         tracks: Vec<TrackId>,
+    },
+    /// Takes out only what stands at these places of the open playlist, and only if it
+    /// is still `seen`, whole. Other copies of the songs stay.
+    RemovePlaces {
+        playlist: PlaylistId,
+        seen: Arc<Vec<Track>>,
+        places: Vec<usize>,
     },
     /// Puts back the songs of one removal; the number is from `Action::Undoable`.
     UndoRemoval(u64),
@@ -157,7 +171,7 @@ where
         cache: ListCache,
     ) -> Self {
         let events = bus.subscribe();
-        let editor = Editor::start(catalog.clone());
+        let editor = Editor::start(catalog.clone(), cache.clone());
         Self {
             inbox,
             catalog,
@@ -289,7 +303,7 @@ where
         self.playlist_names.clear();
         self.mixes.clear();
         // What still waits was for the other account.
-        self.editor = Editor::start(self.catalog.clone());
+        self.editor = Editor::start(self.catalog.clone(), self.cache.clone());
         self.renaming.clear();
         self.moving.clear();
         self.removals.clear();
@@ -357,11 +371,8 @@ where
             // The list on screen is from an earlier load: refresh it once Spotify allows.
             Err(e) if self.playlists.is_some() => {
                 let wait = match e {
-                    CatalogError::RateLimited {
-                        retry_after: Some(d),
-                    } => d.max(PLAYLISTS_RETRY),
                     CatalogError::Unauthorized | CatalogError::NeedsApiKey => return,
-                    _ => PLAYLISTS_RETRY,
+                    _ => e.retry_after().unwrap_or_default().max(PLAYLISTS_RETRY),
                 };
                 tracing::warn!(error = %e, ?wait, "playlists not refreshed, showing the saved list");
                 self.playlists_again = Some(tokio::time::Instant::now() + wait);
@@ -397,15 +408,26 @@ where
             }
             LibraryRequest::Save(ids) => self.set_liked(ids, true),
             LibraryRequest::Unsave(ids) => self.set_liked(ids, false),
-            LibraryRequest::AddToPlaylist { playlist, tracks } => {
-                self.editor.send(Edit::Add { playlist, tracks });
-            }
+            LibraryRequest::AddToPlaylist {
+                playlist,
+                tracks,
+                ask,
+            } => self.editor.send(Edit::Add {
+                playlist,
+                tracks,
+                ask,
+            }),
             LibraryRequest::CreatePlaylist { name, tracks } => {
                 self.editor.send(Edit::Create { name, tracks });
             }
             LibraryRequest::RemoveFromPlaylist { playlist, tracks } => {
                 self.remove_from_playlist(playlist, tracks);
             }
+            LibraryRequest::RemovePlaces {
+                playlist,
+                seen,
+                places,
+            } => self.remove_places(playlist, &seen, places),
             LibraryRequest::UndoRemoval(undo) => self.undo_removal(undo),
             LibraryRequest::DeletePlaylist(playlist) => self.editor.send(Edit::Delete(playlist)),
             LibraryRequest::RenamePlaylist { playlist, name } => {

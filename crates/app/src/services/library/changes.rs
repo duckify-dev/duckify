@@ -49,6 +49,11 @@ where
                 }
                 self.report(result, "notice.action_add_to_playlist");
             }
+            Edited::AlreadyThere {
+                playlist,
+                tracks,
+                there,
+            } => self.ask_to_add(playlist, tracks, there),
             Edited::Created(playlist) => {
                 let (id, name) = (playlist.id.clone(), playlist.name.clone());
                 self.playlist_names.insert(id, name);
@@ -81,6 +86,12 @@ where
                 }
                 self.report(result, "notice.action_remove_from_playlist");
             }
+            Edited::PlacesRemoved {
+                playlist,
+                before,
+                gone,
+                result,
+            } => self.places_removed(playlist, &before, &gone, result),
             Edited::Deleted(playlist, result) => {
                 if result.is_ok() {
                     self.deleted(playlist);
@@ -258,7 +269,10 @@ where
             [song] => duckify_i18n::tf("notice.song_removed", &[("name", &song.name)]),
             _ => duckify_i18n::tn("notice.songs_removed", songs.len() as u64),
         };
-        let removal = Removal::new(playlist, before, gone);
+        self.say_removed(Removal::new(playlist, before, gone), text);
+    }
+
+    pub(super) fn say_removed(&mut self, removal: Removal, text: String) {
         if removal.runs.is_empty() {
             self.bus.publish(Action::Toast(text));
             return;
@@ -463,7 +477,7 @@ where
 
     /// Its songs are not the ones we have any more, nor is their number in the list of
     /// playlists.
-    fn playlist_changed(&mut self, playlist: &PlaylistId) {
+    pub(super) fn playlist_changed(&mut self, playlist: &PlaylistId) {
         self.list_changed(&ListSource::Playlist(playlist.clone()));
         self.playlists_at = None;
     }
