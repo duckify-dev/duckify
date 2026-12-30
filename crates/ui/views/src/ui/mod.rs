@@ -9,6 +9,7 @@ mod collection;
 pub mod crossfade;
 mod devices;
 mod dialog;
+mod duplicates;
 pub mod engine;
 pub mod equalizer;
 mod fading;

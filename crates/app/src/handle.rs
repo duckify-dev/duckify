@@ -18,6 +18,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
+/// Which songs to add to a playlist that has some of them already.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddAnswer {
+    Nothing,
+    /// Only those that are not in it.
+    New,
+    All,
+}
+
 #[derive(Clone)]
 pub struct AppHandle {
     pub(crate) player: mpsc::UnboundedSender<PlayerCommand>,
@@ -411,8 +420,53 @@ impl AppHandle {
         let _ = self.collection.send(CollectionRequest::Change(change));
     }
 
+    /// Adds the songs at its end. If some are there already, none is added and the user
+    /// is asked first ([`AddQuestion`](crate::AddQuestion)).
     pub fn add_to_playlist(&self, playlist: PlaylistId, tracks: Vec<TrackId>) {
-        self.lib(LibraryRequest::AddToPlaylist { playlist, tracks });
+        let known = {
+            let state = self.state.borrow();
+            let known = tracks.iter().filter_map(|id| state.tracks.get(id));
+            known.cloned().collect()
+        };
+        self.lib(LibraryRequest::AddToPlaylist {
+            playlist,
+            tracks,
+            ask: Some(known),
+        });
+    }
+
+    /// Answers the first question about songs that are in the playlist already: which
+    /// of them to add after all.
+    pub fn answer_add(&self, add: AddAnswer) {
+        let question = self.state.borrow().library.add_questions.first().cloned();
+        let Some(q) = question else {
+            return;
+        };
+        self.bus.publish(Action::AddAnswered);
+        let mut tracks = q.tracks;
+        match add {
+            AddAnswer::Nothing => return,
+            AddAnswer::New => tracks.retain(|id| !q.there.contains(id)),
+            AddAnswer::All => {}
+        }
+        if !tracks.is_empty() {
+            self.lib(LibraryRequest::AddToPlaylist {
+                playlist: q.playlist,
+                tracks,
+                ask: None,
+            });
+        }
+    }
+
+    /// Takes the songs at these places out of the open playlist; other copies of them
+    /// stay. `seen`: the whole list the places were chosen from. If the playlist is not
+    /// like that any more, nothing is taken out and the user is told.
+    pub fn remove_places(&self, playlist: PlaylistId, seen: Arc<Vec<Track>>, places: Vec<usize>) {
+        self.lib(LibraryRequest::RemovePlaces {
+            playlist,
+            seen,
+            places,
+        });
     }
 
     /// Creates a private playlist named `name` and adds `tracks` to it.

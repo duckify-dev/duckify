@@ -171,6 +171,17 @@ macro_rules! delegate_ports {
                 self.run(true, || self.inner.remove(id, tracks)).await
             }
 
+            /// Not idempotent: other songs stand at those places afterwards.
+            async fn remove_places(
+                &self,
+                id: &duckify_domain::PlaylistId,
+                places: &[u32],
+                snapshot: &str,
+            ) -> Result<Option<String>, duckify_domain::CatalogError> {
+                self.run(false, || self.inner.remove_places(id, places, snapshot))
+                    .await
+            }
+
             async fn rename(
                 &self,
                 id: &duckify_domain::PlaylistId,

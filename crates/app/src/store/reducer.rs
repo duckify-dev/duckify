@@ -136,6 +136,22 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 list.total += added;
             }
         }
+        Action::PlacesRemoved {
+            source,
+            tracks,
+            gone,
+        } => {
+            if let Some(list) = state.library.open.as_mut().filter(|l| l.source == source) {
+                list.tracks = tracks;
+                list.total = list.total.saturating_sub(gone);
+            }
+        }
+        Action::AskToAdd(question) => state.library.add_questions.push(question),
+        Action::AddAnswered => {
+            if !state.library.add_questions.is_empty() {
+                state.library.add_questions.remove(0);
+            }
+        }
         Action::PlaylistRenamed { id, name } => {
             let open = state.library.open.as_mut();
             if let Some(list) = open.filter(|l| l.source == ListSource::Playlist(id.clone())) {

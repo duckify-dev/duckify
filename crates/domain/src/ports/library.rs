@@ -57,6 +57,15 @@ pub trait PlaylistWriter: Send + Sync {
         id: &PlaylistId,
         tracks: &[TrackId],
     ) -> impl Future<Output = Result<(), CatalogError>> + Send;
+    /// Takes out what stands at these places and leaves other copies of it. They count
+    /// like in [`insert`](Self::insert), in the playlist as it is when the request
+    /// arrives, so `snapshot` has to be its current version. Gives the new one.
+    fn remove_places(
+        &self,
+        id: &PlaylistId,
+        places: &[u32],
+        snapshot: &str,
+    ) -> impl Future<Output = Result<Option<String>, CatalogError>> + Send;
     fn rename(
         &self,
         id: &PlaylistId,
