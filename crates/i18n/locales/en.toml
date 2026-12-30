@@ -608,6 +608,30 @@ blocked = "It is turned off in Task Manager or in Windows settings. Turn it on h
 blocked_macos = "It is turned off in System Settings, under Login Items. Turn it on here to open them."
 not_changed = "Starting with the computer was not changed: {error}"
 
+[listenbrainz]
+get_token = "Open token page"
+paste_token = "Paste token"
+disconnect = "Disconnect"
+not_connected = "Not connected"
+about = "Records the songs you play in Duckify on your ListenBrainz profile, which is free. Copy your user token from the token page, then click Paste token. A song counts once you have heard half of it, or 4 minutes."
+public = "Everyone can see what you listened to on ListenBrainz. It has no private profiles."
+not_a_token = "There is no ListenBrainz token on the clipboard. Copy it from the token page first."
+checking = "Checking the token…"
+connected = "Connected as {user}"
+recording = "Songs you play in Duckify are recorded on your public profile. Logging out of Spotify also disconnects ListenBrainz."
+failed = "Could not connect"
+failed_hint = "Check your internet connection and try again."
+wrong_token = "ListenBrainz does not accept this token"
+wrong_token_hint = "Copy the user token from the token page again, then click Paste token."
+expired = "ListenBrainz no longer accepts the token for {user}"
+expired_hint = "Paste the new token from the token page. Songs you play in the meantime are kept and sent afterwards."
+soloist = "Record songs played through Soloist"
+soloist_hint = "If you also connected Spotify on the ListenBrainz website, these songs could be recorded twice. In that case turn this off, or disconnect Spotify there."
+
+[listenbrainz.unsent]
+one = "{n} song is waiting to be sent. It goes out once ListenBrainz can be reached."
+other = "{n} songs are waiting to be sent. They go out once ListenBrainz can be reached."
+
 [about]
 title = "About"
 version = "Version {version}"

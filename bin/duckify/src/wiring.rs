@@ -375,9 +375,18 @@ pub fn ui_hooks(
     let updates = crate::updates::hook(
         args,
         rt.clone(),
+        app.clone(),
+        requests.clone(),
+        secrets.clone(),
+        changed_tx.clone(),
+    );
+    let listenbrainz = crate::listenbrainz::hook(
+        args,
+        rt.clone(),
         app,
         requests.clone(),
         secrets,
+        engine.soloist().is_some(),
         changed_tx.clone(),
     );
     if let Some(s) = engine.soloist() {
@@ -420,6 +429,7 @@ pub fn ui_hooks(
         engine,
         updates,
         autostart,
+        listenbrainz,
         share: duckify_share::AVAILABLE.then(|| Arc::new(open_share) as _),
         background: None,
         hooks_changed: Some(hooks_changed),

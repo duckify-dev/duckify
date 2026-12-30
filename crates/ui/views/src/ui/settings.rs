@@ -366,6 +366,7 @@ pub struct Parts {
     pub proxy: Option<Arc<dyn crate::ProxyHook>>,
     pub updates: Option<Arc<dyn crate::UpdateHook>>,
     pub autostart: Option<Arc<dyn crate::AutostartHook>>,
+    pub listenbrainz: Option<Arc<dyn crate::ListenBrainzHook>>,
 }
 
 fn theme_choice(chosen: AppearanceMode) -> Choice<AppearanceMode> {
@@ -425,6 +426,7 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
         proxy,
         updates,
         autostart,
+        listenbrainz,
     } = parts;
     let (c, m) = (t.colors, t.metrics.clone());
     let muted = |s: String| div().text_color(c.text_muted).child(s);
@@ -584,6 +586,7 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
                     .anchor_scroll(Some(engine_mark.anchor)),
             )
         })
+        .children(listenbrainz.map(|l| super::listenbrainz::render(&l, shell, t)))
         .child(group(t, t_(network_title), network))
         // Stays last: "About Duckify" in the menu scrolls to the end.
         .child(super::about::render(updates.as_ref(), shell, t))

@@ -771,6 +771,7 @@ impl Shell {
                 proxy: crate::hook(cx, |h| h.proxy.clone()),
                 updates: crate::hook(cx, |h| h.updates.clone()),
                 autostart: crate::hook(cx, |h| h.autostart.clone()),
+                listenbrainz: crate::hook(cx, |h| h.listenbrainz.clone()),
             },
             &self.vm,
             t,

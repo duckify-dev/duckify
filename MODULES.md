@@ -17,6 +17,7 @@ and the crates are `duckify-*`). This file says who does what and how to work in
 | `duckify-webapi` | `crates/integrations/webapi` | domain | 4 (done) |
 | `duckify-storage` | `crates/integrations/storage` | domain | 6 (done) |
 | `duckify-images` | `crates/integrations/images` | — | cover art: CDN download + disk cache (done) |
+| `duckify-listenbrainz` | `crates/integrations/listenbrainz` | domain | records what is listened to on ListenBrainz (done) |
 | `duckify-net` | `crates/integrations/net` | — | network proxy from Settings, for `reqwest` and librespot (done) |
 | `duckify-update` | `crates/integrations/update` | — | new versions of Duckify: found on GitHub, verified, installed (done) |
 | `duckify-autostart` | `crates/integrations/autostart` | — | opens Duckify with the system: launch agent (macOS), `Run` key (Windows) (done) |

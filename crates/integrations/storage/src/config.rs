@@ -32,6 +32,9 @@
 //!
 //! [updates]
 //! automatic = true
+//!
+//! [listenbrainz]                      # the account is in the keyring
+//! soloist = true                      # record songs played through Soloist too
 //! ```
 //! Nepoznati ključevi se ignorišu, a polja koja fale dobijaju podrazumevane vrednosti.
 //! A value this build cannot read (e.g. written by a newer one) resets only its own
@@ -316,6 +319,20 @@ impl Default for UpdatesConfig {
     }
 }
 
+/// Recording on ListenBrainz. The connected account is a secret, not a setting.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ListenBrainzConfig {
+    /// `false` = Spotify is connected on ListenBrainz's site, which records Soloist too.
+    pub soloist: bool,
+}
+
+impl Default for ListenBrainzConfig {
+    fn default() -> Self {
+        Self { soloist: true }
+    }
+}
+
 /// Cela konfiguracija. `version` se ne čuva ovde: dodaje ga [`ConfigStore`] pri upisu.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -331,6 +348,7 @@ pub struct Config {
     pub ui: UiConfig,
     pub proxy: ProxyConfig,
     pub updates: UpdatesConfig,
+    pub listenbrainz: ListenBrainzConfig,
 }
 
 impl Config {
@@ -745,6 +763,7 @@ mod tests {
                 automatic: false,
                 attempted: Some("1.2.3".into()),
             },
+            listenbrainz: ListenBrainzConfig { soloist: false },
         };
         s.save(&c).unwrap();
         let text = std::fs::read_to_string(s.path()).unwrap();

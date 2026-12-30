@@ -16,7 +16,7 @@ use duckify_player::{
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 
 /// Which songs to add to a playlist that has some of them already.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +53,12 @@ impl AppHandle {
     /// Prijava na promene stanja (UI most čita odavde).
     pub fn subscribe(&self) -> watch::Receiver<AppState> {
         self.state.clone()
+    }
+
+    /// Everything that happens from now on, also what the state does not show, like a
+    /// song that starts again. For a listener that must not miss any of it.
+    pub fn actions(&self) -> broadcast::Receiver<Action> {
+        self.bus.subscribe()
     }
 
     /// Kopija trenutnog stanja.

@@ -615,6 +615,31 @@ blocked = "Isključeno je u Task Manager-u ili u podešavanjima Windows-a. Uklju
 blocked_macos = "Isključeno je u podešavanjima sistema, u delu Login Items. Uključi ga ovde da ih otvoriš."
 not_changed = "Pokretanje sa računarom nije promenjeno: {error}"
 
+[listenbrainz]
+get_token = "Otvori stranicu sa tokenom"
+paste_token = "Nalepi token"
+disconnect = "Prekini vezu"
+not_connected = "Nije povezan"
+about = "Beleži pesme koje slušaš u Duckify-ju na tvoj ListenBrainz profil, koji je besplatan. Kopiraj svoj token (User token) sa stranice, pa klikni na Nalepi token. Pesma se računa kad čuješ polovinu ili 4 minuta."
+public = "Na ListenBrainz-u svako može da vidi šta slušaš. Privatni profili ne postoje."
+not_a_token = "Kopirani tekst nije ListenBrainz token. Prvo ga kopiraj sa stranice sa tokenom."
+checking = "Proveravam token…"
+connected = "Povezan nalog: {user}"
+recording = "Pesme koje slušaš u Duckify-ju beleže se na tvoj javni profil. Odjava sa Spotify-a prekida i vezu sa ListenBrainz-om."
+failed = "Povezivanje nije uspelo"
+failed_hint = "Proveri internet vezu i pokušaj ponovo."
+wrong_token = "ListenBrainz ne prihvata ovaj token"
+wrong_token_hint = "Ponovo kopiraj token sa stranice, pa klikni na Nalepi token."
+expired = "ListenBrainz više ne prihvata token za nalog {user}"
+expired_hint = "Nalepi novi token sa stranice. Pesme koje u međuvremenu slušaš se čuvaju i šalju posle toga."
+soloist = "Beleži pesme sa Soloista"
+soloist_hint = "Ako si i Spotify povezao na ListenBrainz sajtu, ove pesme mogu da se zabeleže dvaput. Tada isključi ovo ili tamo prekini vezu sa Spotify-em."
+
+[listenbrainz.unsent]
+one = "{n} pesma čeka slanje. Poslaće se kad ListenBrainz bude dostupan."
+few = "{n} pesme čekaju slanje. Poslaće se kad ListenBrainz bude dostupan."
+other = "{n} pesama čeka slanje. Poslaće se kad ListenBrainz bude dostupan."
+
 [about]
 title = "O aplikaciji"
 version = "Verzija {version}"

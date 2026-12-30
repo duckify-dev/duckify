@@ -17,7 +17,7 @@ use std::time::Duration;
 
 /// Writes a change to `config.toml`. Without it the choice lasts until Duckify is closed,
 /// so a failure is only logged; `what` names the setting there.
-fn save(what: &str, change: impl FnOnce(&mut Config)) {
+pub fn save(what: &str, change: impl FnOnce(&mut Config)) {
     if let Err(e) = ConfigStore::system().and_then(|s| s.update(change)) {
         tracing::warn!(error = %e, "{what} not saved");
     }
