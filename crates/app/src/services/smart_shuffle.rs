@@ -85,6 +85,7 @@ impl Suggestions {
         if self.mode != ShuffleMode::Smart
             || !self.request.is_empty()
             || self.not_before.is_some_and(|t| Instant::now() < t)
+            || queue.context.is_podcast()
             || !needs_more(queue)
         {
             return;

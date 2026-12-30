@@ -146,6 +146,9 @@ pub(crate) fn search_types(kinds: duckify_domain::SearchKinds) -> String {
     if kinds.playlists {
         t.push("playlist");
     }
+    if kinds.shows {
+        t.push("show");
+    }
     t.join(",")
 }
 
@@ -217,6 +220,8 @@ struct TrackDto {
     images: Option<Vec<ImageDto>>,
     #[serde(default)]
     show: Option<ShowRefDto>,
+    #[serde(default)]
+    release_date: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -249,6 +254,26 @@ struct FullAlbumDto {
     #[serde(flatten)]
     album: AlbumDto,
     tracks: PagingDto<TrackDto>,
+}
+
+#[derive(Deserialize)]
+struct ShowDto {
+    id: String,
+    name: String,
+    #[serde(default)]
+    publisher: Option<String>,
+    #[serde(default)]
+    images: Option<Vec<ImageDto>>,
+    #[serde(default)]
+    total_episodes: u32,
+    /// The first episodes; only in `GET /shows/{id}`.
+    #[serde(default)]
+    episodes: Option<PagingDto<TrackDto>>,
+}
+
+#[derive(Deserialize)]
+struct SavedShowDto {
+    show: Option<ShowDto>,
 }
 
 #[derive(Deserialize)]
@@ -373,6 +398,8 @@ struct SearchDto {
     artists: Option<PagingDto<ArtistDto>>,
     #[serde(default)]
     playlists: Option<PagingDto<PlaylistDto>>,
+    #[serde(default)]
+    shows: Option<PagingDto<ShowDto>>,
 }
 
 #[derive(Deserialize)]
@@ -511,6 +538,25 @@ fn map_album(a: AlbumDto) -> Album {
     }
 }
 
+fn map_show(s: ShowDto) -> Album {
+    let publisher = s.publisher.filter(|p| !p.is_empty());
+    Album {
+        id: AlbumId::show(&s.id),
+        name: s.name,
+        kind: AlbumKind::Show,
+        artists: publisher
+            .into_iter()
+            .map(|name| ArtistRef {
+                id: ArtistId::new(""),
+                name,
+            })
+            .collect(),
+        images: images(s.images.unwrap_or_default()),
+        release_date: None,
+        total_tracks: s.total_episodes,
+    }
+}
+
 fn map_artist(a: ArtistDto) -> Artist {
     Artist {
         id: ArtistId::new(a.id),
@@ -582,6 +628,10 @@ pub(crate) fn search(body: &str, req: PageReq) -> Result<SearchResults, CatalogE
             .playlists
             .map(|p| map_page(p, req, |p| Some(map_playlist(p))))
             .unwrap_or_else(Page::empty),
+        shows: dto
+            .shows
+            .map(|p| map_page(p, req, |s| Some(map_show(s))))
+            .unwrap_or_else(Page::empty),
     })
 }
 
@@ -601,6 +651,35 @@ pub(crate) fn several_episodes(body: &str) -> Result<Vec<Track>, CatalogError> {
     let dto: SeveralEpisodesDto = parse(body)?;
     let found = dto.episodes.into_iter().flatten();
     Ok(found.filter_map(|e| map_episode(e, None)).collect())
+}
+
+fn episode_page(p: PagingDto<TrackDto>, req: PageReq, show: &AlbumRef) -> Page<Track> {
+    map_page(p, req, |mut e| {
+        let added_at = e.release_date.take().filter(|d| !d.is_empty());
+        let episode = map_episode(e, Some(show))?;
+        Some(Track {
+            added_at,
+            ..episode
+        })
+    })
+}
+
+/// `GET /shows/{id}`, with its first episodes if they came along.
+pub(crate) fn show(body: &str) -> Result<(Album, Option<Page<Track>>), CatalogError> {
+    let mut dto: ShowDto = parse(body)?;
+    let episodes = dto.episodes.take();
+    let show = map_show(dto);
+    let episodes = episodes.map(|p| episode_page(p, PageReq::default(), &show.to_ref()));
+    Ok((show, episodes))
+}
+
+/// `GET /shows/{id}/episodes`.
+pub(crate) fn show_episodes(
+    body: &str,
+    req: PageReq,
+    show: &AlbumRef,
+) -> Result<Page<Track>, CatalogError> {
+    Ok(episode_page(parse(body)?, req, show))
 }
 
 /// Pesme u odgovoru nemaju album, pa se dodaje kratka referenca na njega.
@@ -686,6 +765,12 @@ pub(crate) fn saved_tracks(body: &str, req: PageReq) -> Result<Page<Track>, Cata
 pub(crate) fn saved_albums(body: &str, req: PageReq) -> Result<Page<Album>, CatalogError> {
     let dto: PagingDto<SavedAlbumDto> = parse(body)?;
     Ok(map_page(dto, req, |i| i.album.map(map_album)))
+}
+
+/// `GET /me/shows`.
+pub(crate) fn saved_shows(body: &str, req: PageReq) -> Result<Page<Album>, CatalogError> {
+    let dto: PagingDto<SavedShowDto> = parse(body)?;
+    Ok(map_page(dto, req, |i| i.show.map(map_show)))
 }
 
 /// `GET /me/following`.

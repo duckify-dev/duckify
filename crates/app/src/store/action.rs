@@ -89,6 +89,8 @@ pub enum Action {
     /// The artist page as it stands now (opened, or another part of it arrived).
     ArtistPage(ArtistPage),
     SavedAlbums(Loadable<Arc<Vec<Album>>>),
+    /// Podcasts the user follows.
+    SavedShows(Loadable<Arc<Vec<Album>>>),
     FollowedArtists(Loadable<Arc<Vec<Artist>>>),
     FollowAccess(FollowAccess),
     /// The artists the user listens to the most.

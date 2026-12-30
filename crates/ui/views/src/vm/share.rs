@@ -47,7 +47,11 @@ impl ShareLink {
             let artists: Vec<_> = a.artists.iter().map(|a| a.name.as_str()).collect();
             titled(&a.name, &artists.join(", "))
         });
-        Self::new("album", id.as_str(), title)
+        let (kind, id) = match id.show_id() {
+            Some(id) => ("show", id),
+            None => ("album", id.as_str()),
+        };
+        Self::new(kind, id, title)
     }
 
     pub fn artist(s: &AppState, id: &ArtistId) -> Option<Self> {
@@ -98,6 +102,13 @@ mod tests {
         assert!(ShareLink::on_spotify(&episode));
         let link = ShareLink::track(&episode).unwrap();
         assert_eq!(link.url, "https://open.spotify.com/episode/e1");
+    }
+
+    #[test]
+    fn a_podcast_links_to_its_page() {
+        let show = PlayContext::Album(AlbumId::show("s1"));
+        let link = ShareLink::list(&AppState::default(), &show).unwrap();
+        assert_eq!(link.url, "https://open.spotify.com/show/s1");
     }
 
     #[test]

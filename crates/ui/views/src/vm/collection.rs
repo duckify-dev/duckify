@@ -1,4 +1,4 @@
-//! Saved albums and followed artists in the library.
+//! Saved albums, and followed artists and podcasts in the library.
 
 use super::{AlbumCard, ArtistCard, PartStatus, Words};
 use duckify_app::{AppState, FollowAccess, Loadable};
@@ -12,16 +12,18 @@ pub enum LibraryTab {
     Playlists,
     Albums,
     Artists,
+    Podcasts,
 }
 
 impl LibraryTab {
-    pub const ALL: [Self; 3] = [Self::Playlists, Self::Albums, Self::Artists];
+    pub const ALL: [Self; 4] = [Self::Playlists, Self::Albums, Self::Artists, Self::Podcasts];
 
     pub fn label(self) -> String {
         duckify_i18n::t(match self {
             Self::Playlists => "library.playlists",
             Self::Albums => "library.albums",
             Self::Artists => "library.artists",
+            Self::Podcasts => "library.podcasts",
         })
     }
 }
@@ -76,6 +78,12 @@ pub fn album_card(a: &Album) -> AlbumCard {
 pub fn saved_albums(s: &AppState, words: &Words, shown: usize) -> CollectionVm<AlbumCard> {
     let matches = |a: &Album| words.are_in(&[&a.name, &artist_names(a)]);
     CollectionVm::new(&s.library.saved_albums, shown, matches, album_card)
+}
+
+/// Podcasts are found by their name and by their publisher.
+pub fn saved_shows(s: &AppState, words: &Words, shown: usize) -> CollectionVm<AlbumCard> {
+    let matches = |a: &Album| words.are_in(&[&a.name, &artist_names(a)]);
+    CollectionVm::new(&s.library.saved_shows, shown, matches, album_card)
 }
 
 /// `None` = the login does not allow reading them.

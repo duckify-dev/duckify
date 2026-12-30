@@ -26,7 +26,7 @@ async fn search_maps_all_kinds_and_clamps_limit() {
     let req = &http.requests()[0];
     let q = query_of(req);
     assert_eq!(q["q"], "daft punk & co");
-    assert_eq!(q["type"], "track,album,artist,playlist");
+    assert_eq!(q["type"], "track,album,artist,playlist,show");
     assert_eq!(
         q["limit"], "10",
         "Spotify od feb 2026 dozvoljava najviše 10"
@@ -67,6 +67,7 @@ async fn search_without_kinds_or_query_does_not_hit_network() {
         albums: false,
         artists: false,
         playlists: false,
+        shows: false,
     };
     let r = api.search("x", none, PageReq::default()).await.unwrap();
     assert!(r.tracks.items.is_empty());
@@ -579,6 +580,51 @@ async fn albums_and_artists_go_through_the_library_endpoint() {
         .set_album_saved(&AlbumId::new("../me"), true)
         .await
         .is_err());
+}
+
+#[tokio::test]
+async fn a_podcast_is_an_album_of_episodes() {
+    let episode = r#"{"id":"e1","name":"Prva","duration_ms":1000,"type":"episode",
+        "release_date":"2026-12-01","images":[]}"#;
+    let show = r#"{"id":"s1","name":"Podkast","publisher":"Radio","total_episodes":70,
+        "images":[{"url":"https://i.scdn.co/image/s","height":64,"width":64}]"#;
+    let page = format!(r#"{{"items":[{episode},null],"offset":0,"limit":50,"total":70}}"#);
+    let http = FakeHttp::default()
+        .route(
+            Method::Get,
+            "shows/s1",
+            ok(format!(r#"{show},"episodes":{page}}}"#)),
+        )
+        .route(Method::Get, "shows/s2", ok(format!("{show}}}")))
+        .route(Method::Get, "shows/s1/episodes", ok(&page))
+        .route(
+            Method::Get,
+            "me/shows",
+            ok(format!(r#"{{"items":[{{"show":{show}}}}}],"total":1}}"#)),
+        )
+        .route(Method::Put, "me/library", ok(""));
+    let api = catalog(&http);
+
+    let id = AlbumId::show("s1");
+    let found = api.album(&id).await.unwrap();
+    assert_eq!((&found.album.id, found.album.kind), (&id, AlbumKind::Show));
+    assert_eq!(found.album.artists[0].name, "Radio");
+    let first = &found.tracks.items[0];
+    assert_eq!(first.id, TrackId::episode("e1"));
+    assert_eq!(first.added_at.as_deref(), Some("2026-12-01"));
+    assert_eq!(first.album, Some(found.album.to_ref()));
+    assert_eq!(found.tracks.next(), Some(PageReq::new(2, 50)));
+
+    // Without episodes in the answer they are asked for.
+    let other = api.album(&AlbumId::show("s2")).await.unwrap();
+    assert_eq!(other.tracks.items.len(), 1);
+    assert_eq!(http.count(), 3);
+
+    let followed = api.saved_shows(PageReq::first(50)).await.unwrap();
+    assert_eq!(followed.items[0].id, id);
+    api.set_album_saved(&id, true).await.unwrap();
+    let last = http.requests().pop().unwrap();
+    assert_eq!(query_of(&last)["uris"], "spotify:show:s1");
 }
 
 #[tokio::test]

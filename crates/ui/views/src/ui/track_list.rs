@@ -112,7 +112,7 @@ const TOOLS_WIDTH: Pixels = px(210.);
 /// A page narrower than this has the buttons under the cover.
 const NARROW: Pixels = px(640.);
 
-/// Search and order of the playlist, at the end of the row with its buttons.
+/// Search and order of the playlist or podcast, at the end of the row with its buttons.
 fn tools(
     vm: &TrackListVm,
     shell: &Entity<ShellVm>,
@@ -139,6 +139,9 @@ fn tools(
             .into_any_element()
     } else {
         let label = match vm.view.sort {
+            Some(sort) if sort.by == SortBy::Added && vm.context.is_podcast() => {
+                format!("{} {}", duckify_i18n::t("list.sort_released"), sort.arrow())
+            }
             Some(sort) => format!("{} {}", sort.by.label(), sort.arrow()),
             None => duckify_i18n::t("list.sort_own"),
         };
@@ -302,8 +305,14 @@ fn hero(
 ) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let tools = (vm.findable && vm.error.is_none()).then(|| tools(vm, shell, focus, t, window, cx));
+    let podcast = vm.context.is_podcast();
     let waits = vm.waits.map(|(loaded, total)| {
-        duckify_i18n::tf("list.loading_rest", &[("n", &loaded), ("total", &total)])
+        let key = if podcast {
+            "list.loading_episodes"
+        } else {
+            "list.loading_rest"
+        };
+        duckify_i18n::tf(key, &[("n", &loaded), ("total", &total)])
     });
 
     let (s_play, s_shuffle) = (shell.clone(), shell.clone());
@@ -353,15 +362,17 @@ fn hero(
                     .style(PillStyle::Primary)
                     .on_click(move |_, cx| s_play.read(cx).play_from_start(&tr1, ctx1.clone())),
             )
-            .child(
-                PillButton::new("list-shuffle", duckify_i18n::t("list.shuffle"))
-                    .icon(IconName::Shuffle)
-                    .on_click(move |_, cx| {
-                        let s = s_shuffle.read(cx);
-                        s.app().shuffle_on();
-                        s.play_from_start(&tr2, ctx2.clone());
-                    }),
-            )
+            .when(!podcast, |d| {
+                d.child(
+                    PillButton::new("list-shuffle", duckify_i18n::t("list.shuffle"))
+                        .icon(IconName::Shuffle)
+                        .on_click(move |_, cx| {
+                            let s = s_shuffle.read(cx);
+                            s.app().shuffle_on();
+                            s.play_from_start(&tr2, ctx2.clone());
+                        }),
+                )
+            })
             .children(match (&vm.context, vm.saved) {
                 (PlayContext::Album(id), Some(saved)) => {
                     Some(collection::save_button(id.clone(), saved, shell))
@@ -540,6 +551,7 @@ pub fn render(
                 // It may still be among the songs that are not here yet.
                 let text = match (vm.view.searches(), vm.waits) {
                     (_, Some(_)) => "list.searching",
+                    (true, None) if vm.context.is_podcast() => "list.episode_not_found",
                     (true, None) => "list.not_found",
                     (false, None) => "list.empty",
                 };

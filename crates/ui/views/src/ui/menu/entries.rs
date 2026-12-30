@@ -158,21 +158,23 @@ fn sort_entries(vm: &ShellVm, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
     // Playlists that Spotify makes do not say when a song was added.
     let open = vm.state().library.open.as_ref();
     let dated = open.is_some_and(|l| l.tracks.iter().any(|t| t.added_at.is_some()));
+    // Its episodes are all by the same people, and have the date they came out.
+    let podcast = matches!(vm.route(), Route::Album(id) if id.is_show());
     let mut out = vec![entry(t("list.sort_own"), None, None, now.is_none())];
     out.push(Entry::Separator);
     out.extend(
         SortBy::ALL
             .into_iter()
             .filter(|by| *by != SortBy::Added || dated)
+            .filter(|by| *by != SortBy::Artist || !podcast)
             .map(|by| {
                 let used = now.filter(|s| s.by == by);
                 let hint = used.map(Sort::direction);
-                entry(
-                    by.label(),
-                    Some(Sort::picked(now, by)),
-                    hint,
-                    used.is_some(),
-                )
+                let label = match by {
+                    SortBy::Added if podcast => t("list.sort_released"),
+                    by => by.label(),
+                };
+                entry(label, Some(Sort::picked(now, by)), hint, used.is_some())
             }),
     );
     out
@@ -483,14 +485,14 @@ fn folder_entries(id: u64, shell: &Entity<ShellVm>) -> Vec<Entry> {
 /// whether it is kept, and its link. Albums and artists have the same one.
 fn page_entries(
     (route, icon): (Route, IconName),
-    radio: Radio,
+    radio: Option<Radio>,
     keep: Item,
     link: Option<ShareLink>,
     shell: &Entity<ShellVm>,
     cx: &App,
 ) -> Vec<Entry> {
     let mut out = open_page(shell.read(cx), route, icon, shell);
-    out.extend(radio_entry(radio, link.is_some(), shell, cx));
+    out.extend(radio.and_then(|r| radio_entry(r, link.is_some(), shell, cx)));
     out.push(keep.into());
     let share = share_entries(link, shell, cx);
     if !share.is_empty() {
@@ -502,10 +504,11 @@ fn page_entries(
 
 fn album_entries(id: &AlbumId, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
     let state = shell.read(cx).state();
-    let (label, icon) = if state.library.has_album(id) {
-        ("menu.remove_from_library", IconName::HeartFilled)
-    } else {
-        ("menu.save_to_library", IconName::Heart)
+    let (label, icon) = match (id.is_show(), state.library.has_album(id)) {
+        (false, true) => ("menu.remove_from_library", IconName::HeartFilled),
+        (false, false) => ("menu.save_to_library", IconName::Heart),
+        (true, true) => ("menu.unfollow", IconName::Check),
+        (true, false) => ("menu.follow_podcast", IconName::Plus),
     };
     let album = id.clone();
     let save = item(t(label), icon, shell, move |s, _, cx| {
@@ -513,7 +516,7 @@ fn album_entries(id: &AlbumId, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> 
     });
     page_entries(
         (Route::Album(id.clone()), IconName::Album),
-        Radio::Album(id.clone()),
+        (!id.is_show()).then(|| Radio::Album(id.clone())),
         save,
         ShareLink::album(state, id),
         shell,
@@ -534,7 +537,7 @@ fn artist_entries(id: &ArtistId, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry
     });
     page_entries(
         (Route::Artist(id.clone()), IconName::Artist),
-        Radio::Artist(id.clone()),
+        Some(Radio::Artist(id.clone())),
         follow,
         ShareLink::artist(state, id),
         shell,
@@ -668,7 +671,12 @@ fn track_entries(
         out.push(go_to(label, IconName::Artist, Route::Artist(a.id.clone())));
     }
     if let Some(album) = album {
-        out.push(go_to(t("menu.go_to_album"), IconName::Album, album));
+        let label = if id.is_episode() {
+            "menu.go_to_podcast"
+        } else {
+            "menu.go_to_album"
+        };
+        out.push(go_to(t(label), IconName::Album, album));
     }
     let share = share_entries(ShareLink::track(track), shell, cx);
     if !share.is_empty() {

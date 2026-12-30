@@ -60,11 +60,13 @@ impl AppState {
     /// An album that is somewhere on screen.
     pub fn album(&self, id: &AlbumId) -> Option<&Album> {
         let l = &self.library;
-        let saved = l.saved_albums.loaded().into_iter().flat_map(|a| a.iter());
+        let saved = [&l.saved_albums, &l.saved_shows].into_iter();
+        let saved = saved.filter_map(|l| l.loaded()).flat_map(|a| a.iter());
         let open = l.open.iter().filter_map(|o| o.album.as_ref());
         let of_artist = l.artist.iter().flat_map(|p| [&p.albums, &p.singles]);
         let of_artist = of_artist.filter_map(|r| r.list.loaded());
-        let found = self.search.results.iter().flat_map(|r| &r.albums.items);
+        let found = self.search.results.iter();
+        let found = found.flat_map(|r| r.albums.items.iter().chain(&r.shows.items));
         saved
             .chain(open)
             .chain(of_artist.flat_map(|a| a.iter()))
@@ -484,6 +486,8 @@ pub struct LibraryState {
     pub new_releases: Arc<Vec<Album>>,
     /// Albums in the library, saved last first.
     pub saved_albums: Loadable<Arc<Vec<Album>>>,
+    /// Podcasts the user follows, followed last first.
+    pub saved_shows: Loadable<Arc<Vec<Album>>>,
     /// Artists the user follows, by name.
     pub followed: Loadable<Arc<Vec<Artist>>>,
     pub follow_access: FollowAccess,
@@ -500,8 +504,14 @@ impl LibraryState {
         own.chain(self.shelves.iter()).find(|p| p.id == *id)
     }
 
+    /// The album is saved, or the podcast followed.
     pub fn has_album(&self, id: &AlbumId) -> bool {
-        let saved = self.saved_albums.loaded();
+        let list = if id.is_show() {
+            &self.saved_shows
+        } else {
+            &self.saved_albums
+        };
+        let saved = list.loaded();
         saved.is_some_and(|all| all.iter().any(|a| a.id == *id))
     }
 

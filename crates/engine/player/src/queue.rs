@@ -588,7 +588,7 @@ impl Queue {
     /// The next song stays the next one. Songs without a place are left out; `false`
     /// if nothing changed.
     pub fn mix_in(&mut self, items: Vec<QueueItem>) -> bool {
-        if self.shuffle != ShuffleMode::Smart {
+        if self.shuffle != ShuffleMode::Smart || self.context.is_podcast() {
             return false;
         }
         let start = self.upcoming_start();
@@ -757,9 +757,10 @@ impl Queue {
     }
 
     /// Pravi `order`; kad je mešanje uključeno, `first` (ako je dat) ide prvi.
+    /// A podcast is never shuffled.
     fn rebuild_order(&mut self, first: Option<usize>) {
         self.order = (0..self.items.len()).collect();
-        if !self.shuffle.is_on() {
+        if !self.shuffle.is_on() || self.context.is_podcast() {
             return;
         }
         if let Some(f) = first {
@@ -889,6 +890,19 @@ mod tests {
         let mut all: Vec<_> = items(10).into_iter().map(|i| i.id).collect();
         all.sort();
         assert_eq!(seen, all);
+    }
+
+    #[test]
+    fn a_podcast_is_heard_in_its_order() {
+        let podcast = PlayContext::Album(duckify_domain::AlbumId::show("s"));
+        let mut q = q();
+        q.set_shuffle(ShuffleMode::Smart);
+        q.set_context(items(8), 0, podcast);
+        assert!(!q.mix_in(vec![QueueItem::new("x".into())]));
+        q.set_shuffle(ShuffleMode::On);
+        for item in &items(8)[1..] {
+            assert_eq!(q.advance(false).unwrap().id, item.id);
+        }
     }
 
     #[test]

@@ -219,8 +219,13 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
                     )
                 })
                 .when_some(album, |d, route| {
+                    let open_label = if *lyrics {
+                        "home.open_album"
+                    } else {
+                        "home.open_podcast"
+                    };
                     d.child(
-                        PillButton::new("hero-album", duckify_i18n::t("home.open_album"))
+                        PillButton::new("hero-album", duckify_i18n::t(open_label))
                             .icon(IconName::Album)
                             .on_click(move |_, cx| {
                                 s3.update(cx, |s, cx| s.navigate(route.clone(), cx))

@@ -212,6 +212,18 @@ impl<A: AuthProvider, H: HttpTransport> TrackReader for WebApiCatalog<A, H> {
 
 impl<A: AuthProvider, H: HttpTransport> AlbumReader for WebApiCatalog<A, H> {
     async fn album(&self, id: &AlbumId) -> Result<AlbumDetails, CatalogError> {
+        if let Some(show) = id.show_id() {
+            let path = format!("shows/{}", seg(show)?);
+            let (album, episodes) = mapping::show(&self.get(&path, &[market()]).await?)?;
+            let tracks = match episodes {
+                Some(first) => first,
+                None => {
+                    self.album_tracks(&album.to_ref(), PageReq::default())
+                        .await?
+                }
+            };
+            return Ok(AlbumDetails { album, tracks });
+        }
         let body = self
             .get(&format!("albums/{}", seg(id.as_str())?), &[market()])
             .await?;
@@ -224,12 +236,13 @@ impl<A: AuthProvider, H: HttpTransport> AlbumReader for WebApiCatalog<A, H> {
         page: PageReq,
     ) -> Result<Page<Track>, CatalogError> {
         let [limit, offset] = paging(page, PAGE_MAX_LIMIT);
-        let body = self
-            .get(
-                &format!("albums/{}/tracks", seg(album.id.as_str())?),
-                &[limit, offset, market()],
-            )
-            .await?;
+        let query = [limit, offset, market()];
+        if let Some(show) = album.id.show_id() {
+            let path = format!("shows/{}/episodes", seg(show)?);
+            return mapping::show_episodes(&self.get(&path, &query).await?, page, album);
+        }
+        let path = format!("albums/{}/tracks", seg(album.id.as_str())?);
+        let body = self.get(&path, &query).await?;
         mapping::album_tracks(&body, page, album)
     }
 }
@@ -556,7 +569,7 @@ impl<A: AuthProvider, H: HttpTransport> SavedTracks for WebApiCatalog<A, H> {
 }
 
 /// Saving and following both go through `/me/library` since February 2026; only the
-/// lists are still read from `/me/albums` and `/me/following`.
+/// lists are still read from `/me/albums`, `/me/shows` and `/me/following`.
 impl<A: AuthProvider, H: HttpTransport> Collection for WebApiCatalog<A, H> {
     async fn saved_albums(&self, page: PageReq) -> Result<Page<Album>, CatalogError> {
         let [limit, offset] = paging(page, PAGE_MAX_LIMIT);
@@ -564,8 +577,17 @@ impl<A: AuthProvider, H: HttpTransport> Collection for WebApiCatalog<A, H> {
         mapping::saved_albums(&body, page)
     }
 
+    async fn saved_shows(&self, page: PageReq) -> Result<Page<Album>, CatalogError> {
+        let [limit, offset] = paging(page, PAGE_MAX_LIMIT);
+        let body = self.get("me/shows", &[limit, offset]).await?;
+        mapping::saved_shows(&body, page)
+    }
+
     async fn set_album_saved(&self, id: &AlbumId, saved: bool) -> Result<(), CatalogError> {
-        let uri = format!("spotify:album:{}", seg(id.as_str())?);
+        let uri = match id.show_id() {
+            Some(show) => format!("spotify:show:{}", seg(show)?),
+            None => format!("spotify:album:{}", seg(id.as_str())?),
+        };
         self.set_in_library(uri, saved).await
     }
 

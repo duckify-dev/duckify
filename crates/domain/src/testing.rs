@@ -247,6 +247,7 @@ pub struct FakeCatalog {
     pub playlists: std::sync::Mutex<Vec<(Playlist, Vec<TrackId>)>>,
     pub saved: std::sync::Mutex<Vec<TrackId>>,
     pub saved_albums: std::sync::Mutex<Vec<AlbumId>>,
+    pub saved_shows: std::sync::Mutex<Vec<AlbumId>>,
     pub followed: std::sync::Mutex<Vec<ArtistId>>,
     /// The login does not allow following artists.
     pub no_following: std::sync::atomic::AtomicBool,
@@ -362,19 +363,23 @@ impl CatalogSearch for FakeCatalog {
             let hits: Vec<_> = self
                 .tracks
                 .iter()
-                .filter(|t| t.name.to_lowercase().contains(&q))
+                .filter(|t| !t.id.is_episode() && t.name.to_lowercase().contains(&q))
                 .cloned()
                 .collect();
             r.tracks = paginate(&hits, page);
         }
-        if kinds.albums {
-            let hits: Vec<_> = self
-                .albums
+        let albums = |shows: bool| -> Vec<_> {
+            self.albums
                 .iter()
-                .filter(|a| a.name.to_lowercase().contains(&q))
+                .filter(|a| a.id.is_show() == shows && a.name.to_lowercase().contains(&q))
                 .cloned()
-                .collect();
-            r.albums = paginate(&hits, page);
+                .collect()
+        };
+        if kinds.albums {
+            r.albums = paginate(&albums(false), page);
+        }
+        if kinds.shows {
+            r.shows = paginate(&albums(true), page);
         }
         if kinds.artists {
             let hits: Vec<_> = self
@@ -710,21 +715,36 @@ impl SavedTracks for FakeCatalog {
     }
 }
 
+impl FakeCatalog {
+    fn saved_of(&self, ids: &std::sync::Mutex<Vec<AlbumId>>, page: PageReq) -> Page<Album> {
+        let ids = ids.lock().expect("lock").clone();
+        let find = |id| self.albums.iter().find(|a| &a.id == id).cloned();
+        let all: Vec<_> = ids.iter().filter_map(find).collect();
+        paginate(&all, page)
+    }
+}
+
 impl Collection for FakeCatalog {
     async fn saved_albums(&self, page: PageReq) -> Result<Page<Album>, CatalogError> {
         self.album_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let ids = self.saved_albums.lock().expect("lock").clone();
-        let find = |id| self.albums.iter().find(|a| &a.id == id).cloned();
-        let all: Vec<_> = ids.iter().filter_map(find).collect();
-        Ok(paginate(&all, page))
+        Ok(self.saved_of(&self.saved_albums, page))
+    }
+
+    async fn saved_shows(&self, page: PageReq) -> Result<Page<Album>, CatalogError> {
+        Ok(self.saved_of(&self.saved_shows, page))
     }
 
     async fn set_album_saved(&self, id: &AlbumId, saved: bool) -> Result<(), CatalogError> {
         if let Some(e) = self.album_fails.lock().expect("lock").clone() {
             return Err(e);
         }
-        let mut g = self.saved_albums.lock().expect("lock");
+        let list = if id.is_show() {
+            &self.saved_shows
+        } else {
+            &self.saved_albums
+        };
+        let mut g = list.lock().expect("lock");
         g.retain(|x| x != id);
         if saved {
             g.insert(0, id.clone());

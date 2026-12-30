@@ -71,9 +71,10 @@ where
                 album: Some(a.album.clone()),
             })
         };
-        // An album's track list does not change once released. Lists saved
-        // before the album itself was kept (version "album") load once more.
-        let probe = Probe::Known(Some("album-2".into()));
+        // An album's track list does not change once released, but a podcast gets new
+        // episodes. Lists saved before the album itself was kept (version "album") load
+        // once more.
+        let probe = Probe::Known((!id.is_show()).then(|| "album-2".into()));
         let c = self.catalog.clone();
         self.open(source, None, Some(title), probe, move |p| {
             let (c, d) = (c.clone(), details.clone());

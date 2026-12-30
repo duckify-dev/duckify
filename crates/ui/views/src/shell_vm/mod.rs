@@ -559,6 +559,7 @@ impl ShellVm {
     fn new_list_search(&mut self, cx: &mut Context<Self>) {
         let hint = match self.route() {
             Route::Saved | Route::Playlist(_) => Some("list.search"),
+            Route::Album(id) if id.is_show() => Some("list.search_episodes"),
             Route::Library => Some("library.search"),
             _ => None,
         };
@@ -588,7 +589,10 @@ impl ShellVm {
             return;
         }
         if self.list_view(cx).is_plain() {
-            self.app.load_quietly(shown);
+            // A podcast can have thousands of episodes, and its length is not shown.
+            if !matches!(self.route(), Route::Album(id) if id.is_show()) {
+                self.app.load_quietly(shown);
+            }
         } else {
             self.app.load_whole(shown);
         }

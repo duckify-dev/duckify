@@ -104,7 +104,11 @@ impl TrackListVm {
                 )
             }
             Route::Album(id) => (
-                t("list.kind_album"),
+                t(if id.is_show() {
+                    "list.kind_podcast"
+                } else {
+                    "list.kind_album"
+                }),
                 PlayContext::Album(id.clone()),
                 String::new(),
                 id.to_string(),
@@ -139,7 +143,12 @@ impl TrackListVm {
             });
         };
         let count = list.total.max(list.tracks.len() as u32);
-        let mut subtitle = format!("{} · {}", pesme(count), length(list));
+        let podcast = context.is_podcast();
+        let mut subtitle = if podcast {
+            duckify_i18n::tn("list.episodes", u64::from(count))
+        } else {
+            format!("{} · {}", pesme(count), length(list))
+        };
         let tracks = view.apply(&list.tracks);
         let unfinished = !list.complete && !list.tracks.is_empty() && list.error.is_none();
         let album = list.album.as_ref();
@@ -165,6 +174,10 @@ impl TrackListVm {
                     .library
                     .playlist(id)
                     .and_then(|p| super::image_url(&p.images, super::COVER_LARGE)),
+                // Episodes have pictures of their own.
+                Route::Album(_) if podcast => {
+                    album.and_then(|a| super::image_url(&a.images, super::COVER_LARGE))
+                }
                 Route::Album(_) => list
                     .tracks
                     .first()
@@ -175,7 +188,15 @@ impl TrackListVm {
             rows: tracks
                 .iter()
                 .enumerate()
-                .map(|(i, t)| track_row(i + 1, t, current, liked))
+                .map(|(i, t)| {
+                    let mut row = track_row(i + 1, t, current, liked);
+                    if podcast {
+                        // Whose they are is said above; when each came out is not.
+                        let date = t.added_at.as_deref().and_then(super::date);
+                        row.artist = date.unwrap_or_default().into();
+                    }
+                    row
+                })
                 .collect(),
             tracks,
             findable: ListView::is_for(&context) && !list.tracks.is_empty(),
@@ -336,6 +357,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(vm.saved, Some(true));
+    }
+
+    #[test]
+    fn a_podcast_shows_when_its_episodes_came_out() {
+        let mut s = state_with_list();
+        let id = duckify_domain::AlbumId::show("s1");
+        let open = s.library.open.as_mut().unwrap();
+        open.source = ListSource::Album(id.clone());
+        open.album = Some(Album {
+            id: id.clone(),
+            name: "Podkast".into(),
+            kind: AlbumKind::Show,
+            artists: vec![],
+            images: vec![],
+            release_date: None,
+            total_tracks: 2,
+        });
+        Arc::make_mut(&mut open.tracks)[0].added_at = Some("2026-12-01".into());
+        open.complete = false;
+        let view = ListView::default();
+        let vm = TrackListVm::from_state(&s, &Route::Album(id), &HashSet::new(), &view).unwrap();
+        assert_eq!(vm.kind, t("list.kind_podcast"));
+        assert_eq!(vm.subtitle, duckify_i18n::tn("list.episodes", 2));
+        assert_eq!(
+            vm.rows[0].artist.to_string(),
+            crate::vm::date("2026-12-01").unwrap()
+        );
+        assert_eq!(vm.rows[1].artist, "", "not known when");
+        assert!(vm.findable);
     }
 
     #[test]

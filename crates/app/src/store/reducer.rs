@@ -87,6 +87,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 shelves: std::mem::take(&mut state.library.shelves),
                 new_releases: std::mem::take(&mut state.library.new_releases),
                 saved_albums: std::mem::take(&mut state.library.saved_albums),
+                saved_shows: std::mem::take(&mut state.library.saved_shows),
                 followed: std::mem::take(&mut state.library.followed),
                 follow_access: std::mem::take(&mut state.library.follow_access),
                 ..LibraryState::default()
@@ -202,6 +203,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.library.artist = Some(page);
         }
         Action::SavedAlbums(albums) => state.library.saved_albums = albums,
+        Action::SavedShows(shows) => state.library.saved_shows = shows,
         Action::FollowedArtists(artists) => state.library.followed = artists,
         // Once allowed it stays so for the whole login; a late "no" changes nothing.
         Action::FollowAccess(access) => {

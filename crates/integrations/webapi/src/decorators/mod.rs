@@ -226,6 +226,14 @@ macro_rules! delegate_ports {
                 self.run(true, || self.inner.saved_albums(page)).await
             }
 
+            async fn saved_shows(
+                &self,
+                page: duckify_domain::PageReq,
+            ) -> Result<duckify_domain::Page<duckify_domain::Album>, duckify_domain::CatalogError>
+            {
+                self.run(true, || self.inner.saved_shows(page)).await
+            }
+
             async fn set_album_saved(
                 &self,
                 id: &duckify_domain::AlbumId,

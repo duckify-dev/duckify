@@ -225,6 +225,29 @@ async fn an_album_is_saved_and_goes_back_if_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn podcasts_are_a_list_of_their_own() {
+    let mut c = Arc::into_inner(catalog()).unwrap();
+    let show = Album {
+        kind: AlbumKind::Show,
+        ..album("spotify:show:s1")
+    };
+    c.albums.push(show.clone());
+    let c = Arc::new(c);
+    let kv = Arc::default();
+    let (app, _) = app(&c, &kv);
+    let h = app.handle();
+    log_in(&h).await;
+    h.load_collection();
+    until(&h, |s| s.library.saved_shows.loaded().is_some()).await;
+    h.save_album(show.clone(), true);
+    let s = until(&h, |s| s.library.has_album(&show.id)).await;
+    assert_eq!(s.library.saved_shows.loaded().unwrap().len(), 1);
+    until_true(|| c.saved_shows.lock().unwrap().len() == 1).await;
+    until(&h, |s| albums(s) == 119).await;
+    assert_eq!(c.saved_albums.lock().unwrap().len(), 119);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn following_waits_for_the_permission_of_an_old_login() {
     let c = catalog();
     c.no_following.store(true, SeqCst);
