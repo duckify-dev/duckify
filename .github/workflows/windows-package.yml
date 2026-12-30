@@ -38,6 +38,14 @@ jobs:
           DUCKIFY_UPDATE_KEY: ${{ inputs.update-key }}
         run: cargo build --release -p duckify
 
+      # Named after the app, because the zip can be unpacked into a folder with other things.
+      - name: Add the licenses
+        shell: pwsh
+        run: |
+          Copy-Item LICENSE target/release/Duckify-LICENSE.txt
+          python scripts/third-party-notices.py target/release/Duckify-THIRD-PARTY-NOTICES.txt
+          if ($LASTEXITCODE -ne 0) { throw "The notices failed with exit code $LASTEXITCODE" }
+
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
 
@@ -50,6 +58,7 @@ jobs:
           $package = "target/release/Duckify-$env:RELEASE_TAG-windows-$env:ARCH"
           New-Item -ItemType Directory -Force -Path $package | Out-Null
           Copy-Item target/release/duckify.exe "$package/Duckify.exe"
+          Copy-Item target/release/Duckify-LICENSE.txt, target/release/Duckify-THIRD-PARTY-NOTICES.txt $package
           $archive = "$package.zip"
           Compress-Archive -Path "$package/*" -DestinationPath $archive
 
