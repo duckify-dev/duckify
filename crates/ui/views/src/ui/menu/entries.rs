@@ -357,10 +357,6 @@ fn create_entries(shell: &Entity<ShellVm>) -> Vec<Entry> {
     ]
 }
 
-/// "Find duplicates" stays out of the menu until removing single copies is tried on a real
-/// Spotify account: at worst Spotify could remove other songs than the marked ones.
-const FIND_DUPLICATES: bool = false;
-
 fn playlist_entries(id: &PlaylistId, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
     let vm = shell.read(cx);
     let mut out: Vec<Entry> = Vec::new();
@@ -378,7 +374,7 @@ fn playlist_entries(id: &PlaylistId, shell: &Entity<ShellVm>, cx: &App) -> Vec<E
     out.extend(radio_entry(radio, link.is_some(), shell, cx));
     out.extend(share_entries(link, shell, cx));
 
-    if FIND_DUPLICATES && vm.can_edit(id) {
+    if vm.can_edit(id) {
         let id = id.clone();
         let label = t("menu.find_duplicates");
         let find = item(label, IconName::Copies, shell, move |s, _, cx| {
