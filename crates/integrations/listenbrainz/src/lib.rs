@@ -46,12 +46,13 @@ pub struct Song {
 }
 
 impl Song {
-    /// `None` when there is not enough to know the song by.
+    /// `None` when there is not enough to know the song by, and for an episode of a
+    /// podcast: ListenBrainz is for music.
     pub fn from_track(track: &Track) -> Option<Self> {
         let artist = track.artist_names();
         let artist = artist.trim();
         let title = track.name.trim();
-        if artist.is_empty() || title.is_empty() {
+        if track.id.is_episode() || artist.is_empty() || title.is_empty() {
             return None;
         }
         let album = track.album.as_ref().map(|a| a.name.trim().to_owned());

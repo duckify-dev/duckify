@@ -382,3 +382,11 @@ fn plays_of_another_user_are_dropped() {
     again.belong_to("b");
     assert_eq!(again.len(), 0);
 }
+
+#[test]
+fn episodes_of_podcasts_are_not_songs() {
+    let mut track = duckify_domain::testing::fake_track("a", "A", "B", "c");
+    assert!(Song::from_track(&track).is_some());
+    track.id = duckify_domain::TrackId::episode("a");
+    assert_eq!(Song::from_track(&track), None);
+}
