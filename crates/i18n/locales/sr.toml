@@ -11,6 +11,10 @@ settings = "Podešavanja"
 [common]
 load_failed = "Nije moglo da se učita."
 
+[start]
+failed = "Duckify nije mogao da se pokrene"
+failed_log = "{error}\n\nViše detalja je u datoteci sa zapisima:\n{log}"
+
 [search]
 placeholder = "Pesme, albumi, izvođači"
 hint = "Upiši naziv pesme, albuma ili izvođača."
