@@ -404,7 +404,7 @@ pub struct CachedList {
     pub tracks: Arc<Vec<Track>>,
     pub total: u32,
     /// Dokle je lista pročitana na serveru. Više od `tracks.len()` kad je servis
-    /// preskočio stavke koje nisu pesme (npr. epizode).
+    /// preskočio stavke koje ne postoje.
     #[serde(default)]
     pub scanned: u32,
     /// Kad je lista poslednji put cela preuzeta (ms od UNIX epohe); 0 = zastarela.
@@ -417,6 +417,9 @@ pub struct CachedList {
     /// Its songs say when they were added. Those saved by older versions do not.
     #[serde(default)]
     pub dated: bool,
+    /// Episodes are in it too. Older versions left them out.
+    #[serde(default)]
+    pub episodes: bool,
 }
 
 /// The playlist list as saved on disk.

@@ -231,6 +231,12 @@ fn tracks_entries(
         .filter(|t| ShareLink::on_spotify(t))
         .map(|t| t.id.clone())
         .collect();
+    // Episodes can be added to a playlist, but not liked.
+    let songs: Vec<_> = known
+        .iter()
+        .filter(|id| !id.is_episode())
+        .cloned()
+        .collect();
     let step_item = |label: &str, to: TracksStep| {
         let s = shell.clone();
         Item::new(t(label), move |_, cx| {
@@ -271,7 +277,7 @@ fn tracks_entries(
         }
         TracksStep::Unlike => {
             let s = shell.clone();
-            let liked: Vec<_> = known
+            let liked: Vec<_> = songs
                 .into_iter()
                 .filter(|id| vm.liked().contains(id))
                 .collect();
@@ -286,8 +292,8 @@ fn tracks_entries(
             ]
         }
         TracksStep::Actions => {
-            let songs = duckify_i18n::tn("list.tracks", count);
-            let title = duckify_i18n::tf("menu.selected", &[("songs", &songs)]);
+            let count = duckify_i18n::tn("list.tracks", count);
+            let title = duckify_i18n::tf("menu.selected", &[("songs", &count)]);
             let mut out = vec![Entry::Note(title)];
             if tracks.iter().any(|t| t.playable) {
                 let queue = |label: &str, icon, f: fn(&ShellVm, &[Track])| {
@@ -315,8 +321,10 @@ fn tracks_entries(
             if !known.is_empty() {
                 let add = step_item("menu.add_to_playlist", TracksStep::PickPlaylist);
                 out.push(Entry::Item(add.icon(IconName::Plus)));
+            }
+            if !songs.is_empty() {
                 // Those that are liked keep their place in Liked Songs.
-                let new: Vec<_> = known
+                let new: Vec<_> = songs
                     .iter()
                     .filter(|id| !vm.liked().contains(id))
                     .cloned()
@@ -603,13 +611,16 @@ fn track_entries(
     // Files on this computer cannot be liked or added.
     let on_spotify = ShareLink::on_spotify(track);
     let radio = Radio::Track(Box::new(track.clone()));
-    out.extend(radio_entry(radio, on_spotify, shell, cx));
+    let song = on_spotify && !id.is_episode();
+    out.extend(radio_entry(radio, song, shell, cx));
 
     separate(&mut out);
     if on_spotify {
         let label = t("menu.add_to_playlist");
         let add = item(label, IconName::Plus, shell, |s, _, cx| s.pick_playlist(cx));
         out.push(add.keep().into());
+    }
+    if song {
         let (label, icon) = if vm.liked().contains(id) {
             ("menu.unlike", IconName::HeartFilled)
         } else {

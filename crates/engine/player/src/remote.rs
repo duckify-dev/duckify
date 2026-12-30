@@ -1349,7 +1349,13 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         {
             return;
         }
-        let Some(next) = self.queue.peek_next().map(|i| i.id.clone()) else {
+        // Soloist queues only songs. An episode is started once this one ends.
+        let Some(next) = self
+            .queue
+            .peek_next()
+            .map(|i| i.id.clone())
+            .filter(|id| !id.is_episode())
+        else {
             return;
         };
         self.enqueue_tried = true;

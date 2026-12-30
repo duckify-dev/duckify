@@ -17,6 +17,7 @@ pub trait CatalogSearch: Send + Sync {
 
 pub trait TrackReader: Send + Sync {
     /// Metapodaci za više pesama; redosled odgovara `ids`, nepostojeće se izostavljaju.
+    /// Episodes come after the songs.
     fn tracks(
         &self,
         ids: &[TrackId],

@@ -21,7 +21,7 @@ pub trait PlaylistReader: Send + Sync {
         page: PageReq,
     ) -> impl Future<Output = Result<Page<Track>, CatalogError>> + Send;
     /// What stands at `count` places from `offset` on, as the service counts them.
-    /// `None` is an item that [`tracks`](Self::tracks) leaves out (an episode); fewer
+    /// `None` is an item that [`tracks`](Self::tracks) leaves out (one that is gone); fewer
     /// than `count` come back at the end of the playlist.
     fn places(
         &self,

@@ -53,6 +53,8 @@ pub enum Hero {
         playing: bool,
         /// Page of the album.
         album: Option<Route>,
+        /// Episodes have no lyrics.
+        lyrics: bool,
     },
     /// Nothing plays: Liked Songs.
     Saved,
@@ -67,6 +69,7 @@ impl Hero {
             cover_url: track_cover(t, COVER_LARGE),
             playing,
             album: album_route(t),
+            lyrics: !t.id.is_episode(),
         })
     }
 }
@@ -184,7 +187,12 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
             ),
         };
     let buttons = match h {
-        Hero::NowPlaying { playing, album, .. } => {
+        Hero::NowPlaying {
+            playing,
+            album,
+            lyrics,
+            ..
+        } => {
             let (s1, s2, s3) = (shell.clone(), shell.clone(), shell.clone());
             let album = album.clone();
             div()
@@ -203,11 +211,13 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
                     .style(PillStyle::Primary)
                     .on_click(move |_, cx| s1.read(cx).app().toggle_pause()),
                 )
-                .child(
-                    PillButton::new("hero-lyrics", duckify_i18n::t("home.lyrics"))
-                        .icon(IconName::Lyrics)
-                        .on_click(move |_, cx| s2.update(cx, |s, cx| s.toggle_lyrics(cx))),
-                )
+                .when(*lyrics, |d| {
+                    d.child(
+                        PillButton::new("hero-lyrics", duckify_i18n::t("home.lyrics"))
+                            .icon(IconName::Lyrics)
+                            .on_click(move |_, cx| s2.update(cx, |s, cx| s.toggle_lyrics(cx))),
+                    )
+                })
                 .when_some(album, |d, route| {
                     d.child(
                         PillButton::new("hero-album", duckify_i18n::t("home.open_album"))

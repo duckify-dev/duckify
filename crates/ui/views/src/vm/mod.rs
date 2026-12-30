@@ -59,10 +59,10 @@ pub fn image_url(images: &[Image], min_width: u32) -> Option<String> {
     best_image(images, min_width).map(|i| i.url.clone())
 }
 
-/// The page of the song's album; local files have none (empty ID).
+/// The page of the song's album; local files (empty ID) and episodes have none.
 pub fn album_route(t: &Track) -> Option<Route> {
     let id = &t.album.as_ref()?.id;
-    (!id.as_str().is_empty()).then(|| Route::Album(id.clone()))
+    (!id.as_str().is_empty() && !id.is_show()).then(|| Route::Album(id.clone()))
 }
 
 /// What the drawn cover of a song is made from: its album, so that all its songs share one.

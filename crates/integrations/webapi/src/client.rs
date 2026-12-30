@@ -32,7 +32,7 @@ const SEARCH_MAX_RESULTS: u32 = 1000;
 const PAGE_MAX_LIMIT: u32 = 50;
 const ARTIST_ALBUMS_MAX_LIMIT: u32 = 10;
 const PLAYLIST_ITEMS_MAX_LIMIT: u32 = 100;
-const SEVERAL_TRACKS_MAX: usize = 50;
+const SEVERAL_MAX: usize = 50;
 const PLAYLIST_WRITE_MAX: usize = 100;
 const LIBRARY_URIS_MAX: usize = 40;
 
@@ -190,12 +190,21 @@ impl<A: AuthProvider, H: HttpTransport> TrackReader for WebApiCatalog<A, H> {
     async fn tracks(&self, ids: &[TrackId]) -> Result<Vec<Track>, CatalogError> {
         // ID koji Spotify ne može da ima (lokalni fajl) isto je što i nepostojeća
         // pesma: ne sme da obori upit za ostale.
-        let ids: Vec<&str> = ids.iter().filter_map(|id| seg(id.as_str()).ok()).collect();
+        let songs: Vec<&str> = ids.iter().filter_map(|id| seg(id.as_str()).ok()).collect();
         let mut out = Vec::with_capacity(ids.len());
-        for chunk in ids.chunks(SEVERAL_TRACKS_MAX) {
+        for chunk in songs.chunks(SEVERAL_MAX) {
             let query = [("ids", chunk.join(",")), market()];
             let body = self.get("tracks", &query).await?;
             out.extend(mapping::several_tracks(&body)?);
+        }
+        let episodes: Vec<&str> = ids
+            .iter()
+            .filter_map(|id| seg(id.episode_id()?).ok())
+            .collect();
+        for chunk in episodes.chunks(SEVERAL_MAX) {
+            let query = [("ids", chunk.join(",")), market()];
+            let body = self.get("episodes", &query).await?;
+            out.extend(mapping::several_episodes(&body)?);
         }
         Ok(out)
     }
@@ -306,7 +315,7 @@ impl<A: AuthProvider, H: HttpTransport> PlaylistReader for WebApiCatalog<A, H> {
                     limit,
                     offset,
                     market(),
-                    ("additional_types", "track".to_owned()),
+                    ("additional_types", "track,episode".to_owned()),
                 ],
             )
             .await?;
@@ -330,7 +339,7 @@ impl<A: AuthProvider, H: HttpTransport> PlaylistReader for WebApiCatalog<A, H> {
                 limit,
                 from,
                 market(),
-                ("additional_types", "track".to_owned()),
+                ("additional_types", "track,episode".to_owned()),
             ];
             let items = mapping::playlist_places(&self.get(&path, &query).await?)?;
             let last = items.len() < page.limit as usize;

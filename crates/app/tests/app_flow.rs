@@ -1844,7 +1844,7 @@ async fn recent_searches_stay_until_logout_and_only_for_their_account() {
 
 // --- editing playlists ---
 
-/// Playlist "p" with these songs, open on screen. An "e" among them is an episode.
+/// Playlist "p" with these songs, open on screen. An "e" among them is an item that is gone.
 async fn open_editable(ids: &[&str]) -> (Arc<FakeCatalog>, App) {
     let tracks = ids.iter().filter(|id| !id.starts_with('e'));
     let c = FakeCatalog::with_tracks(tracks.map(|id| fake_track(id, id, "a", "al")).collect());
@@ -1921,7 +1921,7 @@ async fn songs_move_inside_a_playlist() {
 }
 
 #[tokio::test]
-async fn episodes_do_not_shift_the_moved_song() {
+async fn items_left_out_do_not_shift_the_moved_song() {
     let (c, app) = open_editable(&["e1", "a", "b", "e2", "c", "d"]).await;
     let h = &app.handle();
     assert_eq!(shown(&h.state()), ["a", "b", "c", "d"]);
@@ -2172,7 +2172,7 @@ async fn removed_songs_return_to_their_places() {
 }
 
 #[tokio::test]
-async fn songs_return_among_episodes_and_songs_added_elsewhere() {
+async fn songs_return_among_items_left_out_and_songs_added_elsewhere() {
     use duckify_domain::ports::PlaylistWriter;
     let (c, app) = open_editable(&["e1", "a", "e2", "b", "x", "d"]).await;
     let h = &app.handle();

@@ -22,7 +22,7 @@ pub(super) struct Removal {
     pub runs: Vec<Run>,
     /// The songs that stayed, in their order.
     kept: Arc<Vec<TrackId>>,
-    /// How many items of the playlist (episodes) the list leaves out.
+    /// How many items of the playlist the list leaves out.
     skipped: usize,
     /// How many items should have stayed, if the list was not loaded to its end:
     /// when there are fewer, copies nobody saw went too.

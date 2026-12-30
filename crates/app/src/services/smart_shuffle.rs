@@ -95,7 +95,7 @@ impl Suggestions {
             .chain(queue.suggested.iter().cloned())
             .chain(queue.up_next.iter().cloned())
             .collect();
-        let own = |id: &&TrackId| !queue.mixed_in.contains(id);
+        let own = |id: &&TrackId| !queue.mixed_in.contains(id) && !id.is_episode();
         let request = RecommendationRequest {
             source: source_of(&queue.context),
             seeds: queue

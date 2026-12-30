@@ -63,7 +63,8 @@ impl ShellVm {
         if self.lyrics.contains_key(&track.id) {
             return;
         }
-        let Some(lookup) = crate::hook(cx, |h| h.lyrics.clone()) else {
+        let lookup = crate::hook(cx, |h| h.lyrics.clone());
+        let Some(lookup) = lookup.filter(|_| !track.id.is_episode()) else {
             self.lyrics.insert(track.id, LyricsState::Missing);
             return;
         };

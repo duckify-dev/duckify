@@ -127,8 +127,8 @@ fn bytes_per_second(f: AudioFileFormat) -> usize {
     (kbps * 1024.).ceil() as usize
 }
 
-async fn audio_item(session: &Session, id: SpotifyId) -> Result<AudioItem, SourceError> {
-    let item = AudioItem::get_file(session, SpotifyUri::Track { id })
+async fn audio_item(session: &Session, uri: SpotifyUri) -> Result<AudioItem, SourceError> {
+    let item = AudioItem::get_file(session, uri)
         .await
         .map_err(|e| SourceError::Network(e.to_string()))?;
     if let Err(e) = &item.availability {
@@ -180,11 +180,18 @@ async fn load(
     bitrate: Bitrate,
     id: &TrackId,
 ) -> Result<LibrespotPcm, SourceError> {
-    let spotify_id = SpotifyId::from_base62(id.as_str()).map_err(|_| SourceError::NotFound)?;
+    let episode = id.is_episode();
+    let bare = id.episode_id().unwrap_or(id.as_str());
+    let spotify_id = SpotifyId::from_base62(bare).map_err(|_| SourceError::NotFound)?;
     let session = sessions.get().await?;
-    let item = audio_item(&session, spotify_id).await?;
+    let uri = if episode {
+        SpotifyUri::Episode { id: spotify_id }
+    } else {
+        SpotifyUri::Track { id: spotify_id }
+    };
+    let item = audio_item(&session, uri).await?;
     let audio_track_id = match &item.track_id {
-        SpotifyUri::Track { id } => *id,
+        SpotifyUri::Track { id } | SpotifyUri::Episode { id } => *id,
         _ => {
             return Err(SourceError::Other(
                 "Spotify returned a non-track audio item for a track request".into(),
@@ -213,6 +220,12 @@ async fn load(
         Ok(key) => {
             refusals.got_key(&session.username());
             Some(key)
+        }
+        // Many episodes are not encrypted and have no key. The decoder refuses one that
+        // is. It says nothing about the account, which may still play songs.
+        Err(error) if episode && is_refusal(&error) => {
+            tracing::info!(%id, "no key for the episode, opening it as it is");
+            None
         }
         Err(error) => {
             if is_refusal(&error) {

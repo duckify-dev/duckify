@@ -98,6 +98,11 @@ impl NowPlayingVm {
         self.duration.map(|d| d.mul_f32(fraction.clamp(0.0, 1.0)))
     }
 
+    /// Nobody writes lyrics for those.
+    pub fn is_episode(&self) -> bool {
+        self.track.as_ref().is_some_and(TrackId::is_episode)
+    }
+
     pub fn has_track(&self) -> bool {
         self.track.is_some()
     }

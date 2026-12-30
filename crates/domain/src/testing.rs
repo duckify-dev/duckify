@@ -515,7 +515,7 @@ impl PlaylistReader for FakeCatalog {
         })
     }
 
-    /// An ID without a song stands for an episode.
+    /// An ID without a song stands for something that is gone.
     async fn places(
         &self,
         id: &PlaylistId,

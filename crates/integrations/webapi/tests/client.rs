@@ -111,6 +111,29 @@ async fn several_tracks_are_chunked_and_nulls_dropped() {
 }
 
 #[tokio::test]
+async fn songs_and_episodes_are_asked_for_apart() {
+    let episodes = r#"{"episodes":[null,{"id":"e1","name":"Prva","duration_ms":1000,
+        "type":"episode","images":[{"url":"https://i.scdn.co/image/e","height":64,"width":64}],
+        "show":{"id":"s1","name":"Podkast","images":[]}}]}"#;
+    let http = FakeHttp::default()
+        .route(Method::Get, "tracks", ok(fixture("several_tracks.json")))
+        .route(Method::Get, "episodes", ok(episodes));
+    let api = catalog(&http);
+
+    let ids = [TrackId::new("a"), TrackId::episode("e1")];
+    let found = TrackReader::tracks(&api, &ids).await.unwrap();
+    let episode = found.iter().find(|t| t.id.is_episode()).unwrap();
+    assert_eq!(episode.id, ids[1]);
+    assert_eq!(episode.album.as_ref().unwrap().images.len(), 1);
+    let reqs = http.requests();
+    assert_eq!(query_of(&reqs[0])["ids"], "a");
+    assert_eq!(query_of(&reqs[1])["ids"], "e1");
+
+    TrackReader::tracks(&api, &ids[1..]).await.unwrap();
+    assert_eq!(http.count(), 3, "no empty request for songs");
+}
+
+#[tokio::test]
 async fn album_and_album_tracks_carry_album_ref() {
     let id = "2noRn2Aes5aoNVsU6iWThc";
     let http = FakeHttp::default()
@@ -244,8 +267,8 @@ async fn playlists_read_new_and_legacy_shapes() {
         .unwrap();
     let req = http.requests().pop().unwrap();
     assert_eq!(query_of(&req)["limit"], "5");
-    // item, staro track, lokalni fajl; null i epizoda se preskaču.
-    assert_eq!(page.items.len(), 3);
+    // item, staro track, lokalni fajl, epizoda; null se preskače.
+    assert_eq!(page.items.len(), 4);
     let added = page.items[0].added_at.as_deref();
     assert_eq!(added, Some("2026-03-01T10:00:00Z"));
     assert_eq!(
@@ -256,6 +279,13 @@ async fn playlists_read_new_and_legacy_shapes() {
     let local = &page.items[2];
     assert!(!local.playable);
     assert!(local.id.as_str().starts_with("spotify:local:"));
+    let episode = &page.items[3];
+    assert_eq!(episode.id, TrackId::episode("512ojhOuo1ktJprKbVcKyQ"));
+    let show = episode.album.as_ref().unwrap();
+    assert_eq!(show.id, AlbumId::show("38bS44xjbVVZ3No3ByF1dJ"));
+    assert_eq!(show.images.len(), 1, "the podcast's picture stands in");
+    assert_eq!(episode.artists[0].name, "Neki podkast");
+    assert_eq!(query_of(&req)["additional_types"], "track,episode");
     assert_eq!(
         page.next(),
         Some(PageReq::new(5, 5)),
@@ -325,7 +355,7 @@ async fn playlist_is_renamed_and_reordered() {
     let query = query_of(&reqs[2]);
     assert_eq!((&*query["offset"], &*query["limit"]), ("40", "5"));
     assert_eq!(places.len(), 5, "every item keeps its place");
-    assert_eq!(places.iter().flatten().count(), 3, "null and an episode");
+    assert_eq!(places.iter().flatten().count(), 4, "all but the null");
     let expected = serde_json::json!({
         "range_start": 7, "insert_before": 3, "range_length": 1, "snapshot_id": "s1"
     });

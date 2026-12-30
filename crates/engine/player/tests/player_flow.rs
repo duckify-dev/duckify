@@ -176,13 +176,13 @@ fn pause_stops_writing_and_next_jumps() {
 }
 
 #[test]
-fn crossfade_overlaps_tracks_and_same_album_is_gapless() {
+fn crossfade_overlaps_tracks_but_not_one_album_or_an_episode() {
     use duckify_domain::AlbumId;
     use duckify_mixer::{EqualPower, FadePolicy};
-    let run = |same_album: bool| {
+    let run = |same_album: bool, second: &str| {
         let src = FakeTrackSource::new()
             .with_track("a", 440.0, Duration::from_millis(2000))
-            .with_track("b", 660.0, Duration::from_millis(2000));
+            .with_track(second, 660.0, Duration::from_millis(2000));
         let sink = SharedSink::new(AudioFormat::CD.samples_for(Duration::from_millis(300)));
         sink.start_device();
         let mut cfg = PlayerConfig {
@@ -192,7 +192,7 @@ fn crossfade_overlaps_tracks_and_same_album_is_gapless() {
         cfg.mixer.preload_ahead = Duration::from_millis(1500);
         let (p, rx) = Player::spawn(src, sink.clone(), cfg).unwrap();
         let album = same_album.then(|| AlbumId::new("x"));
-        let tracks = ["a", "b"]
+        let tracks = ["a", second]
             .iter()
             .map(|i| QueueItem {
                 id: TrackId::new(*i),
@@ -212,9 +212,11 @@ fn crossfade_overlaps_tracks_and_same_album_is_gapless() {
     };
     let full = AudioFormat::CD.samples_for(Duration::from_millis(4000));
     let faded = AudioFormat::CD.samples_for(Duration::from_millis(3500));
-    let gapless = run(true);
-    let crossfaded = run(false);
+    let gapless = run(true, "b");
+    let crossfaded = run(false, "b");
+    let episode = run(false, "spotify:episode:e");
     assert!(gapless.abs_diff(full) < 4096, "gapless {gapless} vs {full}");
+    assert!(episode.abs_diff(full) < 4096, "episode {episode} vs {full}");
     assert!(
         crossfaded.abs_diff(faded) < 4096,
         "crossfade {crossfaded} vs {faded}"

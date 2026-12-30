@@ -224,6 +224,7 @@ impl RenderOnce for TrackRow {
                     .child(d.album),
             );
         }
+        let has_like = self.on_like.is_some();
         let mut like = IconButton::new(
             "like",
             if d.liked {
@@ -238,14 +239,22 @@ impl RenderOnce for TrackRow {
         if let Some(f) = self.on_like {
             like = like.on_click(move |w, cx| f(w, cx));
         }
-        row = row.child(div().flex_none().child(like)).child(
-            div()
-                .w(columns::DURATION)
-                .flex_none()
-                .flex()
-                .justify_end()
-                .child(d.duration),
-        );
+        row = row
+            .child(
+                // What cannot be liked keeps the place empty.
+                div()
+                    .w(columns::LIKE)
+                    .flex_none()
+                    .when(has_like, |d| d.child(like)),
+            )
+            .child(
+                div()
+                    .w(columns::DURATION)
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .child(d.duration),
+            );
         if let Some(f) = self.on_menu {
             row = row.on_mouse_down(gpui::MouseButton::Right, move |e, w, cx| {
                 f(e.position, w, cx)

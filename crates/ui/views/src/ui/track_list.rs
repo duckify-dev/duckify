@@ -236,7 +236,7 @@ fn track_row(
         PlayContext::Playlist(p) => Some(p.clone()),
         _ => None,
     };
-    TrackRow::new((id_prefix, i), row.clone())
+    let line = TrackRow::new((id_prefix, i), row.clone())
         .show_album(show_album(context))
         .selected(selected)
         .on_pick(move |keys, _, cx| {
@@ -254,12 +254,11 @@ fn track_row(
                 };
                 s3.update(cx, |s, cx| s.open_song_menu(&menu_list, i, kind, pos, cx));
             }
-        })
-        .on_like(move |_, cx| {
-            if let Some(id) = id.clone() {
-                s2.update(cx, |s, cx| s.toggle_like(id, cx));
-            }
-        })
+        });
+    match id.filter(|id| !id.is_episode()) {
+        Some(id) => line.on_like(move |_, cx| s2.update(cx, |s, cx| s.toggle_like(id.clone(), cx))),
+        None => line,
+    }
 }
 
 /// Redovi pesama sa zaglavljem kolona, svi odjednom; za kratke liste (pretraga).

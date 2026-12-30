@@ -570,6 +570,7 @@ mod tests {
                     scanned: 1,
                     fetched_at_ms: 0,
                     dated: true,
+                    episodes: true,
                 }),
                 refresh: true,
             },

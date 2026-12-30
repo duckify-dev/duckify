@@ -317,7 +317,7 @@ pub fn render(
     let right_min = px(sizes.right_width(layout));
 
     // --- levo: omot, naslov, srce ---
-    let like_id = vm.track.clone();
+    let like_id = vm.track.clone().filter(|id| !id.is_episode());
     let left = div()
         .flex()
         .flex_1()
@@ -563,7 +563,7 @@ pub fn render(
                 d.child(quality_icon(q, t).mr(m.space_2))
             }
         })
-        .when(layout.lyrics, |d| {
+        .when(layout.lyrics && !vm.is_episode(), |d| {
             let s = shell.clone();
             d.child(
                 IconButton::new("bar-lyrics", IconName::Lyrics)

@@ -41,7 +41,7 @@
     {
       "added_at": "2021-01-01T10:00:00Z",
       "is_local": false,
-      "item": {"id": "512ojhOuo1ktJprKbVcKyQ", "name": "Neka epizoda podkasta", "duration_ms": 3600000, "type": "episode"}
+      "item": {"id": "512ojhOuo1ktJprKbVcKyQ", "name": "Neka epizoda podkasta", "duration_ms": 3600000, "type": "episode", "show": {"id": "38bS44xjbVVZ3No3ByF1dJ", "name": "Neki podkast", "images": [{"url": "https://i.scdn.co/image/show", "height": 640, "width": 640}]}}
     }
   ],
   "limit": 5, "next": "https://api.spotify.com/v1/playlists/3cEYpjA9oz9GiPac4AsH4n/items?offset=5&limit=5",
