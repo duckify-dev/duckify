@@ -16,6 +16,7 @@ mod fading;
 mod greeting;
 pub mod home;
 pub mod links;
+pub mod listenbrainz;
 pub mod lyrics;
 mod lyrics_scroll;
 pub mod menu;

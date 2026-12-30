@@ -68,12 +68,14 @@ pub struct Hooks {
     pub updates: Option<std::sync::Arc<dyn UpdateHook>>,
     /// Starting with the system (absent = this copy cannot do it).
     pub autostart: Option<std::sync::Arc<dyn AutostartHook>>,
+    /// Recording on ListenBrainz (absent = this copy cannot do it).
+    pub listenbrainz: Option<std::sync::Arc<dyn ListenBrainzHook>>,
     /// The system's window for sharing a link (absent = this system has none).
     pub share: Option<ShareWindow>,
     /// Duckify was started with [`BACKGROUND_ARG`] and opens no window by itself. Called
     /// when the user opens the first one: from then on a sign-in may open the browser.
     pub background: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
-    /// The state behind `engine` or `updates` changed; the window is then redrawn.
+    /// The state behind `engine`, `updates` or `listenbrainz` changed; the window is then redrawn.
     pub hooks_changed: Option<mpsc::UnboundedReceiver<()>>,
     /// Network proxy in Settings (absent = nothing here uses the network).
     pub proxy: Option<std::sync::Arc<dyn ProxyHook>>,
@@ -269,6 +271,40 @@ pub struct NewVersion {
     pub page: String,
     /// `false` = Duckify cannot install it by itself.
     pub automatic: bool,
+}
+
+/// Records what the user listens to on their ListenBrainz profile.
+pub trait ListenBrainzHook: Send + Sync {
+    fn status(&self) -> ListenBrainzStatus;
+    /// Connects with the token from the user's profile page. `false`: it is not a token.
+    fn connect(&self, token: &str) -> bool;
+    /// Stops checking the token.
+    fn cancel(&self);
+    fn disconnect(&self);
+    /// Whether songs played through Soloist are recorded; `None` = this run does not use it.
+    fn records_soloist(&self) -> Option<bool>;
+    /// Remembered.
+    fn set_records_soloist(&self, on: bool);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListenBrainzStatus {
+    Disconnected,
+    /// The token is being checked.
+    Connecting,
+    /// ListenBrainz could not be reached to check it.
+    Failed,
+    /// ListenBrainz does not know it.
+    WrongToken,
+    Connected {
+        user: String,
+        /// Songs that could not be sent yet.
+        unsent: usize,
+    },
+    /// ListenBrainz does not accept the token any more.
+    Expired {
+        user: String,
+    },
 }
 
 /// Starts a lyrics lookup; `Ok(None)` = no lyrics known for the song.

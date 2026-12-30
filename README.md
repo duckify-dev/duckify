@@ -28,6 +28,7 @@ Music plays directly on your computer, through the built-in player or Spotify So
 - **Queue:** drag songs to reorder them, start a radio from a song, or let smart shuffle suggest similar ones.
 - **Sound:** an equalizer with your own profiles, and crossfade that can pick the moment and length for each pair of songs. With Soloist there is no crossfade, and the equalizer works only on macOS 14.2 or later.
 - **Lyrics** that follow the song, from the open database [LRCLIB](https://lrclib.net). Click a line to jump to it.
+- **[ListenBrainz](https://listenbrainz.org):** record the songs you play on your public profile, free of charge. Off until you connect an account in Settings.
 - **Spotify Connect:** see your other devices, move the music to them and control them.
 - **In the background:** a mini player, media keys, a menu bar or tray icon and a sleep timer.
 - **Your look:** light and dark, with a color from the album cover or one of six palettes.
