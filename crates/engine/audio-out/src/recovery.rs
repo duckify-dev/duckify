@@ -34,7 +34,8 @@ const BACKOFF_START: Duration = Duration::from_millis(50);
 const FADE_OUT: Duration = Duration::from_millis(40);
 const BACKOFF_MAX: Duration = Duration::from_secs(2);
 
-/// Pokreće kontrolnu nit i čeka prvo otvaranje streama.
+/// Pokreće kontrolnu nit i čeka prvo otvaranje streama. If that fails (a computer without
+/// speakers, a remote desktop), the thread keeps trying, as it does for a lost device.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn(
     shared: Arc<Shared>,
@@ -62,27 +63,18 @@ pub(crate) fn spawn(
                 broken: false,
                 failures: 0,
             };
-            let first = control.reopen(false);
-            let ok = first.is_ok();
-            if ok {
-                control.start_watcher();
-            }
-            let _ = ready_tx.send(first);
-            if ok {
-                control.run(&rx);
-            }
+            let _ = control.reopen(false);
+            control.start_watcher();
+            let _ = ready_tx.send(());
+            control.run(&rx);
             control.shutdown();
         })
         .map_err(|e| OutputError::Backend(format!("kontrolna nit: {e}")))?;
 
-    match ready_rx.recv() {
-        Ok(Ok(())) => Ok(handle),
-        Ok(Err(e)) => {
-            let _ = handle.join();
-            Err(e)
-        }
-        Err(_) => Err(OutputError::Backend("kontrolna nit je pala".into())),
-    }
+    ready_rx
+        .recv()
+        .map_err(|_| OutputError::Backend("kontrolna nit je pala".into()))?;
+    Ok(handle)
 }
 
 struct Control {
@@ -282,7 +274,12 @@ impl Control {
                 if self.failures == 1 && announce {
                     let _ = self.events.send(SinkEvent::Error(e.clone()));
                 }
-                tracing::warn!("opening output failed ({e}); attempt {}", self.failures);
+                // It may go on for as long as the computer has no output.
+                if self.failures == 1 {
+                    tracing::warn!("opening output failed ({e}); trying again until it works");
+                } else {
+                    tracing::debug!("opening output failed ({e}); attempt {}", self.failures);
+                }
                 Err(e)
             }
         }

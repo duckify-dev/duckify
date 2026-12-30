@@ -11,6 +11,10 @@ settings = "Settings"
 [common]
 load_failed = "Couldn't load."
 
+[start]
+failed = "Duckify could not start"
+failed_log = "{error}\n\nThe log file has more details:\n{log}"
+
 [search]
 placeholder = "Songs, albums, artists"
 hint = "Type the name of a song, album or artist."

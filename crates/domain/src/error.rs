@@ -57,6 +57,10 @@ pub enum CatalogError {
     NeedsApiKey,
     #[error("Spotify rate limit reached{}", wait_text(*retry_after))]
     RateLimited { retry_after: Option<Duration> },
+    /// Spotify counts some requests for each API key. The rest of its API still works, and
+    /// asking again before `retry_after` does not help.
+    #[error("Spotify's limit for this kind of request is used up{}", wait_text(*retry_after))]
+    QuotaExceeded { retry_after: Option<Duration> },
     #[error("network error: {0}")]
     Network(String),
     #[error("server error ({status})")]
@@ -84,6 +88,14 @@ fn wait_text(d: Option<Duration>) -> String {
 }
 
 impl CatalogError {
+    /// How long Spotify asked to wait before the next request.
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::RateLimited { retry_after } | Self::QuotaExceeded { retry_after } => *retry_after,
+            _ => None,
+        }
+    }
+
     /// Da li ima smisla ponoviti zahtev (koristi `Retrying` dekorator).
     pub fn is_retryable(&self) -> bool {
         matches!(
