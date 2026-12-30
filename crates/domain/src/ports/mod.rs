@@ -8,6 +8,7 @@
 pub mod auth;
 pub mod catalog;
 pub mod library;
+pub mod links;
 pub mod output;
 pub mod personal;
 pub mod playback;
@@ -20,6 +21,7 @@ pub mod system;
 pub use auth::*;
 pub use catalog::*;
 pub use library::*;
+pub use links::*;
 pub use output::*;
 pub use personal::*;
 pub use playback::*;

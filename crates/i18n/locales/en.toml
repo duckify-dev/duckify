@@ -17,7 +17,7 @@ failed_log = "{error}\n\nThe log file has more details:\n{log}"
 
 [search]
 placeholder = "Songs, albums, artists"
-hint = "Type the name of a song, album or artist."
+hint = "Type the name of a song, album or artist, or paste a Spotify link."
 no_results = "No results for “{query}”."
 tracks = "Songs"
 albums_playlists = "Albums and playlists"
@@ -26,6 +26,10 @@ recent = "Recent searches"
 clear_recent = "Clear all"
 kind_song = "Song"
 kind_artist = "Artist"
+link_missing = "This link leads to something that does not exist or is private."
+link_spotifys_playlist = "Spotify does not let other apps open the playlists it makes itself."
+link_podcast = "Duckify does not play podcasts."
+link_unsupported = "Duckify cannot open this Spotify link. It opens songs, albums, artists and playlists."
 
 [list]
 save = "Save"

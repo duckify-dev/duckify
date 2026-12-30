@@ -234,6 +234,22 @@ pub struct SearchState {
     pub loading: bool,
     pub results: Option<SearchResults>,
     pub error: Option<String>,
+    /// The query is a link and leads to this page. `results` hold it too.
+    pub opens: Option<RecentSearch>,
+    /// The query is a link that cannot be opened.
+    pub link_problem: Option<LinkProblem>,
+}
+
+/// Why a link to Spotify does not open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkProblem {
+    /// It is not there, or not for this account.
+    Missing,
+    /// One of Spotify's own playlists: the Web API does not give them.
+    SpotifysPlaylist,
+    Podcast,
+    /// Not a page that Duckify has.
+    Unsupported,
 }
 
 /// Something the user searched for, or opened from the results.

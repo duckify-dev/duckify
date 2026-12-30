@@ -1,8 +1,8 @@
 //! Akcije: jedini način da se promeni `AppState`.
 
 use super::state::{
-    ArtistPage, CachedList, FollowAccess, HomeShelves, KeptPage, KeyCheck, ListSource, Loadable,
-    RecentSearch, SessionStatus, Sleep,
+    ArtistPage, CachedList, FollowAccess, HomeShelves, KeptPage, KeyCheck, LinkProblem, ListSource,
+    Loadable, RecentSearch, SessionStatus, Sleep,
 };
 use duckify_domain::ports::ApiKey;
 use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track};
@@ -35,6 +35,11 @@ pub enum Action {
     SearchFinished {
         query: String,
         result: Result<SearchResults, CatalogError>,
+    },
+    /// The query was a link; this is where it leads.
+    LinkFollowed {
+        query: String,
+        result: Result<RecentSearch, LinkProblem>,
     },
     /// The recent searches as they stand now.
     RecentSearches(Arc<Vec<RecentSearch>>),

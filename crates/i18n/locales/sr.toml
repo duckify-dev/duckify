@@ -17,7 +17,7 @@ failed_log = "{error}\n\nViše detalja je u datoteci sa zapisima:\n{log}"
 
 [search]
 placeholder = "Pesme, albumi, izvođači"
-hint = "Upiši naziv pesme, albuma ili izvođača."
+hint = "Upiši naziv pesme, albuma ili izvođača, ili nalepi Spotify link."
 no_results = "Nema rezultata za „{query}“."
 tracks = "Pesme"
 albums_playlists = "Albumi i plejliste"
@@ -26,6 +26,10 @@ recent = "Skorašnje pretrage"
 clear_recent = "Obriši sve"
 kind_song = "Pesma"
 kind_artist = "Izvođač"
+link_missing = "Ovo što link otvara ne postoji ili je privatno."
+link_spotifys_playlist = "Spotify ne dozvoljava drugim aplikacijama da otvore plejliste koje sam pravi."
+link_podcast = "Duckify ne pušta podkaste."
+link_unsupported = "Duckify ne može da otvori ovaj Spotify link. Otvara pesme, albume, izvođače i plejliste."
 
 [list]
 save = "Sačuvaj"
