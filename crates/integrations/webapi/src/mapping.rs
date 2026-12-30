@@ -112,6 +112,7 @@ fn parse<T: DeserializeOwned>(body: &str) -> Result<T, CatalogError> {
 
 pub(crate) fn track_uri(id: &TrackId) -> String {
     // Lokalni fajlovi već nose pun URI (vidi `map_playlist_item`).
+    // So do episodes.
     if id.as_str().starts_with("spotify:") {
         id.as_str().to_owned()
     } else {
@@ -153,6 +154,9 @@ pub(crate) fn search_types(kinds: duckify_domain::SearchKinds) -> String {
     }
     if kinds.playlists {
         t.push("playlist");
+    }
+    if kinds.shows {
+        t.push("show");
     }
     t.join(",")
 }
@@ -220,6 +224,21 @@ struct TrackDto {
     /// "track" ili "episode" (u plejlistama).
     #[serde(default, rename = "type")]
     kind: Option<String>,
+    /// Episodes only: their own pictures, and the podcast.
+    #[serde(default)]
+    images: Option<Vec<ImageDto>>,
+    #[serde(default)]
+    show: Option<ShowRefDto>,
+    #[serde(default)]
+    release_date: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ShowRefDto {
+    id: String,
+    name: String,
+    #[serde(default)]
+    images: Option<Vec<ImageDto>>,
 }
 
 #[derive(Deserialize)]
@@ -244,6 +263,26 @@ struct FullAlbumDto {
     #[serde(flatten)]
     album: AlbumDto,
     tracks: PagingDto<TrackDto>,
+}
+
+#[derive(Deserialize)]
+struct ShowDto {
+    id: String,
+    name: String,
+    #[serde(default)]
+    publisher: Option<String>,
+    #[serde(default)]
+    images: Option<Vec<ImageDto>>,
+    #[serde(default)]
+    total_episodes: u32,
+    /// The first episodes; only in `GET /shows/{id}`.
+    #[serde(default)]
+    episodes: Option<PagingDto<TrackDto>>,
+}
+
+#[derive(Deserialize)]
+struct SavedShowDto {
+    show: Option<ShowDto>,
 }
 
 #[derive(Deserialize)]
@@ -368,6 +407,14 @@ struct SearchDto {
     artists: Option<PagingDto<ArtistDto>>,
     #[serde(default)]
     playlists: Option<PagingDto<PlaylistDto>>,
+    #[serde(default)]
+    shows: Option<PagingDto<ShowDto>>,
+}
+
+#[derive(Deserialize)]
+struct SeveralEpisodesDto {
+    #[serde(default)]
+    episodes: Vec<Option<TrackDto>>,
 }
 
 #[derive(Deserialize)]
@@ -408,10 +455,47 @@ fn album_kind(t: Option<&str>) -> AlbumKind {
     }
 }
 
-/// `None` za epizode i stavke bez ID-ja koje nisu lokalni fajlovi.
+/// A podcast episode as something to play: the podcast stands where a song has its
+/// artist and album. It has no artist's page, so the artist has no ID.
+fn map_episode(e: TrackDto, show: Option<&AlbumRef>) -> Option<Track> {
+    let own = images(e.images.unwrap_or_default());
+    let show = show.cloned().or_else(|| {
+        e.show.map(|s| AlbumRef {
+            id: AlbumId::show(&s.id),
+            name: s.name,
+            images: images(s.images.unwrap_or_default()),
+        })
+    });
+    let album = show.map(|s| AlbumRef {
+        images: if own.is_empty() { s.images } else { own },
+        ..s
+    });
+    Some(Track {
+        id: TrackId::episode(&e.id?),
+        name: e.name,
+        artists: album
+            .iter()
+            .map(|show| ArtistRef {
+                id: ArtistId::new(""),
+                name: show.name.clone(),
+            })
+            .collect(),
+        album,
+        duration: Duration::from_millis(e.duration_ms),
+        disc_number: 0,
+        track_number: 0,
+        explicit: e.explicit,
+        playable: e.is_playable.unwrap_or(true) && e.restrictions.is_none(),
+        added_at: None,
+    })
+}
+
+/// `None` za stavke bez ID-ja koje nisu lokalni fajlovi.
 fn map_track(t: TrackDto, album_override: Option<&AlbumRef>) -> Option<Track> {
-    if t.kind.as_deref().is_some_and(|k| k != "track") {
-        return None;
+    match t.kind.as_deref() {
+        None | Some("track") => {}
+        Some("episode") => return map_episode(t, album_override),
+        Some(_) => return None,
     }
     let id = match (t.id, t.is_local, t.uri) {
         (Some(id), false, _) => TrackId::new(id),
@@ -460,6 +544,25 @@ fn map_album(a: AlbumDto) -> Album {
         images: images(a.images),
         release_date: a.release_date.filter(|d| !d.is_empty()),
         total_tracks: a.total_tracks,
+    }
+}
+
+fn map_show(s: ShowDto) -> Album {
+    let publisher = s.publisher.filter(|p| !p.is_empty());
+    Album {
+        id: AlbumId::show(&s.id),
+        name: s.name,
+        kind: AlbumKind::Show,
+        artists: publisher
+            .into_iter()
+            .map(|name| ArtistRef {
+                id: ArtistId::new(""),
+                name,
+            })
+            .collect(),
+        images: images(s.images.unwrap_or_default()),
+        release_date: None,
+        total_tracks: s.total_episodes,
     }
 }
 
@@ -534,6 +637,10 @@ pub(crate) fn search(body: &str, req: PageReq) -> Result<SearchResults, CatalogE
             .playlists
             .map(|p| map_page(p, req, |p| Some(map_playlist(p))))
             .unwrap_or_else(Page::empty),
+        shows: dto
+            .shows
+            .map(|p| map_page(p, req, |s| Some(map_show(s))))
+            .unwrap_or_else(Page::empty),
     })
 }
 
@@ -546,6 +653,42 @@ pub(crate) fn several_tracks(body: &str) -> Result<Vec<Track>, CatalogError> {
         .flatten()
         .filter_map(|t| map_track(t, None))
         .collect())
+}
+
+/// `GET /episodes?ids=...`
+pub(crate) fn several_episodes(body: &str) -> Result<Vec<Track>, CatalogError> {
+    let dto: SeveralEpisodesDto = parse(body)?;
+    let found = dto.episodes.into_iter().flatten();
+    Ok(found.filter_map(|e| map_episode(e, None)).collect())
+}
+
+fn episode_page(p: PagingDto<TrackDto>, req: PageReq, show: &AlbumRef) -> Page<Track> {
+    map_page(p, req, |mut e| {
+        let added_at = e.release_date.take().filter(|d| !d.is_empty());
+        let episode = map_episode(e, Some(show))?;
+        Some(Track {
+            added_at,
+            ..episode
+        })
+    })
+}
+
+/// `GET /shows/{id}`, with its first episodes if they came along.
+pub(crate) fn show(body: &str) -> Result<(Album, Option<Page<Track>>), CatalogError> {
+    let mut dto: ShowDto = parse(body)?;
+    let episodes = dto.episodes.take();
+    let show = map_show(dto);
+    let episodes = episodes.map(|p| episode_page(p, PageReq::default(), &show.to_ref()));
+    Ok((show, episodes))
+}
+
+/// `GET /shows/{id}/episodes`.
+pub(crate) fn show_episodes(
+    body: &str,
+    req: PageReq,
+    show: &AlbumRef,
+) -> Result<Page<Track>, CatalogError> {
+    Ok(episode_page(parse(body)?, req, show))
 }
 
 /// Pesme u odgovoru nemaju album, pa se dodaje kratka referenca na njega.
@@ -597,7 +740,7 @@ pub(crate) fn playlist_page(body: &str, req: PageReq) -> Result<Page<Playlist>, 
     Ok(map_page(dto, req, |p| Some(map_playlist(p))))
 }
 
-/// `GET /playlists/{id}/items`: čita `item`, pa staro `track`; epizode se preskaču.
+/// `GET /playlists/{id}/items`: čita `item`, pa staro `track`.
 pub(crate) fn playlist_items(body: &str, req: PageReq) -> Result<Page<Track>, CatalogError> {
     let dto: PagingDto<PlaylistItemDto> = parse(body)?;
     Ok(map_page(dto, req, |i| {
@@ -631,6 +774,12 @@ pub(crate) fn saved_tracks(body: &str, req: PageReq) -> Result<Page<Track>, Cata
 pub(crate) fn saved_albums(body: &str, req: PageReq) -> Result<Page<Album>, CatalogError> {
     let dto: PagingDto<SavedAlbumDto> = parse(body)?;
     Ok(map_page(dto, req, |i| i.album.map(map_album)))
+}
+
+/// `GET /me/shows`.
+pub(crate) fn saved_shows(body: &str, req: PageReq) -> Result<Page<Album>, CatalogError> {
+    let dto: PagingDto<SavedShowDto> = parse(body)?;
+    Ok(map_page(dto, req, |i| i.show.map(map_show)))
 }
 
 /// `GET /me/following`.

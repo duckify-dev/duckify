@@ -496,8 +496,10 @@ fn names<'a>(list: impl Iterator<Item = &'a Playlist>) -> HashMap<PlaylistId, St
 pub(super) fn check_liked<C: SavedTracks + 'static>(
     catalog: Arc<C>,
     bus: EventBus,
-    ids: Vec<TrackId>,
+    mut ids: Vec<TrackId>,
 ) {
+    // Liked Songs hold no episodes.
+    ids.retain(|id| !id.is_episode());
     if ids.is_empty() {
         return;
     }

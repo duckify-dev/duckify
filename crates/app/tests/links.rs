@@ -6,7 +6,7 @@ use duckify_domain::testing::{
     fake_playlist, fake_track, FakeAuth, FakeCatalog, FakePersonalPlaylists, FakeSink,
     FakeTrackSource,
 };
-use duckify_domain::{Album, AlbumKind, Artist, AudioFormat, CatalogError};
+use duckify_domain::{Album, AlbumId, AlbumKind, Artist, AudioFormat, CatalogError, TrackId};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,6 +17,8 @@ const ARTIST: &str = "3333333333333333333333";
 const PLAYLIST: &str = "4444444444444444444444";
 const MIX: &str = "37i9dQZF1E4444444444mx";
 const EDITORIAL: &str = "37i9dQZF1DX44444444444";
+const SHOW: &str = "6666666666666666666666";
+const EPISODE: &str = "7777777777777777777777";
 const NOTHING: &str = "5555555555555555555555";
 
 struct Short;
@@ -35,7 +37,10 @@ impl ShortLinks for Short {
 
 fn app() -> App {
     let song = fake_track(SONG, "Song", "Duck", ALBUM);
-    let mut c = FakeCatalog::with_tracks(vec![song.clone()]);
+    let show = AlbumId::show(SHOW);
+    let episode = TrackId::episode(EPISODE);
+    let episode = fake_track(episode.as_str(), "Episode", "Quack", show.as_str());
+    let mut c = FakeCatalog::with_tracks(vec![song.clone(), episode]);
     c.albums = vec![Album {
         id: ALBUM.into(),
         name: "Album".into(),
@@ -45,6 +50,12 @@ fn app() -> App {
         release_date: None,
         total_tracks: 1,
     }];
+    c.albums.push(Album {
+        id: show,
+        name: "Podcast".into(),
+        kind: AlbumKind::Show,
+        ..c.albums[0].clone()
+    });
     c.artists = vec![Artist {
         id: ARTIST.into(),
         name: "Duck".into(),
@@ -103,16 +114,26 @@ async fn pages_open_and_a_song_is_the_only_result() {
             format!("https://open.spotify.com/intl-de/playlist/{PLAYLIST}?si=x"),
             "List",
         ),
+        (
+            format!("https://open.spotify.com/show/{SHOW}?si=x"),
+            "Podcast",
+        ),
     ] {
         let s = paste(&h, &link).await;
         assert_eq!(s.opens.as_ref().map(name), Some(expected), "{link}");
         assert_eq!(s.link_problem, None);
     }
-    let s = paste(&h, &format!("https://open.spotify.com/track/{SONG}")).await;
-    assert_eq!(s.opens, None);
-    let results = s.results.unwrap();
-    assert_eq!(results.tracks.items[0].name, "Song");
-    assert!(results.albums.items.is_empty() && results.playlists.items.is_empty());
+    for (page, expected) in [
+        (format!("track/{SONG}"), "Song"),
+        (format!("episode/{EPISODE}"), "Episode"),
+    ] {
+        let s = paste(&h, &format!("https://open.spotify.com/{page}")).await;
+        assert_eq!(s.opens, None);
+        let results = s.results.unwrap();
+        assert_eq!(results.tracks.items.len(), 1);
+        assert_eq!(results.tracks.items[0].name, expected);
+        assert!(results.albums.items.is_empty() && results.playlists.items.is_empty());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -130,7 +151,8 @@ async fn a_link_that_does_not_open_says_why() {
             format!("spotify:playlist:{EDITORIAL}"),
             LinkProblem::SpotifysPlaylist,
         ),
-        (format!("spotify:episode:{SONG}"), LinkProblem::Podcast),
+        (format!("spotify:episode:{NOTHING}"), LinkProblem::Missing),
+        (format!("spotify:show:{NOTHING}"), LinkProblem::Missing),
         (
             "https://open.spotify.com/genre/x".into(),
             LinkProblem::Unsupported,

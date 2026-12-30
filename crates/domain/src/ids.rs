@@ -69,9 +69,56 @@ id_type!(
     UserId
 );
 
+const EPISODE: &str = "spotify:episode:";
+const SHOW: &str = "spotify:show:";
+
+/// Podcast episodes play, queue and stand in playlists among songs, so their IDs are
+/// `TrackId`s too, told apart by the whole URI (like local files).
+impl TrackId {
+    pub fn episode(id: &str) -> Self {
+        Self(format!("{EPISODE}{id}"))
+    }
+
+    /// The bare ID, if this is an episode.
+    pub fn episode_id(&self) -> Option<&str> {
+        self.0.strip_prefix(EPISODE)
+    }
+
+    pub fn is_episode(&self) -> bool {
+        self.episode_id().is_some()
+    }
+}
+
+/// A podcast is to its episodes what an album is to its songs.
+impl AlbumId {
+    pub fn show(id: &str) -> Self {
+        Self(format!("{SHOW}{id}"))
+    }
+
+    /// The bare ID, if this is a podcast.
+    pub fn show_id(&self) -> Option<&str> {
+        self.0.strip_prefix(SHOW)
+    }
+
+    pub fn is_show(&self) -> bool {
+        self.show_id().is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn episodes_and_shows_are_told_apart() {
+        let episode = TrackId::episode("abc");
+        assert_eq!(episode.as_str(), "spotify:episode:abc");
+        assert_eq!(episode.episode_id(), Some("abc"));
+        assert!(!TrackId::new("abc").is_episode());
+        assert!(!TrackId::new("spotify:local:a:b:c:1").is_episode());
+        assert_eq!(AlbumId::show("s").show_id(), Some("s"));
+        assert!(!AlbumId::new("s").is_show());
+    }
 
     #[test]
     fn display_and_eq() {

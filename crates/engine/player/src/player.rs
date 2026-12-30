@@ -647,7 +647,7 @@ impl<O: AudioSink> Engine<O> {
         let after = self
             .mixer
             .current()
-            .filter(|_| self.fade.wants_measurement(self.same_album(&next)))
+            .filter(|_| self.fade.wants_measurement(self.no_overlap(&next)))
             .cloned();
         let loader = if after.is_some() {
             &self.measurer
@@ -663,10 +663,14 @@ impl<O: AudioSink> Engine<O> {
         self.preload_pending = Some(next);
     }
 
-    /// Whether `next` is from the same album as the current track.
-    fn same_album(&self, next: &QueueItem) -> bool {
-        let current = self.queue.current().and_then(|c| c.album.as_ref());
-        current.is_some() && current == next.album.as_ref()
+    /// Whether `next` starts only when the current track ends: it is from the same
+    /// album, or one of them is an episode and would be talked over.
+    fn no_overlap(&self, next: &QueueItem) -> bool {
+        let Some(current) = self.queue.current() else {
+            return next.id.is_episode();
+        };
+        let same_album = current.album.is_some() && current.album == next.album;
+        same_album || current.id.is_episode() || next.id.is_episode()
     }
 
     fn loaded_for_play(&mut self, track: TrackId, result: Result<Box<dyn PcmStream>, SourceError>) {
@@ -743,7 +747,7 @@ impl<O: AudioSink> Engine<O> {
             Ok(stream) => {
                 self.qualities.retain(|(t, _)| *t != track);
                 self.qualities.push((track.clone(), stream.quality()));
-                let same_album = self.same_album(&item);
+                let same_album = self.no_overlap(&item);
                 let shorter = [self.mixer.duration(), stream.duration()]
                     .into_iter()
                     .flatten()

@@ -1,6 +1,6 @@
-//! Albums in the user's library and the artists they follow.
+//! Albums in the user's library, and the podcasts and artists they follow.
 //!
-//! Both lists are kept whole, also on disk, and are read from the server again only
+//! The lists are kept whole, also on disk, and are read from the server again only
 //! when a page that shows them opens. Changes show at once and go back if Spotify
 //! refuses them.
 //!
@@ -12,7 +12,7 @@ use super::support::failed;
 use crate::bus::EventBus;
 use crate::store::{Action, FollowAccess, Loadable, SessionStatus};
 use duckify_domain::ports::{Collection, KeyValueStore};
-use duckify_domain::{Album, Artist, CatalogError, PageReq, UserId};
+use duckify_domain::{Album, AlbumId, Artist, CatalogError, Page, PageReq, UserId};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc};
@@ -26,7 +26,7 @@ const SETTLE: Duration = Duration::from_secs(60);
 const ALBUMS_PAGE: u32 = 50;
 /// Against a list without an end.
 const MAX_PAGES: usize = 200;
-/// Disk key of both lists.
+/// Disk key of all the lists.
 const KEY: &str = "collection";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +42,7 @@ pub enum CollectionRequest {
 /// Something put into the library (`true`) or taken out of it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
+    /// Or a podcast.
     Album(Album, bool),
     Artist(Artist, bool),
 }
@@ -63,6 +64,8 @@ impl Change {
 
     fn done_text(&self) -> String {
         let (key, name) = match self {
+            Self::Album(a, true) if a.id.is_show() => ("notice.followed", &a.name),
+            Self::Album(a, false) if a.id.is_show() => ("notice.unfollowed", &a.name),
             Self::Album(a, true) => ("notice.album_saved", &a.name),
             Self::Album(a, false) => ("notice.album_removed", &a.name),
             Self::Artist(a, true) => ("notice.followed", &a.name),
@@ -73,6 +76,8 @@ impl Change {
 
     fn failed(&self, e: &CatalogError) -> Action {
         let action = match self {
+            Self::Album(a, true) if a.id.is_show() => "notice.action_follow_show",
+            Self::Album(a, false) if a.id.is_show() => "notice.action_unfollow_show",
             Self::Album(_, true) => "notice.action_save_album",
             Self::Album(_, false) => "notice.action_remove_album",
             Self::Artist(_, true) => "notice.action_follow",
@@ -82,22 +87,82 @@ impl Change {
     }
 }
 
-/// Both lists as shown and as saved on disk; `None` = not known yet.
+/// Two of the lists hold albums, for a podcast is one too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shelf {
+    Albums,
+    Shows,
+}
+
+impl Shelf {
+    const ALL: [Self; 2] = [Self::Albums, Self::Shows];
+
+    fn of(id: &AlbumId) -> Self {
+        if id.is_show() {
+            Self::Shows
+        } else {
+            Self::Albums
+        }
+    }
+
+    fn action(self, list: Loadable<Arc<Vec<Album>>>) -> Action {
+        match self {
+            Self::Albums => Action::SavedAlbums(list),
+            Self::Shows => Action::SavedShows(list),
+        }
+    }
+
+    async fn page<C: Collection>(
+        self,
+        catalog: &C,
+        page: PageReq,
+    ) -> Result<Page<Album>, CatalogError> {
+        match self {
+            Self::Albums => catalog.saved_albums(page).await,
+            Self::Shows => catalog.saved_shows(page).await,
+        }
+    }
+}
+
+/// How a list stands with the server.
+#[derive(Clone, Copy, Default)]
+struct Reading {
+    /// When it was last read.
+    at: Option<Instant>,
+    under_way: bool,
+}
+
+impl Reading {
+    fn is_needed(&self) -> bool {
+        !self.under_way && !self.at.is_some_and(|t| t.elapsed() < FRESH)
+    }
+}
+
+/// The lists as shown and as saved on disk; `None` = not known yet.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Lists {
     owner: Option<UserId>,
     /// Saved last first.
     albums: Option<Arc<Vec<Album>>>,
+    /// Followed last first.
+    shows: Option<Arc<Vec<Album>>>,
     /// By name: Spotify's own order means nothing to the user.
     artists: Option<Arc<Vec<Artist>>>,
 }
 
 impl Lists {
+    fn shelf(&mut self, shelf: Shelf) -> &mut Option<Arc<Vec<Album>>> {
+        match shelf {
+            Shelf::Albums => &mut self.albums,
+            Shelf::Shows => &mut self.shows,
+        }
+    }
+
     /// Makes the change in the list it is about, if that one is known.
     fn apply(&mut self, change: &Change) {
         match change {
             Change::Album(album, on) => {
-                if let Some(list) = self.albums.as_mut() {
+                if let Some(list) = self.shelf(Shelf::of(&album.id)) {
                     let list = Arc::make_mut(list);
                     let at = list.iter().position(|a| a.id == album.id);
                     match (at, on) {
@@ -127,7 +192,7 @@ fn by_name(artists: &mut [Artist]) {
 
 enum Answer {
     /// `None` = the list on screen is still right.
-    Albums(Result<Option<Vec<Album>>, CatalogError>),
+    Albums(Shelf, Result<Option<Vec<Album>>, CatalogError>),
     Artists(Result<Vec<Artist>, CatalogError>),
     Changed(Change, Result<(), CatalogError>),
 }
@@ -143,11 +208,9 @@ pub struct CollectionService<C> {
     logged_in: bool,
     /// Asked for before the login ended.
     wanted: bool,
-    /// When each list was last read from the server.
-    albums_at: Option<Instant>,
-    artists_at: Option<Instant>,
-    loading_albums: bool,
-    loading_artists: bool,
+    /// By [`Shelf`].
+    shelves: [Reading; 2],
+    artists: Reading,
     /// `None` = not known yet whether the login allows following.
     may_follow: Option<bool>,
     /// To be made once following is allowed.
@@ -179,10 +242,8 @@ impl<C: Collection + 'static> CollectionService<C> {
             lists: Lists::default(),
             logged_in: false,
             wanted: false,
-            albums_at: None,
-            artists_at: None,
-            loading_albums: false,
-            loading_artists: false,
+            shelves: Default::default(),
+            artists: Reading::default(),
             may_follow: None,
             pending: None,
             recent: Vec::new(),
@@ -203,8 +264,8 @@ impl<C: Collection + 'static> CollectionService<C> {
                     Some(CollectionRequest::Change(c)) => self.change(c),
                     Some(CollectionRequest::RefuseFollowing) => self.pending = None,
                     Some(CollectionRequest::ClearCache) => {
-                        self.albums_at = None;
-                        self.artists_at = None;
+                        self.shelves.iter_mut().for_each(|s| s.at = None);
+                        self.artists.at = None;
                         self.disk.delete(KEY);
                     }
                     None => break,
@@ -234,10 +295,8 @@ impl<C: Collection + 'static> CollectionService<C> {
         self.tasks = JoinSet::new();
         self.changes = None;
         (self.answers_tx, self.answers) = mpsc::unbounded_channel();
-        self.albums_at = None;
-        self.artists_at = None;
-        self.loading_albums = false;
-        self.loading_artists = false;
+        self.shelves = Default::default();
+        self.artists = Reading::default();
         self.may_follow = None;
         self.pending = None;
         self.recent.clear();
@@ -259,18 +318,21 @@ impl<C: Collection + 'static> CollectionService<C> {
         }
     }
 
-    fn show(&self) {
-        self.show_albums();
+    fn show(&mut self) {
+        for shelf in Shelf::ALL {
+            self.show_albums(shelf);
+        }
         self.show_artists();
     }
 
-    fn show_albums(&self) {
-        let list = loadable(self.lists.albums.clone(), self.loading_albums);
-        self.bus.publish(Action::SavedAlbums(list));
+    fn show_albums(&mut self, shelf: Shelf) {
+        let loading = self.shelves[shelf as usize].under_way;
+        let list = loadable(self.lists.shelf(shelf).clone(), loading);
+        self.bus.publish(shelf.action(list));
     }
 
     fn show_artists(&self) {
-        let list = loadable(self.lists.artists.clone(), self.loading_artists);
+        let list = loadable(self.lists.artists.clone(), self.artists.under_way);
         self.bus.publish(Action::FollowedArtists(list));
     }
 
@@ -281,29 +343,32 @@ impl<C: Collection + 'static> CollectionService<C> {
             self.wanted = true;
             return;
         }
-        self.load_albums();
+        for shelf in Shelf::ALL {
+            self.load_albums(shelf);
+        }
         // Without the permission the answer is known.
         if self.may_follow != Some(false) {
             self.load_artists();
         }
     }
 
-    fn load_albums(&mut self) {
-        if self.loading_albums || self.albums_at.is_some_and(|t| t.elapsed() < FRESH) {
+    fn load_albums(&mut self, shelf: Shelf) {
+        let reading = &mut self.shelves[shelf as usize];
+        if !reading.is_needed() {
             return;
         }
-        self.loading_albums = true;
-        self.show_albums();
-        let (c, known) = (self.catalog.clone(), self.lists.albums.clone());
+        reading.under_way = true;
+        self.show_albums(shelf);
+        let (c, known) = (self.catalog.clone(), self.lists.shelf(shelf).clone());
         self.tasks
-            .spawn(async move { Answer::Albums(read_albums(&*c, known).await) });
+            .spawn(async move { Answer::Albums(shelf, read_albums(&*c, shelf, known).await) });
     }
 
     fn load_artists(&mut self) {
-        if self.loading_artists || self.artists_at.is_some_and(|t| t.elapsed() < FRESH) {
+        if !self.artists.is_needed() {
             return;
         }
-        self.loading_artists = true;
+        self.artists.under_way = true;
         self.show_artists();
         let c = self.catalog.clone();
         self.tasks
@@ -340,9 +405,9 @@ impl<C: Collection + 'static> CollectionService<C> {
         let _ = changes.send(change);
     }
 
-    fn show_change(&self, change: &Change) {
+    fn show_change(&mut self, change: &Change) {
         match change {
-            Change::Album(..) => self.show_albums(),
+            Change::Album(a, _) => self.show_albums(Shelf::of(&a.id)),
             Change::Artist(..) => self.show_artists(),
         }
     }
@@ -369,34 +434,34 @@ impl<C: Collection + 'static> CollectionService<C> {
 
     fn answered(&mut self, answer: Answer) {
         match answer {
-            Answer::Albums(r) => {
-                self.loading_albums = false;
+            Answer::Albums(shelf, r) => {
+                self.shelves[shelf as usize].under_way = false;
                 match r {
                     Ok(list) => {
-                        self.albums_at = Some(Instant::now());
+                        self.shelves[shelf as usize].at = Some(Instant::now());
                         if let Some(list) = list {
-                            self.lists.albums = Some(Arc::new(list));
+                            *self.lists.shelf(shelf) = Some(Arc::new(list));
                             self.repeat_recent();
                             self.disk.cache(KEY, &self.lists);
                         }
-                        self.show_albums();
+                        self.show_albums(shelf);
                     }
                     Err(e) => {
-                        tracing::warn!(error = %e, "saved albums not loaded");
-                        self.show_albums();
-                        if self.lists.albums.is_none() {
+                        tracing::warn!(error = %e, ?shelf, "saved albums not loaded");
+                        self.show_albums(shelf);
+                        if self.lists.shelf(shelf).is_none() {
                             let failed = Loadable::Failed(e.to_string());
-                            self.bus.publish(Action::SavedAlbums(failed));
+                            self.bus.publish(shelf.action(failed));
                         }
                     }
                 }
             }
             Answer::Artists(r) => {
-                self.loading_artists = false;
+                self.artists.under_way = false;
                 match r {
                     Ok(mut list) => {
                         by_name(&mut list);
-                        self.artists_at = Some(Instant::now());
+                        self.artists.at = Some(Instant::now());
                         self.lists.artists = Some(Arc::new(list));
                         self.repeat_recent();
                         self.disk.cache(KEY, &self.lists);
@@ -428,9 +493,14 @@ impl<C: Collection + 'static> CollectionService<C> {
                 self.disk.cache(KEY, &self.lists);
                 // Made before the list was known: now it can be read.
                 match change {
-                    Change::Album(..) if self.lists.albums.is_none() => self.load_albums(),
+                    Change::Album(a, _) => {
+                        let shelf = Shelf::of(&a.id);
+                        if self.lists.shelf(shelf).is_none() {
+                            self.load_albums(shelf);
+                        }
+                    }
                     Change::Artist(..) if self.lists.artists.is_none() => self.load_artists(),
-                    _ => {}
+                    Change::Artist(..) => {}
                 }
             }
             Answer::Changed(change, Err(e)) => {
@@ -439,17 +509,17 @@ impl<C: Collection + 'static> CollectionService<C> {
                 }
                 self.lists.apply(&change.undone());
                 self.show_change(&change);
-                let artist = matches!(change, Change::Artist(..));
-                if artist && e == CatalogError::Forbidden && self.may_follow != Some(true) {
-                    self.may_follow = Some(false);
-                    self.ask(change);
-                    return;
-                }
                 // What is on the server is not certain: read it at the next chance.
-                if artist {
-                    self.artists_at = None;
-                } else {
-                    self.albums_at = None;
+                match &change {
+                    Change::Artist(..)
+                        if e == CatalogError::Forbidden && self.may_follow != Some(true) =>
+                    {
+                        self.may_follow = Some(false);
+                        self.ask(change);
+                        return;
+                    }
+                    Change::Artist(..) => self.artists.at = None,
+                    Change::Album(a, _) => self.shelves[Shelf::of(&a.id) as usize].at = None,
                 }
                 self.bus.publish(change.failed(&e));
             }
@@ -473,13 +543,14 @@ fn loadable<T>(list: Option<T>, loading: bool) -> Loadable<T> {
     }
 }
 
-/// All saved albums, or `None` if they are still the `known` ones. Any change shows in
+/// All albums of the shelf, or `None` if they are still the `known` ones. Any change shows in
 /// their number or on the first page: a newly saved album comes first.
 async fn read_albums<C: Collection>(
     catalog: &C,
+    shelf: Shelf,
     known: Option<Arc<Vec<Album>>>,
 ) -> Result<Option<Vec<Album>>, CatalogError> {
-    let page = catalog.saved_albums(PageReq::first(ALBUMS_PAGE)).await?;
+    let page = shelf.page(catalog, PageReq::first(ALBUMS_PAGE)).await?;
     if known.is_some_and(|k| k.len() == page.total as usize && k.starts_with(&page.items)) {
         return Ok(None);
     }
@@ -487,7 +558,7 @@ async fn read_albums<C: Collection>(
     let mut all = page.items;
     for _ in 1..MAX_PAGES {
         let Some(req) = next else { break };
-        let page = catalog.saved_albums(req).await?;
+        let page = shelf.page(catalog, req).await?;
         next = page.next();
         all.extend(page.items);
     }

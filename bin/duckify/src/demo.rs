@@ -4,19 +4,57 @@ use duckify_domain::testing::{
     fake_playlist, fake_track, FakeCatalog, FakePersonalPlaylists, FakeProfiles,
     FakeRecommendations, FakeTrackSource,
 };
-use duckify_domain::{Album, AlbumKind, Artist, ArtistProfile, TrackId};
+use duckify_domain::{Album, AlbumId, AlbumKind, Artist, ArtistProfile, ArtistRef, TrackId};
 use std::sync::Mutex;
 use std::time::Duration;
 
 /// Demo izvor: sinusni tonovi različitih visina, da se čuju prelazi.
 pub fn source() -> FakeTrackSource {
     let notes = [261.6, 293.7, 329.6, 349.2, 392.0, 440.0];
-    notes
+    let source = notes
         .iter()
         .enumerate()
         .fold(FakeTrackSource::new(), |s, (i, f)| {
             s.with_track(format!("demo{}", i + 1), *f, Duration::from_secs(20))
-        })
+        });
+    (1..=EPISODES).fold(source, |s, i| {
+        s.with_track(episode_id(i), 220.0, EPISODE_LENGTH)
+    })
+}
+
+const EPISODES: u32 = 12;
+const EPISODE_LENGTH: Duration = Duration::from_secs(5 * 60);
+
+fn episode_id(number: u32) -> TrackId {
+    TrackId::episode(&format!("demo{number}"))
+}
+
+/// Puts a podcast into the catalog, the newest episode first.
+fn add_podcast(c: &mut FakeCatalog) {
+    let show = Album {
+        id: AlbumId::show("demo"),
+        name: "Duck Talk".into(),
+        kind: AlbumKind::Show,
+        artists: vec![ArtistRef {
+            id: "".into(),
+            name: "Pond Radio".into(),
+        }],
+        images: vec![],
+        release_date: None,
+        total_tracks: EPISODES,
+    };
+    c.tracks.extend((1..=EPISODES).rev().map(|i| {
+        let mut t = fake_track("", &format!("Episode {i}: What the duck said"), "", "");
+        t.id = episode_id(i);
+        t.artists = show.artists.clone();
+        t.artists[0].name = show.name.clone();
+        t.album = Some(show.to_ref());
+        t.duration = EPISODE_LENGTH;
+        t.added_at = Some(format!("2026-{i:02}-15"));
+        t
+    }));
+    c.saved_shows = Mutex::new(vec![show.id.clone()]);
+    c.albums.push(show);
 }
 
 pub fn catalog() -> FakeCatalog {
@@ -66,11 +104,15 @@ pub fn catalog() -> FakeCatalog {
     single.kind = AlbumKind::Single;
     c.albums.push(single);
     let mut all = fake_playlist("demo-sve", "All demo tracks");
-    all.total_tracks = 6;
+    all.total_tracks = 7;
     c.add_playlist(
         all,
-        (1..=6).map(|i| TrackId::new(format!("demo{i}"))).collect(),
+        (1..=6)
+            .map(|i| TrackId::new(format!("demo{i}")))
+            .chain([episode_id(1)])
+            .collect(),
     );
+    add_podcast(&mut c);
     c
 }
 
@@ -92,6 +134,9 @@ pub fn profiles() -> FakeProfiles {
 }
 
 pub fn mixes() -> FakePersonalPlaylists {
+    let (mut albums, mut songs) = (catalog().albums, catalog().tracks);
+    albums.retain(|a| !a.id.is_show());
+    songs.retain(|t| !t.id.is_episode());
     let mixes = ["Daily Mix 1", "Daily Mix 2", "Discover Weekly", "Duck Mix"];
     FakePersonalPlaylists {
         playlists: mixes
@@ -103,8 +148,8 @@ pub fn mixes() -> FakePersonalPlaylists {
                 p
             })
             .collect(),
-        releases: catalog().albums,
-        songs: catalog().tracks,
+        releases: albums,
+        songs,
     }
 }
 

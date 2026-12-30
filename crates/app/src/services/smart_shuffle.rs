@@ -85,6 +85,7 @@ impl Suggestions {
         if self.mode != ShuffleMode::Smart
             || !self.request.is_empty()
             || self.not_before.is_some_and(|t| Instant::now() < t)
+            || queue.context.is_podcast()
             || !needs_more(queue)
         {
             return;
@@ -95,7 +96,7 @@ impl Suggestions {
             .chain(queue.suggested.iter().cloned())
             .chain(queue.up_next.iter().cloned())
             .collect();
-        let own = |id: &&TrackId| !queue.mixed_in.contains(id);
+        let own = |id: &&TrackId| !queue.mixed_in.contains(id) && !id.is_episode();
         let request = RecommendationRequest {
             source: source_of(&queue.context),
             seeds: queue

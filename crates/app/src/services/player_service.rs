@@ -4,6 +4,7 @@
 //! za pesme koje se pojave u redu. Pamti i sesiju (poslednja pesma, pozicija,
 //! jačina, shuffle, repeat) da se posle pokretanja nastavi gde se stalo.
 
+use super::episodes::Episodes;
 use super::player_session::{SavedItem, SavedSession, SessionStore};
 use super::smart_shuffle::{Suggested, Suggestions};
 use super::support::{title_of, wait_until};
@@ -28,6 +29,10 @@ const SAVE_SESSION_EVERY: Duration = Duration::from_millis(500);
 
 /// Koliko pesama iz konteksta unapred dohvatamo za prikaz reda.
 const PREFETCH_CONTEXT: usize = 20;
+
+/// An episode goes on from where it was heard to only this long after it starts: the
+/// player may have a place of its own to start from, and says so right away.
+const RESUME_AFTER: Duration = Duration::from_millis(50);
 
 /// Rezultat dohvatanja metapodataka: tražene pesme i odgovor.
 type Fetched = (Vec<TrackId>, Result<Vec<Track>, CatalogError>);
@@ -59,6 +64,9 @@ pub struct PlayerService<T: TrackReader> {
     restore_plays: bool,
     /// Posle nastavka sačuvane pesme: skok na sačuvanu poziciju kad krene.
     pending_seek: Option<(TrackId, Duration)>,
+    episodes: Episodes,
+    /// The episode that just started, where it was heard to, and when to go there.
+    resume: Option<(TrackId, Duration, tokio::time::Instant)>,
     /// Logged out, and the player has not confirmed the empty queue yet. Events it
     /// sent before that still carry the old track.
     signing_out: bool,
@@ -97,6 +105,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 }
             })?;
         let (session, restore) = SessionStore::load(store);
+        let episodes = Episodes::load(session.disk.clone());
         let actions = bus.subscribe();
         Ok(Self {
             inbox,
@@ -117,6 +126,8 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             restore,
             restore_plays: false,
             pending_seek: None,
+            episodes,
+            resume: None,
             signing_out: false,
             elsewhere: None,
         })
@@ -130,6 +141,8 @@ impl<T: TrackReader + 'static> PlayerService<T> {
 
     /// Vraća jačinu, shuffle i repeat, i prikazuje poslednju pesmu (bez puštanja).
     fn restore_session(&mut self) {
+        let heard = self.episodes.all().to_vec();
+        self.bus.publish(Action::EpisodesHeard(heard));
         let Some(s) = self.restore.clone() else {
             return;
         };
@@ -203,6 +216,9 @@ impl<T: TrackReader + 'static> PlayerService<T> {
 
     /// Komanda korisnika; dok čeka sačuvana pesma, „Pusti“ nju nastavlja.
     fn command(&mut self, cmd: PlayerCommand) -> bool {
+        if matches!(cmd, PlayerCommand::Seek(_) | PlayerCommand::Previous) {
+            self.resume = None;
+        }
         if self.elsewhere.is_some() && cmd.controls_playback() {
             // For the other device: the saved track here stays as it is.
             return self.player.send(cmd);
@@ -383,6 +399,8 @@ impl<T: TrackReader + 'static> PlayerService<T> {
 
     /// Stops playback and empties the queue; volume, shuffle and repeat stay.
     fn sign_out(&mut self) {
+        self.resume = None;
+        self.episodes.forget();
         self.restore = None;
         self.pending_seek = None;
         self.player.send(QueueEdit::Clear);
@@ -434,6 +452,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 },
                 answer = self.suggestions.next() => self.suggested(answer),
                 () = wait_until(self.save_at) => self.save_session(),
+                () = wait_until(self.resume.as_ref().map(|r| r.2)) => self.resume_episode(),
                 a = self.actions.recv() => match a {
                     Ok(Action::TracksKnown(ts)) => self.learn(ts),
                     Ok(Action::SignedOut) => self.sign_out(),
@@ -450,7 +469,48 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         }
     }
 
+    /// Follows how far the episode that plays was heard.
+    fn follow_episode(&mut self, e: &PlayerEvent) {
+        match e {
+            PlayerEvent::TrackChanged {
+                track, duration, ..
+            } => {
+                let at = self.episodes.started(track, *duration);
+                // The saved session knows where its own track was.
+                let at = at.filter(|_| self.pending_seek.as_ref().map(|p| &p.0) != Some(track));
+                let when = tokio::time::Instant::now() + RESUME_AFTER;
+                self.resume = at.map(|at| (track.clone(), at, when));
+            }
+            PlayerEvent::DurationChanged { track, duration } => {
+                self.episodes.has_duration(track, *duration);
+            }
+            PlayerEvent::Position { track, position } => {
+                if self.resume.is_some() && *position > RESUME_AFTER * 20 {
+                    self.resume = None;
+                }
+                if let Some(heard) = self.episodes.reached(track, *position) {
+                    self.bus.publish(Action::EpisodesHeard(vec![heard]));
+                }
+            }
+            PlayerEvent::StateChanged(PlayerState::Paused { .. } | PlayerState::Idle) => {
+                self.episodes.save();
+            }
+            _ => {}
+        }
+    }
+
+    fn resume_episode(&mut self) {
+        if let Some((_, at, _)) = self.resume.take() {
+            if self.elsewhere.is_none() {
+                self.player.send(PlayerCommand::Seek(at));
+            }
+        }
+    }
+
     fn on_event(&mut self, e: PlayerEvent) {
+        if !self.signing_out {
+            self.follow_episode(&e);
+        }
         if let PlayerEvent::StateChanged(state) = &e {
             self.stopped = matches!(state, PlayerState::Idle | PlayerState::Error(_));
         }
@@ -571,6 +631,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
 /// Pri gašenju se zadaci prekidaju, pa se poslednje stanje upisuje ovde.
 impl<T: TrackReader> Drop for PlayerService<T> {
     fn drop(&mut self) {
+        self.episodes.save();
         if self.save_at.is_some() {
             self.save_session();
         } else {

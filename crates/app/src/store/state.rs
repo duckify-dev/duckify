@@ -35,6 +35,8 @@ pub struct AppState {
     pub library: LibraryState,
     /// Poznati metapodaci pesama (za prikaz reda i "now playing").
     pub tracks: Arc<HashMap<TrackId, Track>>,
+    /// How far podcast episodes were heard.
+    pub episodes: Arc<HashMap<TrackId, EpisodeProgress>>,
     /// Poruke za korisnika (najnovije na kraju, najviše `MAX_NOTICES`).
     pub notices: Vec<Notice>,
     /// Brojač za ID poruka (raste stalno, i kad se sve poruke uklone).
@@ -60,11 +62,13 @@ impl AppState {
     /// An album that is somewhere on screen.
     pub fn album(&self, id: &AlbumId) -> Option<&Album> {
         let l = &self.library;
-        let saved = l.saved_albums.loaded().into_iter().flat_map(|a| a.iter());
+        let saved = [&l.saved_albums, &l.saved_shows].into_iter();
+        let saved = saved.filter_map(|l| l.loaded()).flat_map(|a| a.iter());
         let open = l.open.iter().filter_map(|o| o.album.as_ref());
         let of_artist = l.artist.iter().flat_map(|p| [&p.albums, &p.singles]);
         let of_artist = of_artist.filter_map(|r| r.list.loaded());
-        let found = self.search.results.iter().flat_map(|r| &r.albums.items);
+        let found = self.search.results.iter();
+        let found = found.flat_map(|r| r.albums.items.iter().chain(&r.shows.items));
         saved
             .chain(open)
             .chain(of_artist.flat_map(|a| a.iter()))
@@ -247,9 +251,16 @@ pub enum LinkProblem {
     Missing,
     /// One of Spotify's own playlists: the Web API does not give them.
     SpotifysPlaylist,
-    Podcast,
     /// Not a page that Duckify has.
     Unsupported,
+}
+
+/// How far a podcast episode was heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EpisodeProgress {
+    pub position: Duration,
+    /// To its end; it starts from the beginning the next time.
+    pub finished: bool,
 }
 
 /// Something the user searched for, or opened from the results.
@@ -420,7 +431,7 @@ pub struct CachedList {
     pub tracks: Arc<Vec<Track>>,
     pub total: u32,
     /// Dokle je lista pročitana na serveru. Više od `tracks.len()` kad je servis
-    /// preskočio stavke koje nisu pesme (npr. epizode).
+    /// preskočio stavke koje ne postoje.
     #[serde(default)]
     pub scanned: u32,
     /// Kad je lista poslednji put cela preuzeta (ms od UNIX epohe); 0 = zastarela.
@@ -433,6 +444,9 @@ pub struct CachedList {
     /// Its songs say when they were added. Those saved by older versions do not.
     #[serde(default)]
     pub dated: bool,
+    /// Episodes are in it too. Older versions left them out.
+    #[serde(default)]
+    pub episodes: bool,
 }
 
 /// The playlist list as saved on disk.
@@ -511,6 +525,8 @@ pub struct LibraryState {
     pub new_releases: Arc<Vec<Album>>,
     /// Albums in the library, saved last first.
     pub saved_albums: Loadable<Arc<Vec<Album>>>,
+    /// Podcasts the user follows, followed last first.
+    pub saved_shows: Loadable<Arc<Vec<Album>>>,
     /// Artists the user follows, by name.
     pub followed: Loadable<Arc<Vec<Artist>>>,
     pub follow_access: FollowAccess,
@@ -529,8 +545,14 @@ impl LibraryState {
         own.chain(self.shelves.iter()).find(|p| p.id == *id)
     }
 
+    /// The album is saved, or the podcast followed.
     pub fn has_album(&self, id: &AlbumId) -> bool {
-        let saved = self.saved_albums.loaded();
+        let list = if id.is_show() {
+            &self.saved_shows
+        } else {
+            &self.saved_albums
+        };
+        let saved = list.loaded();
         saved.is_some_and(|all| all.iter().any(|a| a.id == *id))
     }
 

@@ -21,7 +21,7 @@ pub trait PlaylistReader: Send + Sync {
         page: PageReq,
     ) -> impl Future<Output = Result<Page<Track>, CatalogError>> + Send;
     /// What stands at `count` places from `offset` on, as the service counts them.
-    /// `None` is an item that [`tracks`](Self::tracks) leaves out (an episode); fewer
+    /// `None` is an item that [`tracks`](Self::tracks) leaves out (one that is gone); fewer
     /// than `count` come back at the end of the playlist.
     fn places(
         &self,
@@ -110,7 +110,7 @@ pub struct FollowedArtists {
     pub next: Option<ArtistId>,
 }
 
-/// Albums in the user's library and the artists they follow.
+/// Albums in the user's library, and the podcasts and artists they follow.
 ///
 /// What concerns artists answers `Forbidden` when the login does not allow it; see
 /// [`AuthProvider::allow_following`](super::AuthProvider::allow_following).
@@ -120,6 +120,12 @@ pub trait Collection: Send + Sync {
         &self,
         page: PageReq,
     ) -> impl Future<Output = Result<Page<Album>, CatalogError>> + Send;
+    /// Podcasts the user follows, followed last first.
+    fn saved_shows(
+        &self,
+        page: PageReq,
+    ) -> impl Future<Output = Result<Page<Album>, CatalogError>> + Send;
+    /// Also follows a podcast, or stops following it.
     fn set_album_saved(
         &self,
         id: &AlbumId,

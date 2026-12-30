@@ -126,9 +126,10 @@ pub struct ListView {
 }
 
 impl ListView {
-    /// Whether these lists can be searched and sorted. An album is short and has its order.
+    /// Whether these lists can be searched and sorted. An album is short and has its order,
+    /// but a podcast is long.
     pub fn is_for(list: &PlayContext) -> bool {
-        matches!(list, PlayContext::Playlist(_) | PlayContext::SavedTracks)
+        matches!(list, PlayContext::Playlist(_) | PlayContext::SavedTracks) || list.is_podcast()
     }
 
     pub fn searches(&self) -> bool {

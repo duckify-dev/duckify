@@ -169,7 +169,12 @@ impl<C: ArtistReader + 'static> AutoplayService<C> {
     fn runs_low(&self) -> bool {
         let q = &self.queue;
         let left = q.up_next.len() + q.next_in_context.len() + q.suggested.len();
-        self.repeat != RepeatMode::All && left <= LOW && (q.current.is_some() || self.just_ended())
+        // Music does not follow a podcast by itself.
+        let episode = q.current.as_ref().is_some_and(TrackId::is_episode);
+        self.repeat != RepeatMode::All
+            && left <= LOW
+            && !episode
+            && (q.current.is_some() || self.just_ended())
     }
 
     fn refill(&mut self) {
@@ -228,7 +233,7 @@ impl<C: ArtistReader + 'static> AutoplayService<C> {
             .chain(&q.up_next)
             .chain(&q.next_in_context)
             .chain(q.history.iter().rev())
-            .filter(|id| seen.insert(*id))
+            .filter(|id| !id.is_episode() && seen.insert(*id))
             .take(MAX_SEEDS)
             .cloned()
             .collect()

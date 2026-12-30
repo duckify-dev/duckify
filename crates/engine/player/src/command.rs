@@ -101,6 +101,13 @@ pub enum PlayContext {
     SavedTracks,
 }
 
+impl PlayContext {
+    /// Episodes of a podcast, which are heard in their order.
+    pub fn is_podcast(&self) -> bool {
+        matches!(self, Self::Album(id) if id.is_show())
+    }
+}
+
 /// A change of the queue that does not touch what plays now. Every player does these the
 /// same way, with [`Queue::apply`](crate::Queue::apply).
 #[derive(Clone, Debug, PartialEq)]

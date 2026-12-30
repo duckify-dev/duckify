@@ -62,6 +62,7 @@ impl SearchItem {
         let kind = match found {
             RecentSearch::Query(_) => return item,
             RecentSearch::Track(_) => "search.kind_song",
+            RecentSearch::Album(a) if a.id.is_show() => "list.kind_podcast",
             RecentSearch::Album(_) => "list.kind_album",
             RecentSearch::Artist(_) => "search.kind_artist",
             RecentSearch::Playlist(_) => "list.kind_playlist",
@@ -86,16 +87,18 @@ pub struct SearchVm {
     pub tracks: Arc<Vec<Track>>,
     pub artists: Vec<Artist>,
     pub items: Vec<SearchItem>,
+    pub podcasts: Vec<SearchItem>,
 }
 
 impl SearchVm {
     pub fn from_state(s: &AppState, liked: &HashSet<TrackId>) -> Self {
         let sr = &s.search;
         let current = s.playback.track.as_ref();
-        let (tracks, artists, items) = match &sr.results {
+        let (tracks, artists, items, podcasts) = match &sr.results {
             Some(r) => {
                 let albums = r.albums.items.iter().cloned().map(RecentSearch::Album);
                 let playlists = r.playlists.items.iter().cloned();
+                let shows = r.shows.items.iter().cloned().map(RecentSearch::Album);
                 (
                     Arc::new(r.tracks.items.clone()),
                     r.artists.items.clone(),
@@ -103,9 +106,10 @@ impl SearchVm {
                         .chain(playlists.map(RecentSearch::Playlist))
                         .map(SearchItem::new)
                         .collect(),
+                    shows.map(SearchItem::new).collect(),
                 )
             }
-            None => (Arc::default(), Vec::new(), Vec::new()),
+            None => (Arc::default(), Vec::new(), Vec::new(), Vec::new()),
         };
         Self {
             query: sr.query.clone(),
@@ -120,7 +124,15 @@ impl SearchVm {
             tracks,
             artists,
             items,
+            podcasts,
         }
+    }
+
+    fn nothing_found(&self) -> bool {
+        self.rows.is_empty()
+            && self.items.is_empty()
+            && self.artists.is_empty()
+            && self.podcasts.is_empty()
     }
 
     /// Poruka kad nema rezultata za prikaz.
@@ -132,14 +144,13 @@ impl SearchVm {
             let text = match problem {
                 LinkProblem::Missing => "search.link_missing",
                 LinkProblem::SpotifysPlaylist => "search.link_spotifys_playlist",
-                LinkProblem::Podcast => "search.link_podcast",
                 LinkProblem::Unsupported => "search.link_unsupported",
             };
             return Some(duckify_i18n::t(text));
         }
         if self.query.trim().is_empty() {
             Some(duckify_i18n::t("search.hint"))
-        } else if self.rows.is_empty() && self.items.is_empty() && self.artists.is_empty() {
+        } else if self.nothing_found() {
             Some(duckify_i18n::tf(
                 "search.no_results",
                 &[("query", &self.query.trim())],
@@ -193,10 +204,10 @@ mod tests {
     #[test]
     fn a_link_that_does_not_open_says_why() {
         let mut s = AppState::default();
-        s.search.query = "https://open.spotify.com/show/x".into();
-        s.search.link_problem = Some(LinkProblem::Podcast);
+        s.search.query = "https://open.spotify.com/genre/x".into();
+        s.search.link_problem = Some(LinkProblem::Unsupported);
         let vm = SearchVm::from_state(&s, &HashSet::new());
-        let text = duckify_i18n::t("search.link_podcast");
+        let text = duckify_i18n::t("search.link_unsupported");
         assert_eq!(vm.empty_message(), Some(text));
     }
 

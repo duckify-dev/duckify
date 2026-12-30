@@ -18,7 +18,7 @@ impl ShareLink {
 
     /// Whether Spotify knows the song, so it can be liked or added to a playlist.
     pub fn on_spotify(t: &Track) -> bool {
-        Self::has_page(t.id.as_str())
+        t.id.is_episode() || Self::has_page(t.id.as_str())
     }
 
     /// `None` for what has no page.
@@ -35,7 +35,11 @@ impl ShareLink {
     }
 
     pub fn track(t: &Track) -> Option<Self> {
-        Self::new("track", t.id.as_str(), titled(&t.name, &t.artist_names()))
+        let (kind, id) = match t.id.episode_id() {
+            Some(id) => ("episode", id),
+            None => ("track", t.id.as_str()),
+        };
+        Self::new(kind, id, titled(&t.name, &t.artist_names()))
     }
 
     pub fn album(s: &AppState, id: &AlbumId) -> Option<Self> {
@@ -43,7 +47,11 @@ impl ShareLink {
             let artists: Vec<_> = a.artists.iter().map(|a| a.name.as_str()).collect();
             titled(&a.name, &artists.join(", "))
         });
-        Self::new("album", id.as_str(), title)
+        let (kind, id) = match id.show_id() {
+            Some(id) => ("show", id),
+            None => ("album", id.as_str()),
+        };
+        Self::new(kind, id, title)
     }
 
     pub fn artist(s: &AppState, id: &ArtistId) -> Option<Self> {
@@ -90,6 +98,17 @@ mod tests {
         let link = ShareLink::track(&fake_track("t1", "Prva", "A", "al1")).unwrap();
         assert_eq!(link.title, "Prva · A");
         assert_eq!(link.url, "https://open.spotify.com/track/t1");
+        let episode = fake_track("spotify:episode:e1", "Prva", "A", "");
+        assert!(ShareLink::on_spotify(&episode));
+        let link = ShareLink::track(&episode).unwrap();
+        assert_eq!(link.url, "https://open.spotify.com/episode/e1");
+    }
+
+    #[test]
+    fn a_podcast_links_to_its_page() {
+        let show = PlayContext::Album(AlbumId::show("s1"));
+        let link = ShareLink::list(&AppState::default(), &show).unwrap();
+        assert_eq!(link.url, "https://open.spotify.com/show/s1");
     }
 
     #[test]

@@ -1844,7 +1844,7 @@ async fn recent_searches_stay_until_logout_and_only_for_their_account() {
 
 // --- editing playlists ---
 
-/// Playlist "p" with these songs, open on screen. An "e" among them is an episode.
+/// Playlist "p" with these songs, open on screen. An "e" among them is an item that is gone.
 async fn open_editable(ids: &[&str]) -> (Arc<FakeCatalog>, App) {
     let tracks = ids.iter().filter(|id| !id.starts_with('e'));
     let c = FakeCatalog::with_tracks(tracks.map(|id| fake_track(id, id, "a", "al")).collect());
@@ -1921,7 +1921,7 @@ async fn songs_move_inside_a_playlist() {
 }
 
 #[tokio::test]
-async fn episodes_do_not_shift_the_moved_song() {
+async fn items_left_out_do_not_shift_the_moved_song() {
     let (c, app) = open_editable(&["e1", "a", "b", "e2", "c", "d"]).await;
     let h = &app.handle();
     assert_eq!(shown(&h.state()), ["a", "b", "c", "d"]);
@@ -2062,6 +2062,57 @@ async fn a_radio_that_is_not_found_leaves_the_music_alone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_episode_goes_on_from_where_it_was_left() {
+    let episode = fake_track("spotify:episode:e", "Epizoda", "", "");
+    let list = [
+        episode.clone(),
+        fake_track("t1", "Prva pesma", "ar1", "al1"),
+    ];
+    let store = Arc::new(MemKv::default());
+    let app = || {
+        let src = FakeTrackSource::new()
+            .with_track("t1", 440.0, Duration::from_secs(30))
+            .with_track("spotify:episode:e", 220.0, Duration::from_secs(600));
+        let mut sink = FakeSink::new(AudioFormat::CD);
+        sink.capacity = Some(AudioFormat::CD.samples_for(Duration::from_millis(300)));
+        App::builder(src, sink, catalog(), Arc::new(FakeAuth::default()))
+            .store(store.clone())
+            .build()
+            .unwrap()
+    };
+    let at = Duration::from_secs(200);
+    let plays = |s: &AppState, id: &str| {
+        s.playback.status == PlaybackStatus::Playing && s.playback.track == Some(id.into())
+    };
+    {
+        let app = app();
+        let h = app.handle();
+        h.play(&list, 0, PlayContext::None);
+        until(&h, |s| plays(s, "spotify:episode:e")).await;
+        h.seek(at);
+        until(&h, |s| s.playback.position >= at).await;
+        h.play(&list, 1, PlayContext::None);
+        until(&h, |s| plays(s, "t1")).await;
+        h.play(&list, 0, PlayContext::None);
+        let resumed = |s: &AppState| plays(s, "spotify:episode:e") && s.playback.position >= at;
+        let s = until(&h, resumed).await;
+        assert!(s.episodes[&episode.id].position >= at);
+        h.play(&list, 1, PlayContext::None);
+        until(&h, |s| plays(s, "t1")).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Also after a restart.
+    let app = app();
+    let h = app.handle();
+    until(&h, |s| s.episodes.contains_key(&episode.id)).await;
+    h.play(&list, 0, PlayContext::None);
+    until(&h, |s| {
+        plays(s, "spotify:episode:e") && s.playback.position >= at
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn many_songs_are_removed_and_unliked_together() {
     let song = |i: usize| fake_track(&format!("s{i}"), "Song", "Duck", "A");
     let all: Vec<_> = (0..250).map(song).collect();
@@ -2172,7 +2223,7 @@ async fn removed_songs_return_to_their_places() {
 }
 
 #[tokio::test]
-async fn songs_return_among_episodes_and_songs_added_elsewhere() {
+async fn songs_return_among_items_left_out_and_songs_added_elsewhere() {
     use duckify_domain::ports::PlaylistWriter;
     let (c, app) = open_editable(&["e1", "a", "e2", "b", "x", "d"]).await;
     let h = &app.handle();

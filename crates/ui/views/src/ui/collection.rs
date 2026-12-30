@@ -1,12 +1,12 @@
-//! Saved albums and followed artists: their tabs of the library page, the cards that
+//! Saved albums, and followed artists and podcasts: their tabs of the library page, the cards that
 //! show them anywhere, and the buttons that save and follow.
 
 use super::home::{section_title, tile, tile_title, TILE};
 use super::{load_failed, loading_indicator, message};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{
-    followed_artists, saved_albums, AlbumCard, ArtistCard, CollectionVm, LibraryTab, PartStatus,
-    Route,
+    followed_artists, saved_albums, saved_shows, AlbumCard, ArtistCard, CollectionVm, LibraryTab,
+    PartStatus, Route,
 };
 use duckify_components::{Cover, IconName, PillButton, PillStyle};
 use duckify_domain::{AlbumId, ArtistId};
@@ -57,13 +57,14 @@ pub fn artist_tile(list: &str, a: &ArtistCard, shell: &Entity<ShellVm>, t: &Them
     with_menu(card, MenuKind::Artist(a.id.clone()), shell)
 }
 
-/// "Save" on the page of an album, or "Saved".
+/// "Save" on the page of an album, or "Saved"; a podcast is followed.
 pub fn save_button(id: AlbumId, saved: bool, shell: &Entity<ShellVm>) -> PillButton {
     let shell = shell.clone();
-    let (label, icon) = if saved {
-        ("list.saved", IconName::HeartFilled)
-    } else {
-        ("list.save", IconName::Heart)
+    let (label, icon) = match (id.is_show(), saved) {
+        (false, true) => ("list.saved", IconName::HeartFilled),
+        (false, false) => ("list.save", IconName::Heart),
+        (true, true) => ("artist.following", IconName::Check),
+        (true, false) => ("artist.follow", IconName::Plus),
     };
     PillButton::new("album-save", duckify_i18n::t(label))
         .icon(icon)
@@ -83,7 +84,7 @@ pub fn follow_button(id: ArtistId, followed: bool, shell: &Entity<ShellVm>) -> P
         .on_click(move |_, cx| shell.update(cx, |s, cx| s.toggle_follow(&id, cx)))
 }
 
-/// Playlists, Albums, Artists.
+/// Playlists, Albums, Artists, Podcasts.
 pub fn tabs(selected: LibraryTab, shell: &Entity<ShellVm>, t: &Theme) -> Div {
     div()
         .flex()
@@ -122,7 +123,7 @@ pub fn library_header(
         .child(tabs(tab, shell, t).pl(m.space_3))
 }
 
-/// The tab with albums or the one with artists: how many there are, and the cards.
+/// The tab with albums, podcasts or artists: how many there are, and the cards.
 pub fn tab(
     tab: LibraryTab,
     shell: &Entity<ShellVm>,
@@ -132,9 +133,13 @@ pub fn tab(
     let vm = shell.read(cx);
     let (state, shown) = (vm.state(), vm.library_shown());
     let words = vm.library_words(cx);
-    if tab == LibraryTab::Albums {
-        let list = saved_albums(state, &words, shown);
-        return grid(list, "library.no_albums", shell, t, |a| {
+    let albums = match tab {
+        LibraryTab::Albums => Some((saved_albums(state, &words, shown), "library.no_albums")),
+        LibraryTab::Podcasts => Some((saved_shows(state, &words, shown), "library.no_podcasts")),
+        LibraryTab::Artists | LibraryTab::Playlists => None,
+    };
+    if let Some((list, empty)) = albums {
+        return grid(list, empty, shell, t, |a| {
             album_tile("lib-album", a, shell, t)
         });
     }

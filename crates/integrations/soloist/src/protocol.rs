@@ -8,7 +8,18 @@ use std::collections::VecDeque;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn track_uri(id: &TrackId) -> String {
-    format!("spotify:track:{id}")
+    if id.is_episode() {
+        id.to_string()
+    } else {
+        format!("spotify:track:{id}")
+    }
+}
+
+/// `None` for what Duckify does not play.
+fn track_id(item: &Value) -> Option<TrackId> {
+    let uri = item["uri"].as_str()?;
+    let song = uri.strip_prefix("spotify:track:").map(TrackId::new);
+    song.or_else(|| Some(TrackId::new(uri)).filter(TrackId::is_episode))
 }
 
 fn millis(d: Duration) -> u64 {
@@ -146,12 +157,11 @@ impl Protocol {
         );
     }
 
-    /// A podcast or a local file on another device: nothing Duckify can show.
+    /// An advertisement or a local file on another device: nothing Duckify can show.
     fn other_media(&self, message: &Value, out: &mut Vec<RemoteEvent>) -> bool {
         let other = !self.here()
-            && message["item"]["uri"]
-                .as_str()
-                .is_some_and(|uri| !uri.starts_with("spotify:track:"));
+            && message["item"]["uri"].is_string()
+            && track_id(&message["item"]).is_none();
         if other {
             let idle = RemoteEvent::Status(RemoteStatus::Idle);
             out.push(RemoteEvent::Elsewhere(Box::new(idle)));
@@ -180,12 +190,9 @@ impl Protocol {
 }
 
 fn track(item: &Value, out: &mut Vec<RemoteEvent>) {
-    let id = item["uri"]
-        .as_str()
-        .and_then(|u| u.strip_prefix("spotify:track:"));
-    if let Some(id) = id {
+    if let Some(id) = track_id(item) {
         out.push(RemoteEvent::Track {
-            id: TrackId::new(id),
+            id,
             duration: item["decorations"]["playback"]["duration_ms"]
                 .as_u64()
                 .filter(|ms| *ms > 0)
@@ -222,8 +229,7 @@ fn waiting(message: &Value, out: &mut Vec<RemoteEvent>) {
         upcoming
             .iter()
             .filter(|e| e["source"] == source)
-            .filter_map(|e| e["item"]["uri"].as_str()?.strip_prefix("spotify:track:"))
-            .map(TrackId::new)
+            .filter_map(|e| track_id(&e["item"]))
             .collect()
     };
     out.push(RemoteEvent::Waiting(from("queue")));
@@ -439,14 +445,21 @@ mod tests {
                 elsewhere(RemoteEvent::Status(RemoteStatus::Playing)),
             ]
         );
+        let episode = TrackId::episode("e");
+        assert!(matches!(
+            &decode(&mut p, state(episode.as_str()))[0],
+            RemoteEvent::Elsewhere(e) if matches!(&**e, RemoteEvent::Track { id, .. } if *id == episode)
+        ));
         assert_eq!(
-            decode(&mut p, state("spotify:episode:c")),
+            decode(&mut p, state("spotify:local:c")),
             [elsewhere(RemoteEvent::Status(RemoteStatus::Idle))]
         );
         // Playing here again takes the account's playback back first.
         let sent = p.encode(&RemoteCommand::Play(TrackId::new("a")));
         assert_eq!(sent[0]["command"], "activate");
         assert_eq!(sent[1]["command"], "play");
+        let sent = p.encode(&RemoteCommand::Play(episode));
+        assert_eq!(sent[1]["uri"], "spotify:episode:e");
         let sent = p.encode(&RemoteCommand::Resume);
         assert_eq!(sent[0]["command"], "activate");
         assert_eq!(sent[1]["command"], "play");

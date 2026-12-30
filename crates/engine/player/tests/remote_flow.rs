@@ -236,6 +236,21 @@ fn next_track_is_handed_over_and_follows_without_a_new_play() {
 }
 
 #[test]
+fn an_episode_is_started_not_handed_over() {
+    let r = rig();
+    let episode = "spotify:episode:e";
+    r.play(&["a", episode]);
+    r.start("a");
+    r.near_end();
+    r.silent();
+    r.report([
+        RemoteEvent::Position(Duration::from_secs(100)),
+        RemoteEvent::Status(RemoteStatus::Idle),
+    ]);
+    r.start(episode);
+}
+
+#[test]
 fn queue_changed_after_hand_over_still_plays_the_right_track() {
     let r = rig();
     r.play(&["a", "b"]);

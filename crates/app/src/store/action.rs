@@ -1,11 +1,11 @@
 //! Akcije: jedini način da se promeni `AppState`.
 
 use super::state::{
-    AddQuestion, ArtistPage, CachedList, FollowAccess, HomeShelves, KeptPage, KeyCheck,
-    LinkProblem, ListSource, Loadable, RecentSearch, SessionStatus, Sleep,
+    AddQuestion, ArtistPage, CachedList, EpisodeProgress, FollowAccess, HomeShelves, KeptPage,
+    KeyCheck, LinkProblem, ListSource, Loadable, RecentSearch, SessionStatus, Sleep,
 };
 use duckify_domain::ports::ApiKey;
-use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track};
+use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track, TrackId};
 use duckify_player::PlayerEvent;
 use std::sync::Arc;
 
@@ -104,6 +104,10 @@ pub enum Action {
     /// The artist page as it stands now (opened, or another part of it arrived).
     ArtistPage(ArtistPage),
     SavedAlbums(Loadable<Arc<Vec<Album>>>),
+    /// How far these podcast episodes were heard.
+    EpisodesHeard(Vec<(TrackId, EpisodeProgress)>),
+    /// Podcasts the user follows.
+    SavedShows(Loadable<Arc<Vec<Album>>>),
     FollowedArtists(Loadable<Arc<Vec<Artist>>>),
     FollowAccess(FollowAccess),
     /// The artists the user listens to the most.

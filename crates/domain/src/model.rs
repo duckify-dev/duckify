@@ -56,7 +56,8 @@ pub struct Track {
     pub explicit: bool,
     pub playable: bool,
     /// When it was added to the list it was read from, as the service returns it:
-    /// "2026-12-01T19:00:00Z". Such times sort as text.
+    /// "2026-12-01T19:00:00Z". Such times sort as text. For an episode in the list of its
+    /// podcast: when it came out, as a date.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_at: Option<String>,
 }
@@ -142,6 +143,9 @@ pub enum AlbumKind {
     Album,
     Single,
     Compilation,
+    /// A podcast. Its tracks are episodes, the newest first, and its artist is the
+    /// publisher, who has no page (empty ID).
+    Show,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,6 +319,7 @@ pub struct SearchKinds {
     pub albums: bool,
     pub artists: bool,
     pub playlists: bool,
+    pub shows: bool,
 }
 
 impl SearchKinds {
@@ -323,12 +328,14 @@ impl SearchKinds {
         albums: true,
         artists: true,
         playlists: true,
+        shows: true,
     };
     pub const TRACKS: Self = Self {
         tracks: true,
         albums: false,
         artists: false,
         playlists: false,
+        shows: false,
     };
 }
 
@@ -345,6 +352,7 @@ pub struct SearchResults {
     pub albums: Page<Album>,
     pub artists: Page<Artist>,
     pub playlists: Page<Playlist>,
+    pub shows: Page<Album>,
 }
 
 impl Default for SearchResults {
@@ -354,6 +362,7 @@ impl Default for SearchResults {
             albums: Page::empty(),
             artists: Page::empty(),
             playlists: Page::empty(),
+            shows: Page::empty(),
         }
     }
 }

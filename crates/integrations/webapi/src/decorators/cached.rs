@@ -447,6 +447,10 @@ impl<T: Collection> Collection for Cached<T> {
         self.inner.saved_albums(page).await
     }
 
+    async fn saved_shows(&self, page: PageReq) -> Result<Page<Album>, CatalogError> {
+        self.inner.saved_shows(page).await
+    }
+
     async fn set_album_saved(&self, id: &AlbumId, saved: bool) -> Result<(), CatalogError> {
         self.inner.set_album_saved(id, saved).await
     }

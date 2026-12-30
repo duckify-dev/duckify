@@ -43,9 +43,10 @@ impl ListCache {
         }
         let mut list: CachedList = self.disk.read(&key)?;
         let undated = !list.dated && !matches!(source, ListSource::Album(_));
-        if undated || (list.scanned == 0 && !list.is_complete()) {
+        let no_episodes = !list.episodes && list.scanned as usize > list.tracks.len();
+        if undated || no_episodes || (list.scanned == 0 && !list.is_complete()) {
             // Zapis starije verzije: ne zna se odakle treba nastaviti, ili kad je
-            // koja pesma dodata.
+            // koja pesma dodata, ili su epizode izostavljene.
             list.fetched_at_ms = 0;
             list.version = None;
         }
@@ -151,6 +152,7 @@ pub(super) mod tests {
             fetched_at_ms: now_ms(),
             version: Some("v".into()),
             dated: true,
+            episodes: true,
         }
     }
 
@@ -218,5 +220,17 @@ pub(super) mod tests {
             ..cached(48, 0, 48)
         };
         assert!(!is_fresh(&load(&undated)));
+        // It left the episodes out, so they are missing from the list.
+        let older = |loaded, scanned| CachedList {
+            episodes: false,
+            ..cached(loaded, scanned, 48)
+        };
+        let read = |list: &CachedList| {
+            let disk = Disk(serde_json::to_vec(list).unwrap());
+            let cache = ListCache::new(Some(Arc::new(disk)));
+            cache.get(&ListSource::Saved).unwrap()
+        };
+        assert!(!is_fresh(&read(&older(46, 48))));
+        assert!(is_fresh(&read(&older(48, 48))));
     }
 }

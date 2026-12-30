@@ -21,7 +21,7 @@ pub(super) struct Move {
     /// Index of the song in `before`, and in `after`.
     pub from: usize,
     pub to: usize,
-    /// How many items of the playlist (episodes) the list leaves out.
+    /// How many items of the playlist the list leaves out.
     pub skipped: u32,
 }
 

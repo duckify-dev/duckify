@@ -80,6 +80,7 @@ pub(super) fn album_kind(kind: AlbumKind) -> String {
         AlbumKind::Album => "list.kind_album",
         AlbumKind::Single => "list.kind_single",
         AlbumKind::Compilation => "list.kind_compilation",
+        AlbumKind::Show => "list.kind_podcast",
     })
 }
 

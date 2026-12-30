@@ -1,4 +1,4 @@
-//! Ekran pretrage: pesme, albumi i plejliste, izvođači.
+//! Ekran pretrage: pesme, albumi i plejliste, podkasti, izvođači.
 
 use super::{loading_indicator, message, section_label, track_list};
 use crate::shell_vm::{MenuKind, ShellVm};
@@ -7,7 +7,7 @@ use duckify_app::{PlayContext, RecentSearch};
 use duckify_components::{Cover, Icon, IconButton, IconName, TextField};
 use duckify_theme::Theme;
 use gpui::{
-    deferred, div, point, prelude::*, px, App, BoxShadow, Entity, FocusHandle, FontWeight,
+    deferred, div, point, prelude::*, px, App, BoxShadow, Div, Entity, FocusHandle, FontWeight,
     MouseButton, Pixels, SharedString,
 };
 
@@ -177,6 +177,71 @@ pub fn recent_list(
     .with_priority(1)
 }
 
+/// Cards of albums, playlists or podcasts that were found.
+fn found_cards(items: &[SearchItem], shell: &Entity<ShellVm>, t: &Theme) -> Div {
+    let (c, m) = (t.colors, t.metrics.clone());
+    let hover = c.hover;
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(m.space_4)
+        .children(items.iter().map(|item| {
+            let (key, name, sub, url) = (
+                item.key.clone(),
+                item.name.clone(),
+                item.subtitle.clone(),
+                item.cover_url.clone(),
+            );
+            let found = item.found.clone();
+            let (shell, menu) = (shell.clone(), shell.clone());
+            let clicked = item.found.clone();
+            div()
+                .id(SharedString::from(format!("res-{key}")))
+                .flex()
+                .items_center()
+                .gap(m.space_3)
+                .w(px(260.))
+                .p(m.space_3)
+                .rounded(m.radius_lg)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(move |_, _, cx| shell.update(cx, |s, cx| s.open_found(found.clone(), cx)))
+                .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                    let kind = match &clicked {
+                        RecentSearch::Album(a) => Some(MenuKind::Album(a.id.clone())),
+                        RecentSearch::Playlist(p) => {
+                            super::share::playlist_menu(menu.read(cx).state(), &p.id)
+                        }
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        menu.update(cx, |s, cx| s.open_menu(kind, e.position, cx));
+                    }
+                })
+                .child(Cover::new(key, m.row_cover + m.space_4).url(url))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w(px(0.))
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(c.text)
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(m.text_small)
+                                .text_color(c.text_muted)
+                                .child(sub),
+                        ),
+                )
+        }))
+}
+
 pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let mut col = div().flex().flex_col().gap(m.space_4).p(m.space_6);
@@ -190,8 +255,15 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> im
         return col.child(message(t, msg));
     }
     if !vm.rows.is_empty() {
+        // Only a link finds an episode, and nothing else with it.
+        let episode = vm.tracks.iter().all(|t| t.id.is_episode());
+        let label = if episode {
+            "search.episode"
+        } else {
+            "search.tracks"
+        };
         col = col
-            .child(section_label(t, duckify_i18n::t("search.tracks")))
+            .child(section_label(t, duckify_i18n::t(label)))
             .child(track_list::rows(
                 "search",
                 &vm.rows,
@@ -203,72 +275,14 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> im
             ));
     }
     if !vm.items.is_empty() {
-        let hover = c.hover;
         col = col
             .child(section_label(t, duckify_i18n::t("search.albums_playlists")))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(m.space_4)
-                    .children(vm.items.iter().map(|item| {
-                        let (key, name, sub, url) = (
-                            item.key.clone(),
-                            item.name.clone(),
-                            item.subtitle.clone(),
-                            item.cover_url.clone(),
-                        );
-                        let found = item.found.clone();
-                        let (shell, menu) = (shell.clone(), shell.clone());
-                        let clicked = item.found.clone();
-                        div()
-                            .id(SharedString::from(format!("res-{key}")))
-                            .flex()
-                            .items_center()
-                            .gap(m.space_3)
-                            .w(px(260.))
-                            .p(m.space_3)
-                            .rounded(m.radius_lg)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_click(move |_, _, cx| {
-                                shell.update(cx, |s, cx| s.open_found(found.clone(), cx))
-                            })
-                            .on_mouse_down(MouseButton::Right, move |e, _, cx| {
-                                let kind = match &clicked {
-                                    RecentSearch::Album(a) => Some(MenuKind::Album(a.id.clone())),
-                                    RecentSearch::Playlist(p) => {
-                                        super::share::playlist_menu(menu.read(cx).state(), &p.id)
-                                    }
-                                    _ => None,
-                                };
-                                if let Some(kind) = kind {
-                                    menu.update(cx, |s, cx| s.open_menu(kind, e.position, cx));
-                                }
-                            })
-                            .child(Cover::new(key, m.row_cover + m.space_4).url(url))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .min_w(px(0.))
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(c.text)
-                                            .child(name),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(m.text_small)
-                                            .text_color(c.text_muted)
-                                            .child(sub),
-                                    ),
-                            )
-                    })),
-            );
+            .child(found_cards(&vm.items, shell, t));
+    }
+    if !vm.podcasts.is_empty() {
+        col = col
+            .child(section_label(t, duckify_i18n::t("search.podcasts")))
+            .child(found_cards(&vm.podcasts, shell, t));
     }
     if !vm.artists.is_empty() {
         col = col

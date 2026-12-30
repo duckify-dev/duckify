@@ -6,6 +6,7 @@ pub mod autoplay_service;
 pub mod collection_service;
 pub mod connect_service;
 mod disk;
+mod episodes;
 pub mod home_service;
 pub mod library;
 pub mod player_service;

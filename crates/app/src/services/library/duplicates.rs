@@ -86,7 +86,7 @@ async fn whole<C: PlaylistReader>(
         if page.total == c.total && ends_with(&c.tracks, &page.items) {
             return Ok(c.tracks);
         }
-        // With episodes among them the songs do not tell where the old end was.
+        // If some of them could not be read, the songs do not tell where the old end was.
         let plain = c.tracks.len() == c.total as usize;
         let old = c.tracks.len().saturating_sub(from as usize);
         if plain && page.total > c.total && page.items.len() >= old {
@@ -120,6 +120,7 @@ async fn whole<C: PlaylistReader>(
             fetched_at_ms: 0,
             version: None,
             dated: true,
+            episodes: true,
         };
         cache.put(&source, list);
     }

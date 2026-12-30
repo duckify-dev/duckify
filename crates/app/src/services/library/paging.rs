@@ -121,6 +121,7 @@ impl Cursor {
             fetched_at_ms: if fresh { now_ms() } else { 0 },
             version: self.version.clone(),
             dated: true,
+            episodes: true,
         }
     }
 
@@ -278,6 +279,7 @@ pub(super) async fn fetch_page(ctx: &PageCtx, gen: u64, req: PageReq, fetch: &Pa
                         fetched_at_ms: if cur.stale { 0 } else { now_ms() },
                         version: cur.version.clone().filter(|_| !cur.stale),
                         dated: true,
+                        episodes: true,
                     },
                     to_disk,
                 );

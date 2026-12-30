@@ -65,23 +65,22 @@ impl ShortLinks for SpotifyShortLinks {
     }
 }
 
-/// The first link in a page that Duckify can open, or else the first to a podcast.
+/// The first link in a page that Duckify can open.
 fn link_in(page: &str) -> Option<String> {
     const START: &str = "https://open.spotify.com/";
-    let links = page.match_indices(START).map(|(at, _)| {
+    let mut links = page.match_indices(START).map(|(at, _)| {
         let rest = &page[at..];
         let end = rest.find(|c: char| c.is_whitespace() || "\"'<>\\&?#)".contains(c));
         &rest[..end.unwrap_or(rest.len())]
     });
-    let mut podcast = None;
-    for link in links {
-        match SpotifyLink::parse(link) {
-            Some(SpotifyLink::Podcast) => podcast = podcast.or(Some(link)),
-            None | Some(SpotifyLink::Other | SpotifyLink::Short(_)) => {}
-            Some(_) => return Some(link.to_owned()),
-        }
-    }
-    podcast.map(str::to_owned)
+    let opens = |link: &&str| {
+        let link = SpotifyLink::parse(link);
+        !matches!(
+            link,
+            None | Some(SpotifyLink::Other | SpotifyLink::Short(_))
+        )
+    };
+    links.find(opens).map(str::to_owned)
 }
 
 #[cfg(test)]
