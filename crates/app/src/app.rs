@@ -12,7 +12,8 @@ use crate::store::spawn_store;
 use duckify_domain::ports::{
     AlbumReader, ArtistProfiles, ArtistReader, AudioCapture, AudioSink, AuthProvider,
     CatalogSearch, Collection, ConnectDevices, KeyValueStore, PersonalPlaylists, PlaylistReader,
-    PlaylistWriter, Recommendations, RemotePlayer, SavedTracks, TopItems, TrackReader, TrackSource,
+    PlaylistWriter, Recommendations, RemotePlayer, SavedTracks, ShortLinks, TopItems, TrackReader,
+    TrackSource,
 };
 use duckify_player::{Player, PlayerConfig};
 use std::sync::Arc;
@@ -63,6 +64,7 @@ pub struct AppBuilder<S, O, C, A> {
     recommendations: Option<Arc<dyn Recommendations>>,
     personal: Option<Arc<dyn PersonalPlaylists>>,
     profiles: Option<Arc<dyn ArtistProfiles>>,
+    short_links: Option<Arc<dyn ShortLinks>>,
     clear_api_cache: Option<ClearHook>,
     keep_api_key: Option<KeepApiKey>,
 }
@@ -129,6 +131,12 @@ where
     /// Where biographies and similar artists come from; without it artists have none.
     pub fn artist_profiles(mut self, source: Arc<dyn ArtistProfiles>) -> Self {
         self.profiles = Some(source);
+        self
+    }
+
+    /// Finds where short links lead; without it they do not open.
+    pub fn short_links(mut self, links: Arc<dyn ShortLinks>) -> Self {
+        self.short_links = Some(links);
         self
     }
 
@@ -205,7 +213,9 @@ where
                     self.catalog.clone(),
                     bus.clone(),
                     self.search_debounce,
+                    state.clone(),
                 )
+                .short_links(self.short_links)
                 .run(),
             ),
             tokio::spawn(
@@ -316,6 +326,7 @@ impl App {
             recommendations: None,
             personal: None,
             profiles: None,
+            short_links: None,
             clear_api_cache: None,
             keep_api_key: None,
         }

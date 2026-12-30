@@ -71,6 +71,15 @@ impl History {
         true
     }
 
+    /// Goes to a screen in place of the current one, which "back" then skips.
+    pub fn replace(&mut self, route: Route) {
+        if self.back.last() == Some(&route) {
+            self.back.pop();
+        }
+        self.current = route;
+        self.forward.clear();
+    }
+
     pub fn back(&mut self) -> bool {
         match self.back.pop() {
             Some(r) => {
@@ -123,6 +132,21 @@ mod tests {
         assert!(h.back() && h.back());
         assert_eq!(h.current(), &Route::Home);
         assert!(!h.back());
+    }
+
+    #[test]
+    fn a_replaced_screen_is_skipped_by_back() {
+        let mut h = History::default();
+        h.push(Route::Saved);
+        h.push(Route::Search);
+        h.replace(Route::Album("al1".into()));
+        assert_eq!(h.current(), &Route::Album("al1".into()));
+        assert!(h.back());
+        assert_eq!(h.current(), &Route::Saved);
+        h.push(Route::Search);
+        h.replace(Route::Saved);
+        h.back();
+        assert_eq!(h.current(), &Route::Home);
     }
 
     #[test]
