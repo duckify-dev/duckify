@@ -52,10 +52,33 @@ fn wait_event(out: &mut AudioOutput, pred: impl Fn(&SinkEvent) -> bool) -> Optio
 }
 
 #[test]
-fn bez_uredjaja_open_vraca_gresku() {
-    let (backend, _) = fake(&[]);
-    let r = AudioOutput::with_backend(CD, OutputConfig::default(), Box::new(backend), None);
-    assert_eq!(r.err(), Some(OutputError::NoDevice));
+fn opens_without_a_device_and_plays_once_there_is_one() {
+    let (mut out, dev, watcher) = open(&[]);
+    assert_eq!(out.device_name(), None);
+    let data = ramp(1, 500);
+    assert_eq!(out.write(&data), data.len());
+
+    dev.add_device("A", CD);
+    watcher.fire(DeviceEvent::DevicesChanged);
+    let changed = SinkEvent::DeviceChanged {
+        name: Some("A".into()),
+    };
+    assert!(wait_event(&mut out, |e| *e == changed).is_some());
+    assert_eq!(out.device_name().as_deref(), Some("A"));
+    let played = left(&dev.pump(600));
+    assert_eq!(played[499], 500.0, "what was written before the device");
+}
+
+/// The watcher may miss it, or not work at all.
+#[test]
+fn first_device_is_found_without_the_watcher() {
+    let (backend, dev) = fake(&[]);
+    let config = OutputConfig::default();
+    let mut out = AudioOutput::with_backend(CD, config, Box::new(backend), None).unwrap();
+    dev.add_device("A", AudioFormat::new(48_000, 2));
+    let found = |e: &SinkEvent| matches!(e, SinkEvent::DeviceChanged { .. });
+    assert!(wait_event(&mut out, found).is_some());
+    assert_eq!(dev.active().as_deref(), Some("A"));
 }
 
 #[test]
