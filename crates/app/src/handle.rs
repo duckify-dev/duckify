@@ -270,6 +270,14 @@ impl AppHandle {
         let _ = self.search.send(query.into());
     }
 
+    /// Repeats the search that failed, without the debounce.
+    pub fn search_again(&self) {
+        let search = self.state().search;
+        if search.error.is_some() {
+            self.search(search.query);
+        }
+    }
+
     /// Puts it on top of the recent searches.
     pub fn remember_search(&self, item: RecentSearch) {
         let _ = self.recent.send(RecentRequest::Add(item));

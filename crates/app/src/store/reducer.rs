@@ -67,9 +67,17 @@ pub fn reduce(state: &mut AppState, action: Action) {
                     state.search.results = Some(r);
                     state.search.error = None;
                 }
-                Err(e) => {
-                    state.search.error = Some(e.to_string());
-                    failed_load(state, &e);
+                // The page says what is wrong; results of another query would only confuse.
+                Err(failure) => {
+                    state.search.results = None;
+                    state.search.error = Some(failure);
+                }
+            }
+        }
+        Action::SearchAllowed { query } => {
+            if let Some(failure) = &mut state.search.error {
+                if query == state.search.query {
+                    failure.again = SearchAgain::Now;
                 }
             }
         }
@@ -565,6 +573,33 @@ mod tests {
         );
         assert!(!s.search.loading);
         assert!(s.search.results.is_some());
+    }
+
+    #[test]
+    fn failed_search_leaves_no_older_results() {
+        let mut s = AppState::default();
+        s.search.query = "ab".into();
+        s.search.results = Some(SearchResults::default());
+        let failure = SearchFailure {
+            error: CatalogError::QuotaExceeded { retry_after: None },
+            again: SearchAgain::After(std::time::SystemTime::now()),
+        };
+        reduce(
+            &mut s,
+            Action::SearchFinished {
+                query: "ab".into(),
+                result: Err(failure),
+            },
+        );
+        assert!(s.search.results.is_none());
+        // The page says it.
+        assert!(s.notices.is_empty());
+
+        let again = |s: &AppState| s.search.error.as_ref().unwrap().again;
+        reduce(&mut s, Action::SearchAllowed { query: "a".into() });
+        assert_ne!(again(&s), SearchAgain::Now);
+        reduce(&mut s, Action::SearchAllowed { query: "ab".into() });
+        assert_eq!(again(&s), SearchAgain::Now);
     }
 
     #[test]

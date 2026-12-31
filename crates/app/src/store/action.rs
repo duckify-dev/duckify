@@ -2,7 +2,7 @@
 
 use super::state::{
     AddQuestion, ArtistPage, CachedList, EpisodeProgress, FollowAccess, HomeShelves, KeptPage,
-    KeyCheck, LinkProblem, ListSource, Loadable, RecentSearch, SessionStatus, Sleep,
+    KeyCheck, LinkProblem, ListSource, Loadable, RecentSearch, SearchFailure, SessionStatus, Sleep,
 };
 use duckify_domain::ports::ApiKey;
 use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track, TrackId};
@@ -34,7 +34,11 @@ pub enum Action {
     },
     SearchFinished {
         query: String,
-        result: Result<SearchResults, CatalogError>,
+        result: Result<SearchResults, SearchFailure>,
+    },
+    /// The wait that a failed search asked for is over.
+    SearchAllowed {
+        query: String,
     },
     /// The query was a link; this is where it leads.
     LinkFollowed {
