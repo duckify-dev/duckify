@@ -217,11 +217,14 @@ fn list_label(t: &Theme, key: &str) -> Div {
         .pt(t.metrics.space_2)
 }
 
+/// `under_bar`: the panel goes on under the player bar and ends as far from the bottom of
+/// the window as from its right edge.
 pub fn render(
     vm: &QueueVm,
     shell: &Entity<ShellVm>,
     t: &Theme,
     show_now_playing: bool,
+    under_bar: bool,
     window: &mut Window,
     cx: &App,
 ) -> impl IntoElement {
@@ -306,12 +309,19 @@ pub fn render(
     }
     let has_next = vm.has_next();
     let has_history = !vm.history.is_empty();
+    let shows_list = has_next || has_history || !show_now_playing;
+    // What the bar covers of the list; the last song can be scrolled out from under it.
+    let covered = if under_bar {
+        m.bar_clearance() - m.space_4 * 2.
+    } else {
+        Pixels::ZERO
+    };
     let mut next = div()
         .id("queue-next")
         .flex()
         .flex_col()
         .flex_1()
-        .min_h(gpui::px(260.))
+        .min_h(gpui::px(260.) + covered)
         .gap(m.space_2)
         .p(m.space_4)
         .rounded(m.radius_xl)
@@ -351,7 +361,7 @@ pub fn render(
             );
     }
     // At least as high as the list, so it can always be scrolled to its top.
-    let mut coming = section().min_h(relative(1.));
+    let mut coming = section().min_h(relative(1.)).pb(covered);
     let mut lines = Vec::new();
     for (section, label) in [
         (QueueSection::Manual, "queue.up_next_manual"),
@@ -440,11 +450,8 @@ pub fn render(
             .min_h(Pixels::ZERO)
             .child(list)
             .when(held.is_some(), |d| {
-                d.child(DragScroll::new(
-                    "queue-drag-scroll",
-                    scroll.handle(),
-                    Axis::Vertical,
-                ))
+                let scroll = DragScroll::new("queue-drag-scroll", scroll.handle(), Axis::Vertical);
+                d.child(scroll.end_inset(covered))
             }),
     );
     div()
@@ -457,10 +464,12 @@ pub fn render(
         .gap(m.space_4)
         .pr(m.space_4)
         .pt(m.space_3)
-        .pb(m.bar_clearance())
+        .pb(if under_bar && shows_list {
+            m.space_4
+        } else {
+            m.bar_clearance()
+        })
         .overflow_y_scroll()
         .when(show_now_playing, |d| d.child(now))
-        .when(has_next || has_history || !show_now_playing, |d| {
-            d.child(next)
-        })
+        .when(shows_list, |d| d.child(next))
 }

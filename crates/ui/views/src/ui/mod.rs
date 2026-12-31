@@ -13,6 +13,8 @@ mod duplicates;
 pub mod engine;
 pub mod equalizer;
 mod fading;
+#[cfg(target_os = "macos")]
+mod glass_bar;
 mod greeting;
 pub mod home;
 mod home_layout;
