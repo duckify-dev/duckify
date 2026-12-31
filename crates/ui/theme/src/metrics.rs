@@ -157,7 +157,7 @@ impl Metrics {
             header_cover: px(232.),
             bar_height: px(78.),
             bar_margin_x: px(12.),
-            bar_margin_bottom: px(10.),
+            bar_margin_bottom: px(12.),
             bar_cover: px(56.),
             bar_button: px(32.),
             bar_play_button: px(40.),
@@ -240,5 +240,15 @@ mod tests {
     fn clearance_covers_bar() {
         let m = Metrics::for_platform(Platform::MacOs);
         assert!(m.bar_clearance() > m.bar_height + m.bar_margin_bottom);
+    }
+
+    #[test]
+    fn bar_is_as_far_from_the_bottom_as_from_the_sides() {
+        for p in [Platform::MacOs, Platform::Windows, Platform::Linux] {
+            let m = Metrics::for_platform(p);
+            assert_eq!(m.bar_margin_bottom, m.bar_margin_x);
+            // The space under the Settings button.
+            assert_eq!(m.bar_margin_bottom, m.space_4);
+        }
     }
 }
