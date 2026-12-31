@@ -232,6 +232,7 @@ mod tests {
             Route::SettingsEqualizer,
             Route::SettingsCrossfade,
             Route::SettingsProxy,
+            Route::SettingsHome,
             Route::SettingsShortcuts,
         ] {
             let vm = SidebarVm::from_state(&s, &route, true, &LibraryLayout::default());

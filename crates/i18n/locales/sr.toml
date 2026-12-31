@@ -124,6 +124,7 @@ good_evening = "Dobro veče"
 now_playing = "Sada svira"
 collection = "Tvoja kolekcija"
 saved_hint = "Sve pesme koje si sačuvao, na jednom mestu."
+top_songs = "Najslušanije pesme"
 new_releases = "Nova izdanja"
 made_for_you = "Napravljeno za tebe"
 top_mixes = "Tvoji najbolji miksevi"
@@ -282,6 +283,11 @@ open_folder = "Otvori folder"
 clear_cache = "Obriši keš"
 cache_unavailable = "Nije dostupno"
 network_storage = "Mreža i skladište"
+
+[home_layout]
+title = "Početna strana"
+hint = "Prevuci sekcije u redosled koji želiš i isključi one koje ne želiš da vidiš. Sekcija u kojoj nema ničega se ne prikazuje."
+reset = "Vrati početni raspored"
 
 [engine]
 title = "Plejer"

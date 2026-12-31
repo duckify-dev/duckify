@@ -1,6 +1,6 @@
-//! Home: a greeting, the most played songs, a large hero card (what plays now, or
-//! Liked Songs), new releases of followed artists, the playlists Spotify makes for the
-//! user, and their top artists.
+//! Home: a greeting, and below it in the order the user chose the most played songs, a
+//! large hero card (what plays now, or Liked Songs), new releases of followed artists, the
+//! playlists Spotify makes for the user, and their top artists.
 //!
 //! The library page: Liked Songs, folders and playlists as cards. Playlists drag to
 //! another place or onto folders; right click opens menus.
@@ -10,9 +10,9 @@ use super::track_list::page_search;
 use super::{links, load_failed, loading_indicator};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{
-    album_card, album_route, cover_seed, track_cover, AlbumCard, ArtistCard, DragOver,
-    LibraryEntry, LibraryTab, MixCard, PlaylistDrag, PlaylistEntry, PlaylistPlace, Route,
-    SidebarVm, COVER_LARGE, COVER_SMALL,
+    album_card, album_route, cover_seed, track_cover, AlbumCard, ArtistCard, DragOver, HomeLayout,
+    HomeSection, LibraryEntry, LibraryTab, MixCard, PlaylistDrag, PlaylistEntry, PlaylistPlace,
+    Route, SidebarVm, COVER_LARGE, COVER_SMALL,
 };
 use duckify_app::{AppState, PlayContext};
 use duckify_components::{
@@ -889,6 +889,7 @@ pub fn render(
     greeting: &str,
     picks: &Picks,
     hero_vm: &Hero,
+    layout: &HomeLayout,
     shell: &Entity<ShellVm>,
     t: &Theme,
     available_width: Pixels,
@@ -897,14 +898,6 @@ pub fn render(
 
     // The arrows sit in the middle of the covers, not of the whole tiles.
     let tile_arrows = m.space_3 + TILE / 2.;
-    let top_artists = HorizontalList::new("home-artists")
-        .gap(m.space_2)
-        .arrow_center(tile_arrows)
-        .children({
-            let artists = picks.artists.iter();
-            artists.map(|a| artist_tile("home-artist", a, shell, t))
-        });
-
     // A row without cards does not show.
     let row = |id: &'static str, title: &str, cards: Vec<AnyElement>| {
         (!cards.is_empty()).then(|| {
@@ -913,18 +906,42 @@ pub fn render(
                 .padding(m.space_4)
                 .arrow_center(tile_arrows)
                 .children(cards);
-            section(section_title(duckify_i18n::t(title), t), list, t)
+            section(section_title(duckify_i18n::t(title), t), list, t).into_any_element()
         })
     };
     let mixes = |id: &'static str, title: &str, cards: &[MixCard]| {
         let cards = cards.iter().map(|p| mix_tile(id, p, shell, t));
         row(id, title, cards.collect())
     };
-    let releases = picks.new_releases.iter();
-    let releases = releases.map(|a| album_tile("home-new", a, shell, t));
-    let new_releases = row("home-new", "home.new_releases", releases.collect());
-    let made_for_you = mixes("home-made", "home.made_for_you", &picks.made_for_you);
-    let top_mixes = mixes("home-mixes", "home.top_mixes", &picks.top_mixes);
+    let top_artists = || {
+        let artists = picks.artists.iter();
+        let list = HorizontalList::new("home-artists")
+            .gap(m.space_2)
+            .arrow_center(tile_arrows)
+            .children(artists.map(|a| artist_tile("home-artist", a, shell, t)));
+        // Without a panel, unlike the playlists.
+        div()
+            .flex()
+            .flex_col()
+            .gap(m.space_3)
+            .child(section_title(duckify_i18n::t("home.artists"), t).px(m.space_2))
+            .child(list)
+    };
+    let sections = layout.shown().filter_map(|section| match section {
+        HomeSection::TopSongs => (!picks.songs.is_empty())
+            .then(|| top_songs(picks, shell, t, available_width).into_any_element()),
+        HomeSection::NowPlaying => Some(hero(hero_vm, shell, t, available_width)),
+        HomeSection::NewReleases => {
+            let releases = picks.new_releases.iter();
+            let releases = releases.map(|a| album_tile("home-new", a, shell, t));
+            row("home-new", "home.new_releases", releases.collect())
+        }
+        HomeSection::MadeForYou => mixes("home-made", "home.made_for_you", &picks.made_for_you),
+        HomeSection::TopMixes => mixes("home-mixes", "home.top_mixes", &picks.top_mixes),
+        HomeSection::TopArtists => {
+            (!picks.artists.is_empty()).then(|| top_artists().into_any_element())
+        }
+    });
 
     div()
         .flex()
@@ -940,24 +957,7 @@ pub fn render(
                 .text_color(c.text)
                 .child(greeting.to_string()),
         )
-        .when(!picks.songs.is_empty(), |d| {
-            d.child(top_songs(picks, shell, t, available_width))
-        })
-        .child(hero(hero_vm, shell, t, available_width))
-        .children(new_releases)
-        .children(made_for_you)
-        .children(top_mixes)
-        .when(!picks.artists.is_empty(), |d| {
-            // Without a panel, unlike the playlists.
-            d.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(m.space_3)
-                    .child(section_title(duckify_i18n::t("home.artists"), t).px(m.space_2))
-                    .child(top_artists),
-            )
-        })
+        .children(sections)
 }
 
 /// Liked Songs, folders and top-level playlists as cards, or what the search found.

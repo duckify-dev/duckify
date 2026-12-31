@@ -1,6 +1,12 @@
 //! Choices made in Settings, their dropdowns and the cache on disk.
 
 use super::*;
+use gpui::{App, Global};
+
+/// How Home is laid out. Outside [`ShellVm`], which does not outlive the window.
+pub(crate) struct KeptHomeLayout(pub HomeLayout);
+
+impl Global for KeptHomeLayout {}
 
 /// A list of choices in Settings that opens under its button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,5 +138,56 @@ impl ShellVm {
             save(palette);
         }
         cx.notify();
+    }
+
+    pub fn home_layout(&self, cx: &App) -> HomeLayout {
+        cx.try_global::<KeptHomeLayout>()
+            .map(|kept| kept.0.clone())
+            .unwrap_or_default()
+    }
+
+    /// Shows Home this way from now on, and remembers it.
+    pub fn set_home_layout(&mut self, layout: HomeLayout, cx: &mut Context<Self>) {
+        if layout != self.home_layout(cx) {
+            if let Some(save) = crate::hook(cx, |h| h.save_home_layout.clone()) {
+                save(&layout);
+            }
+            cx.set_global(KeptHomeLayout(layout));
+        }
+        cx.notify();
+    }
+
+    pub fn show_home_section(&mut self, section: HomeSection, shown: bool, cx: &mut Context<Self>) {
+        let mut layout = self.home_layout(cx);
+        layout.show(section, shown);
+        self.set_home_layout(layout, cx);
+    }
+
+    pub fn section_drag(&self) -> Option<SectionDrag> {
+        self.section_drag
+    }
+
+    pub fn start_section_drag(&mut self, section: HomeSection, cx: &mut Context<Self>) {
+        self.section_drag = Some(SectionDrag { section, to: None });
+        cx.notify();
+    }
+
+    pub fn drag_section_to(&mut self, to: Option<usize>, cx: &mut Context<Self>) {
+        if let Some(drag) = &mut self.section_drag {
+            drag.to = to;
+            cx.notify();
+        }
+    }
+
+    /// The dragged section was let go over the list.
+    pub fn drop_section(&mut self, cx: &mut Context<Self>) {
+        if let Some(drag) = self.section_drag.take() {
+            self.set_home_layout(drag.applied(&self.home_layout(cx)), cx);
+        }
+    }
+
+    /// The drag ended, wherever that was.
+    pub fn end_section_drag(&mut self) {
+        self.section_drag = None;
     }
 }

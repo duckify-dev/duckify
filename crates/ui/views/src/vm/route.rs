@@ -18,6 +18,8 @@ pub enum Route {
     SettingsCrossfade,
     /// Proxy settings, nested under the Settings screen.
     SettingsProxy,
+    /// Sections of Home, nested under the Settings screen.
+    SettingsHome,
     /// Keyboard shortcuts, nested under the Settings screen.
     SettingsShortcuts,
     /// Everything in the library (Liked Songs, folders, playlists).
@@ -34,6 +36,7 @@ impl Route {
             | Self::SettingsEqualizer
             | Self::SettingsCrossfade
             | Self::SettingsProxy
+            | Self::SettingsHome
             | Self::SettingsShortcuts => true,
             Self::Home
             | Self::Saved

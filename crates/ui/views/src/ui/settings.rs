@@ -38,6 +38,11 @@ pub(super) fn group(t: &Theme, title: String, rows: Div) -> Div {
         .child(rows)
 }
 
+/// Height of a row with one line of text.
+pub(super) fn row_height(t: &Theme) -> Pixels {
+    t.metrics.pill_height + px(4.)
+}
+
 pub(super) fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     div()
@@ -45,7 +50,7 @@ pub(super) fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
         .items_center()
         .justify_between()
         .gap(m.space_4)
-        .h(m.pill_height + px(4.))
+        .h(row_height(t))
         .px(m.space_3)
         .text_size(m.text_base)
         .child(div().text_color(c.text).child(label.to_string()))
@@ -70,7 +75,7 @@ pub(super) fn nav_row(
         .justify_between()
         .gap(m.space_4)
         .px(m.space_3)
-        .h(m.pill_height + px(4.))
+        .h(row_height(t))
         .rounded(m.radius_lg)
         .text_size(m.text_base)
         .focusable()
@@ -480,7 +485,8 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
         .child(super::shortcuts::entry(shell, t));
     let appearance = rows(t)
         .child(row(t, &t_("settings.theme"), theme_select))
-        .child(row(t, &t_("settings.color_palette"), palette_select));
+        .child(row(t, &t_("settings.color_palette"), palette_select))
+        .child(super::home_layout::entry(shell, t));
     let playback = rows(t)
         .child(row(
             t,

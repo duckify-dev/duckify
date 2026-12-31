@@ -15,6 +15,7 @@ pub mod equalizer;
 mod fading;
 mod greeting;
 pub mod home;
+mod home_layout;
 pub mod links;
 pub mod listenbrainz;
 pub mod lyrics;

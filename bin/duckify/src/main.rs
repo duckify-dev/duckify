@@ -86,6 +86,8 @@ fn run() -> anyhow::Result<()> {
     }
     let appearance = settings::appearance_from_config(cfg.ui.theme);
     let accent_palette = settings::accent_palette_from_config(cfg.ui.palette);
+    let home_layout =
+        duckify_views::vm::HomeLayout::from_ids(&cfg.ui.home_sections, &cfg.ui.home_hidden);
     if let Some(lang) = cfg
         .ui
         .language
@@ -133,6 +135,7 @@ fn run() -> anyhow::Result<()> {
         engine,
         proxy,
     )?;
+    hooks.home_layout = home_layout;
     if background {
         hooks.background = Some(Arc::new(move || browser.store(true, Ordering::SeqCst)));
     }

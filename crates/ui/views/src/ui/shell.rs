@@ -11,7 +11,8 @@ use super::{
 use crate::last_page::{LastPage, PageScroll};
 use crate::shell_vm::{LinkOpened, LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{
-    ArtistVm, ListView, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm, TrackListVm,
+    ArtistVm, HomeLayout, ListView, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm,
+    TrackListVm,
 };
 use duckify_app::{AppHandle, AppState};
 use duckify_components::{
@@ -700,7 +701,14 @@ impl Shell {
         self.vm.update(cx, |s, cx| s.navigate(route, cx));
     }
 
-    fn home_page(&self, s: &AppState, playing: bool, width: Pixels, t: &Theme) -> AnyElement {
+    fn home_page(
+        &self,
+        s: &AppState,
+        playing: bool,
+        layout: &HomeLayout,
+        width: Pixels,
+        t: &Theme,
+    ) -> AnyElement {
         let name = match &s.session {
             duckify_app::SessionStatus::LoggedIn(u) => u.display_name.as_deref(),
             _ => None,
@@ -709,6 +717,7 @@ impl Shell {
             &self.day_part.greeting(name),
             &home::Picks::from_state(s),
             &home::Hero::from_state(s, playing),
+            layout,
             &self.vm,
             t,
             width,
@@ -848,6 +857,9 @@ impl Render for Shell {
         if !cx.has_active_drag() && shell_vm.read(cx).playlist_drag().is_some() {
             shell_vm.update(cx, |s, _| s.end_playlist_drag());
         }
+        if !cx.has_active_drag() && shell_vm.read(cx).section_drag().is_some() {
+            shell_vm.update(cx, |s, _| s.end_section_drag());
+        }
         let vm = shell_vm.read(cx);
         let state = vm.state();
         let route = vm.route().clone();
@@ -922,7 +934,7 @@ impl Render for Shell {
                     Pixels::ZERO
                 };
                 let width = window.viewport_size().width - m.sidebar_width - side_panel_width;
-                self.home_page(state, now.playing, width, &t)
+                self.home_page(state, now.playing, &vm.home_layout(cx), width, &t)
             }
             Route::Library => {
                 home::render_library(&sidebar_vm, rename, &self.vm, &self.focus, &t, window, cx)
@@ -943,6 +955,10 @@ impl Render for Shell {
                 Some(crossfade) => super::crossfade::render(&crossfade, &t),
                 None => div().into_any_element(),
             },
+            Route::SettingsHome => {
+                let (layout, drag) = (vm.home_layout(cx), vm.section_drag());
+                super::home_layout::render(&layout, drag, &self.vm, &t).into_any_element()
+            }
             Route::SettingsShortcuts => super::shortcuts::render(&t).into_any_element(),
             Route::SettingsProxy => div().children(self.proxy_form.clone()).into_any_element(),
             Route::Saved | Route::Playlist(_) | Route::Album(_) | Route::Lyrics => {

@@ -417,6 +417,9 @@ pub fn ui_hooks(
         save_appearance: Some(Arc::new(settings::save_appearance)),
         accent_palette,
         save_accent_palette: Some(Arc::new(settings::save_accent_palette)),
+        // The caller has it, from the config.
+        home_layout: Default::default(),
+        save_home_layout: Some(Arc::new(settings::save_home_layout)),
         covers: store.map(|(s, ready)| {
             let lookup = move |url: &str| s.local(url);
             (duckify_views::Covers(Arc::new(lookup)), ready)
