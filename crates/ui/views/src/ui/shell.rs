@@ -493,6 +493,9 @@ impl Shell {
             .gap(m.space_2)
             .h(m.titlebar_height)
             .px(m.space_4)
+            .when(m.traffic_light_inset > Pixels::ZERO, |d| {
+                d.pl(BESIDE_TRAFFIC_LIGHTS - m.sidebar_width)
+            })
             .window_control_area(WindowControlArea::Drag)
             .child(
                 IconButton::new("nav-back", IconName::Back)
@@ -1211,6 +1214,9 @@ impl Render for Shell {
         .children(overlays.into_iter().flatten())
     }
 }
+
+/// Where the Back button starts on macOS. The traffic lights are wider than the sidebar.
+const BESIDE_TRAFFIC_LIGHTS: Pixels = gpui::px(88.);
 
 /// More rows than fit in a window.
 const ROWS_BELOW: usize = 50;
