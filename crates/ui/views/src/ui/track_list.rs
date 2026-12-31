@@ -215,6 +215,16 @@ fn column_header(
         )
 }
 
+/// What playing song `i` puts in the queue, and where it starts: the list it is in, or
+/// only that song when they just stand together, as search results do. Autoplay goes on
+/// from there.
+fn to_play<'a>(tracks: &'a [Track], i: usize, context: &PlayContext) -> (&'a [Track], usize) {
+    match (context, tracks.get(i)) {
+        (PlayContext::None, Some(track)) => (std::slice::from_ref(track), 0),
+        _ => (tracks, i),
+    }
+}
+
 /// Jedan red sa akcijama (dupli klik pušta, srce menja omiljene).
 fn track_row(
     id_prefix: &'static str,
@@ -246,7 +256,10 @@ fn track_row(
             let pick = Pick::from_modifiers(keys, cx);
             s4.update(cx, |s, cx| s.pick_song(&list, i, pick, cx));
         })
-        .on_play(move |_, cx| s1.read(cx).play(&tr, i, ctx.clone()))
+        .on_play(move |_, cx| {
+            let (songs, start) = to_play(&tr, i, &ctx);
+            s1.read(cx).play(songs, start, ctx.clone())
+        })
         .on_menu(move |pos, _, cx| {
             if let Some(track) = track.clone() {
                 let kind = MenuKind::Track {
@@ -673,4 +686,21 @@ fn grabbed(
             cx.new(|_| preview)
         })
         .child(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use duckify_domain::testing::fake_track;
+
+    #[test]
+    fn a_search_result_plays_alone_and_a_list_as_a_whole() {
+        let tracks = ["a", "b", "c"].map(|id| fake_track(id, id, "Artist", "al"));
+        assert_eq!(to_play(&tracks, 1, &PlayContext::None), (&tracks[1..2], 0));
+        let artist = PlayContext::Artist("artist".into());
+        for list in [PlayContext::SavedTracks, artist] {
+            assert_eq!(to_play(&tracks, 1, &list), (&tracks[..], 1));
+        }
+        assert_eq!(to_play(&tracks, 9, &PlayContext::None), (&tracks[..], 9));
+    }
 }
