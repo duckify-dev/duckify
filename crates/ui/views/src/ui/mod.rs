@@ -30,6 +30,7 @@ mod player_choice;
 pub mod proxy;
 pub mod queue;
 pub mod queue_drag;
+pub mod queue_now;
 pub mod queue_scroll;
 pub mod search;
 pub mod selection;

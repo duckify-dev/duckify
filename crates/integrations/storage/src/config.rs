@@ -24,6 +24,7 @@
 //! appearance = "dark"                 # system | dark | light
 //! # home_sections = ["now_playing", "top_songs"]   # their order on Home
 //! # home_hidden = ["top_mixes"]
+//! now_playing_small = false           # one row over the queue, without the large cover
 //!
 //! [proxy]
 //! enabled = false
@@ -258,6 +259,8 @@ pub struct UiConfig {
     /// Those of them that do not show.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub home_hidden: Vec<String>,
+    /// "Now playing" over the queue is one row instead of a large cover.
+    pub now_playing_small: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -759,6 +762,7 @@ mod tests {
                 language: Some("sr".into()),
                 home_sections: vec!["top_mixes".into(), "now_playing".into()],
                 home_hidden: vec!["top_mixes".into()],
+                now_playing_small: true,
             },
             backend: Backend::Librespot,
             ask_player: true,

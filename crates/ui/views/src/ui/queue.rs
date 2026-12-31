@@ -1,7 +1,7 @@
 //! Desni panel: sada svira + sledeće; pre sledećih, skrolom nagore, već puštene.
 
 use super::queue_drag::{self, location, DraggedSong, Line};
-use super::{links, section_label};
+use super::{queue_now, section_label};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{QueueEntry, QueueVm};
 use duckify_app::{AppHandle, QueueLocation, QueueSection};
@@ -17,7 +17,7 @@ use gpui::{
 const ROW_GROUP: &str = "queue-row";
 
 /// Sparkle and "Suggested", in front of the artist.
-fn mixed_in_label(t: &Theme) -> Div {
+pub(super) fn mixed_in_label(t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     div()
         .flex()
@@ -35,7 +35,7 @@ fn mixed_in_label(t: &Theme) -> Div {
 }
 
 /// "+" on a suggested song: adds it to the playlist that plays.
-fn add_button(id: &TrackId, shell: &Entity<ShellVm>, t: &Theme) -> IconButton {
+pub(super) fn add_button(id: &TrackId, shell: &Entity<ShellVm>, t: &Theme) -> IconButton {
     let (id, shell) = (id.clone(), shell.clone());
     IconButton::new("queue-add-suggested", IconName::Plus)
         .size(t.metrics.bar_button)
@@ -195,7 +195,7 @@ fn entry_row(
 }
 
 /// A rounded section card of the side panel.
-fn card(t: &Theme) -> Div {
+pub(super) fn card(t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     div()
         .flex()
@@ -234,79 +234,9 @@ pub fn render(
     let drag = shell.read(cx).queue_drag().clone();
     let held = drag.update(vm, &scroll, window, cx);
     let shell = shell.clone();
-    let now_close_shell = shell.clone();
     let queue_header_shell = shell.clone();
-    let inner = m.queue_width - m.space_4 - m.space_6 * 2.;
-    let mut now = card(t).flex_none().child(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(m.text_title - gpui::px(2.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c.text)
-                    .child(duckify_i18n::t("queue.now_playing")),
-            )
-            .child(
-                IconButton::new("queue-close", IconName::Close)
-                    .on_click(move |_, cx| now_close_shell.update(cx, |s, cx| s.toggle_queue(cx))),
-            ),
-    );
-    if show_now_playing {
-        match &vm.current {
-            Some(cur) => {
-                now = now
-                    .child(
-                        Cover::new(cur.cover_seed.clone(), inner)
-                            .url(cur.cover_url_large.clone())
-                            .radius(m.radius_inner),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(m.space_1)
-                            .child(
-                                div()
-                                    .text_size(m.text_title - gpui::px(2.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c.text)
-                                    .child(links::title(
-                                        "queue-title",
-                                        cur.title.clone(),
-                                        cur.album.clone(),
-                                        &shell,
-                                    )),
-                            )
-                            .child(
-                                links::artists("queue-artists", &cur.artists, &shell, t)
-                                    .text_size(m.text_base)
-                                    .text_color(c.text_muted),
-                            ),
-                    );
-                if cur.mixed_in {
-                    now = now.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(mixed_in_label(t))
-                            .child(add_button(&cur.id, &shell, t)),
-                    );
-                }
-            }
-            None => {
-                now = now.child(
-                    div()
-                        .text_size(m.text_base)
-                        .text_color(c.text_muted)
-                        .child(duckify_i18n::t("queue.empty")),
-                );
-            }
-        }
-    }
+    let now =
+        show_now_playing.then(|| queue_now::render(vm.current.as_ref(), &shell, t, window, cx));
     let has_next = vm.has_next();
     let has_history = !vm.history.is_empty();
     let shows_list = has_next || has_history || !show_now_playing;
@@ -470,6 +400,6 @@ pub fn render(
             m.bar_clearance()
         })
         .overflow_y_scroll()
-        .when(show_now_playing, |d| d.child(now))
+        .children(now)
         .when(shows_list, |d| d.child(next))
 }
