@@ -285,9 +285,9 @@ cache_unavailable = "Nije dostupno"
 network_storage = "Mreža i skladište"
 
 [home_layout]
-title = "Početna strana"
+title = "Raspored početne"
 hint = "Prevuci sekcije u redosled koji želiš i isključi one koje ne želiš da vidiš. Sekcija u kojoj nema ničega se ne prikazuje."
-reset = "Vrati početni raspored"
+reset = "Vrati podrazumevani raspored"
 
 [engine]
 title = "Plejer"

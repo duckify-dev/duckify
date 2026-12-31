@@ -281,7 +281,7 @@ cache_unavailable = "Unavailable"
 network_storage = "Network and storage"
 
 [home_layout]
-title = "Home page"
+title = "Home layout"
 hint = "Drag the sections into the order you want, and turn off the ones you do not want to see. A section with nothing in it does not show."
 reset = "Restore default layout"
 
