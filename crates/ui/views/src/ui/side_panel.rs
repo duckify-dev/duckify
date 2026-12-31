@@ -26,7 +26,7 @@ pub struct SideSlide {
 pub struct SideFrame {
     pub kind: SideKind,
     /// Part of the full width it takes from the page.
-    width: f32,
+    pub width: f32,
     /// How visible the panel is.
     opacity: f32,
     pub moving: bool,

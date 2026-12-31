@@ -348,7 +348,9 @@ fn settings_dropdown(
             deferred(
                 anchored()
                     .offset(point(px(0.), m.pill_height + m.space_1))
-                    .child(menu),
+                    .snap_to_window()
+                    // Keeps the list above the player bar: glass there would lie over it.
+                    .child(div().pb(m.bar_clearance()).child(menu)),
             )
             .with_priority(1),
         )

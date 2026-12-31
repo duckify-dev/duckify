@@ -16,6 +16,8 @@ mod app_menu;
 mod appearance;
 mod background;
 mod cover_colors;
+#[cfg(target_os = "macos")]
+mod glass;
 mod last_page;
 mod shell_vm;
 #[cfg(any(target_os = "macos", target_os = "windows"))]

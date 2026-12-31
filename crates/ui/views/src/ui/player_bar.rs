@@ -8,8 +8,8 @@ use duckify_app::{AppHandle, RepeatMode, ShuffleMode};
 use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider, SPOTIFY_ICON_PATH};
 use duckify_theme::{Appearance, Theme};
 use gpui::{
-    div, point, prelude::*, px, relative, svg, BoxShadow, Div, Entity, FontWeight, Hsla,
-    MouseButton, Pixels,
+    div, point, prelude::*, px, relative, svg, App, BoxShadow, Div, Entity, FontWeight, Hsla,
+    MouseButton, Pixels, Stateful,
 };
 
 /// Use the lower half of the fader for more practical listening levels.
@@ -19,6 +19,22 @@ fn volume_from_slider(position: f32) -> f32 {
 
 fn slider_from_volume(volume: f32) -> f32 {
     volume.clamp(0.0, 1.0).sqrt()
+}
+
+/// What the bar is drawn on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Surface {
+    /// Its own background, at the bottom of the content, this far from its sides.
+    Painted { left: Pixels, right: Pixels },
+    /// Liquid Glass of macOS, in a window that is exactly as large as the bar.
+    #[cfg(target_os = "macos")]
+    Glass,
+}
+
+impl Surface {
+    fn is_glass(self) -> bool {
+        !matches!(self, Self::Painted { .. })
+    }
 }
 
 /// Height of the quality badge.
@@ -43,8 +59,19 @@ fn quality_badge(q: String, t: &Theme) -> Div {
         .child(q)
 }
 
+/// How far above the bottom of an icon its badge is. On glass it has to stay in the bar,
+/// because the window of the controls ends there.
+fn badge_above(icon: Pixels, gap: Pixels, surface: Surface, t: &Theme) -> Pixels {
+    let above = icon + gap;
+    if surface.is_glass() {
+        above.min((t.metrics.bar_height + icon) / 2. - BADGE - px(1.))
+    } else {
+        above
+    }
+}
+
 /// U uskom prozoru: mala ikonica, a kvalitet iskače iznad nje na prelaz mišem.
-fn quality_icon(q: String, t: &Theme) -> Div {
+fn quality_icon(q: String, surface: Surface, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let group = "bar-quality";
     div()
@@ -60,7 +87,7 @@ fn quality_icon(q: String, t: &Theme) -> Div {
         .child(
             div()
                 .absolute()
-                .bottom(m.bar_button + m.space_2)
+                .bottom(badge_above(m.bar_button, m.space_2, surface, t))
                 .right_0()
                 .invisible()
                 .group_hover(group, |s| s.visible())
@@ -79,7 +106,7 @@ const SPOTIFY_ICON_SIZE: f32 = 21.;
 
 /// Content attribution: the official Spotify icon, monochrome (white on dark,
 /// black on light), with a "Spotify" tooltip on hover.
-fn spotify_mark(t: &Theme) -> Div {
+fn spotify_mark(surface: Surface, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let group = "bar-spotify";
     let color = match t.appearance {
@@ -104,7 +131,7 @@ fn spotify_mark(t: &Theme) -> Div {
         .child(
             div()
                 .absolute()
-                .bottom(px(SPOTIFY_ICON_SIZE) + m.space_3)
+                .bottom(badge_above(px(SPOTIFY_ICON_SIZE), m.space_3, surface, t))
                 .right_0()
                 .invisible()
                 .group_hover(group, |s| s.visible())
@@ -164,7 +191,7 @@ fn playing_on_line(text: String, shell: &Entity<ShellVm>, t: &Theme) -> impl Int
 }
 
 /// Najmanja širina trake na kojoj se prikazuje kvalitet zvuka.
-const QUALITY_MIN_BAR_WIDTH: f32 = 1260.;
+const QUALITY_MIN_BAR_WIDTH: f32 = 1236.;
 
 /// Procena širine oznake kvaliteta (prikazuje se samo u širokom prozoru).
 const QUALITY_BADGE_WIDTH: f32 = 160.;
@@ -255,14 +282,44 @@ impl BarSizes {
     }
 }
 
+/// The bar with what the shell shows now. `available_width`: the bar and its side margins.
+pub fn of_shell(
+    shell: &Entity<ShellVm>,
+    surface: Surface,
+    width: Pixels,
+    t: &Theme,
+    cx: &App,
+) -> impl IntoElement {
+    let vm = shell.read(cx);
+    let state = vm.state();
+    let elsewhere = state.plays_elsewhere();
+    render(
+        &NowPlayingVm::from_state(state, vm.liked()),
+        shell,
+        vm.app(),
+        surface,
+        t,
+        vm.queue_open(),
+        width,
+        vm.devices_menu().is_some() || elsewhere,
+        elsewhere.then(|| match vm.playing_on() {
+            Some(name) => duckify_i18n::tf("player.playing_on", &[("name", &name)]),
+            None => duckify_i18n::t("player.playing_elsewhere"),
+        }),
+        vm.lyrics_visible(),
+        vm.volume_openness(),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn render(
+fn render(
     vm: &NowPlayingVm,
     shell: &Entity<ShellVm>,
     app: &AppHandle,
+    surface: Surface,
     t: &Theme,
     queue_open: bool,
-    available_width: Pixels,
+    width: Pixels,
     devices_active: bool,
     // Where it plays, when that is not this computer.
     playing_on: Option<String>,
@@ -271,7 +328,7 @@ pub fn render(
 ) -> impl IntoElement {
     // Oznaka kvaliteta staje desno tek kad ima mesta pored centra (koji je
     // ograničen na `bar_center_max_width`); u uskom prozoru ostaje samo ikonica.
-    let show_quality = available_width >= px(QUALITY_MIN_BAR_WIDTH);
+    let show_quality = width >= px(QUALITY_MIN_BAR_WIDTH);
     let (c, m) = (t.colors, t.metrics.clone());
     let f = |p: Pixels| f32::from(p);
 
@@ -312,8 +369,7 @@ pub fn render(
         mute: f(m.icon_md),
         slider: f(m.bar_volume_width),
     };
-    let bar_width = f(available_width) - f(m.bar_margin_x) * 2.;
-    let layout = sizes.layout(bar_width, volume_open);
+    let layout = sizes.layout(f(width), volume_open);
     let right_min = px(sizes.right_width(layout));
 
     // --- levo: omot, naslov, srce ---
@@ -555,12 +611,12 @@ pub fn render(
                     .on_click(move |_, cx| s3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
         })
-        .when(has_track, |d| d.child(spotify_mark(t)))
+        .when(has_track, |d| d.child(spotify_mark(surface, t)))
         .when_some(vm.quality.clone().filter(|_| layout.quality), |d, q| {
             if show_quality {
                 d.child(quality_badge(q, t).mr(m.space_3))
             } else {
-                d.child(quality_icon(q, t).mr(m.space_2))
+                d.child(quality_icon(q, surface, t).mr(m.space_2))
             }
         })
         .when(layout.lyrics && !vm.is_episode(), |d| {
@@ -582,7 +638,17 @@ pub fn render(
                 IconButton::new("bar-mini-player", IconName::MiniPlayer)
                     .size(m.bar_button)
                     .icon_size(m.bar_icon)
-                    .on_click(move |window, cx| mini_player::open(&s, window, cx)),
+                    .on_click(move |window, cx| match surface {
+                        Surface::Painted { .. } => mini_player::open(&s, window, cx),
+                        // `window` is only that of the controls.
+                        #[cfg(target_os = "macos")]
+                        Surface::Glass => {
+                            let s = s.clone();
+                            super::glass_bar::in_main_window(cx, move |_, window, cx| {
+                                mini_player::open(&s, window, cx)
+                            })
+                        }
+                    }),
             )
         })
         .child(volume);
@@ -591,16 +657,31 @@ pub fn render(
     // (`bar_clearance`), pa poslednji red može da se odskroluje iznad nje.
     div()
         .id("player-bar")
-        .absolute()
-        .left(m.bar_margin_x)
-        .right(m.bar_margin_x)
-        .bottom(m.bar_margin_bottom)
         .h(m.bar_height)
         .flex()
         .items_center()
         .gap(m.space_4)
         .pl(m.space_3 + m.space_1)
         .pr(m.space_4)
+        // Klikovi kroz traku ne idu na sadržaj ispod nje.
+        .occlude()
+        .map(|d| match surface {
+            Surface::Painted { left, right } => painted(d, left, right, t),
+            #[cfg(target_os = "macos")]
+            Surface::Glass => d,
+        })
+        .child(left)
+        .child(center)
+        .child(right)
+}
+
+/// Place and look of the bar without glass.
+fn painted(bar: Stateful<Div>, left: Pixels, right: Pixels, t: &Theme) -> Stateful<Div> {
+    let (c, m) = (t.colors, t.metrics.clone());
+    bar.absolute()
+        .left(left)
+        .right(right)
+        .bottom(m.bar_margin_bottom)
         .rounded(m.radius_xl)
         .bg(c.bar)
         .border(px(0.5))
@@ -631,11 +712,6 @@ pub fn render(
                 inset: true,
             },
         ])
-        // Klikovi kroz traku ne idu na sadržaj ispod nje.
-        .occlude()
-        .child(left)
-        .child(center)
-        .child(right)
 }
 
 #[cfg(test)]

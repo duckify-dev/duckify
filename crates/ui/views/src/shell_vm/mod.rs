@@ -555,6 +555,12 @@ impl ShellVm {
         &self.history
     }
 
+    /// Whether there is a song for the player bar: one that plays, is paused or was left
+    /// from the last run. Without it, as on the first start, the bar is not shown.
+    pub fn has_song(&self) -> bool {
+        self.state.playback.track.is_some() || self.state.plays_elsewhere()
+    }
+
     /// Omiljene pesme; izvor istine je stanje aplikacije (server + izmene).
     pub fn liked(&self) -> &HashSet<TrackId> {
         &self.state.library.liked

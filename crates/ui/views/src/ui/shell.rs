@@ -261,6 +261,9 @@ pub struct Shell {
     /// Time of day the greeting on Home is for.
     day_part: DayPart,
     _day_part_task: gpui::Task<()>,
+    /// Liquid Glass under the player bar; `None` where the system has none.
+    #[cfg(target_os = "macos")]
+    glass: Option<super::glass_bar::Attached>,
     _subs: Vec<Subscription>,
 }
 
@@ -300,6 +303,16 @@ impl Shell {
                 this.search.update(cx, |f, cx| f.set_text("", cx));
             }),
         ];
+        #[cfg(target_os = "macos")]
+        {
+            super::glass_bar::attach(&vm, window, cx);
+            cx.on_release(|this, cx| {
+                if let Some(glass) = this.glass.take() {
+                    glass.close(cx);
+                }
+            })
+            .detach();
+        }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let row = cx.theme().metrics.row_height;
@@ -343,8 +356,77 @@ impl Shell {
             about_wanted: false,
             day_part: DayPart::now(),
             _day_part_task: Self::follow_day_part(cx),
+            #[cfg(target_os = "macos")]
+            glass: None,
             _subs: subs,
         }
+    }
+
+    /// Takes the focus back from a text field, for the shortcuts.
+    #[cfg(target_os = "macos")]
+    pub(super) fn focus_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn set_glass(&mut self, glass: super::glass_bar::Attached, cx: &mut Context<Self>) {
+        self.glass = Some(glass);
+        cx.notify();
+    }
+
+    /// Puts the glass under the bar, `left` and `right` from the sides of the window.
+    /// `false` = there is no glass to be seen, and the bar has to be painted here.
+    /// `hidden`: there is no bar, or a dialog lies over the whole window. The glass is above
+    /// everything that is drawn here, so it has to go for that time.
+    #[cfg(target_os = "macos")]
+    fn place_glass(
+        &mut self,
+        left: Pixels,
+        right: Pixels,
+        hidden: bool,
+        t: &Theme,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        let Some(glass) = &mut self.glass else {
+            return false;
+        };
+        let (m, size) = (&t.metrics, window.viewport_size());
+        glass.place(
+            crate::glass::Placement {
+                left: left.to_f64(),
+                right: right.to_f64(),
+                bottom: m.bar_margin_bottom.to_f64(),
+                height: m.bar_height.to_f64(),
+                radius: m.radius_xl.to_f64(),
+                dark: t.appearance == duckify_theme::Appearance::Dark,
+                visible: !hidden,
+                window: (size.width.to_f64(), size.height.to_f64()),
+            },
+            cx,
+        );
+        !hidden
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn place_glass(
+        &mut self,
+        _: Pixels,
+        _: Pixels,
+        _: bool,
+        _: &Theme,
+        _: &Window,
+        _: &App,
+    ) -> bool {
+        false
+    }
+
+    /// Whether the bar is on glass, also while a dialog hides it.
+    fn has_glass(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.glass.is_some();
+        #[cfg(not(target_os = "macos"))]
+        false
     }
 
     /// Keeps the greeting right while the app stays open. The clock is checked often,
@@ -889,9 +971,16 @@ impl Render for Shell {
         self.last_update.follow(vm.update_dialog(cx));
         self.last_duplicates.follow(vm.duplicates_dialog(cx));
         self.last_question.follow(vm.add_question(cx));
+        let has_song = vm.has_song();
+        // Glass would lie over a popup menu, so the menu stays above the bar.
+        let below_menu = if has_song && self.has_glass() {
+            m.bar_clearance()
+        } else {
+            Pixels::ZERO
+        };
         let overlays = [
             self.last_menu.render(window, cx, |menu, closing| {
-                menu::render(menu, closing, &shell_vm, &t, cx)
+                menu::render(menu, closing, below_menu, &shell_vm, &t, cx)
             }),
             self.last_duplicates.render(window, cx, |d, closing| {
                 let height = window.viewport_size().height;
@@ -918,6 +1007,45 @@ impl Render for Shell {
                 update::render(d, closing, &shell_vm, &t, cx)
             }),
         ];
+        // Traka je široka koliko kolona sadržaja (bočna traka se krije u punom prikazu teksta).
+        let sidebar_width = if windows || !vm.lyrics_full() {
+            m.sidebar_width
+        } else {
+            Pixels::ZERO
+        };
+        let lyrics_full = vm.lyrics_full();
+        let motion = !cx.reduce_motion();
+        let current = match (&devices_panel, queue_open) {
+            _ if lyrics_full => None,
+            (Some(_), _) => Some(SideKind::Devices),
+            (None, true) => Some(SideKind::Queue),
+            (None, false) => None,
+        };
+        self.side.follow(current);
+        if let Some(d) = &devices_panel {
+            self.side_last_devices = Some(d.clone());
+        }
+        let side = self.side.frame(motion);
+        if side.is_some_and(|f| f.moving) {
+            window.request_animation_frame();
+        }
+        // The bar begins and ends where the page does, or the side panel next to the page.
+        let bar_left = m.space_6;
+        let beside_panel = side.map_or(0., |f| f.width);
+        let bar_right = m.space_6 - (m.space_6 - m.bar_margin_x) * beside_panel;
+        let bar_width = window.viewport_size().width - sidebar_width - bar_left - bar_right;
+        // The first one is the menu, which stays clear of the bar.
+        let covered = overlays.iter().skip(1).any(Option::is_some);
+        let on_glass = self.place_glass(
+            sidebar_width + bar_left,
+            bar_right,
+            covered || !has_song,
+            &t,
+            window,
+            cx,
+        );
+        // Without the bar the side panels need no room for it.
+        let under_bar = self.has_glass() || !has_song;
         self.enter_page(&route);
         if route == Route::Settings && std::mem::take(&mut self.about_wanted) {
             self.settings_scroll.scroll_to_bottom();
@@ -969,7 +1097,6 @@ impl Render for Shell {
             }
         };
         let lyrics_on = vm.lyrics_visible();
-        let lyrics_full = vm.lyrics_full();
         let needs_key = vm.needs_api_key();
         let lyrics_view = lyrics_on.then(|| self.lyrics_page(vm, &t, cx));
         if self.lyrics_scroll.is_gliding() || self.vm.read(cx).volume_animating() {
@@ -1018,7 +1145,6 @@ impl Render for Shell {
         };
 
         // A new page fades in and rises a little; side panels slide in from the right.
-        let motion = !cx.reduce_motion();
         let page = div()
             .relative()
             .flex()
@@ -1041,20 +1167,6 @@ impl Render for Shell {
         } else {
             page.into_any_element()
         };
-        let current = match (&devices_panel, &queue_vm) {
-            _ if lyrics_full => None,
-            (Some(_), _) => Some(SideKind::Devices),
-            (None, Some(_)) => Some(SideKind::Queue),
-            (None, None) => None,
-        };
-        self.side.follow(current);
-        if let Some(d) = &devices_panel {
-            self.side_last_devices = Some(d.clone());
-        }
-        let side = self.side.frame(motion);
-        if side.is_some_and(|f| f.moving) {
-            window.request_animation_frame();
-        }
         let side_panel = side.and_then(|frame| {
             let panel = match frame.kind {
                 SideKind::Queue => queue::render(
@@ -1064,13 +1176,14 @@ impl Render for Shell {
                     &self.vm,
                     &t,
                     show_now_playing_in_queue,
+                    under_bar,
                     window,
                     cx,
                 )
                 .into_any_element(),
                 SideKind::Devices => {
                     let menu = devices_panel.clone().or(self.side_last_devices.clone())?;
-                    devices::render(&menu, &self.vm, &t).into_any_element()
+                    devices::render(&menu, &self.vm, under_bar, &t).into_any_element()
                 }
             };
             Some(frame.render(panel, &t))
@@ -1103,28 +1216,13 @@ impl Render for Shell {
             })
             .child(body)
             .child(notices::render(&notices, &app, &t))
-            .child(player_bar::render(
-                &now,
-                &self.vm,
-                &app,
-                &t,
-                queue_open,
-                // Traka je široka koliko kolona sadržaja (bočna traka se krije
-                // u punom prikazu teksta).
-                window.viewport_size().width
-                    - if windows || !lyrics_full {
-                        m.sidebar_width
-                    } else {
-                        Pixels::ZERO
-                    },
-                devices_panel.is_some() || state.plays_elsewhere(),
-                state.plays_elsewhere().then(|| match vm.playing_on() {
-                    Some(name) => duckify_i18n::tf("player.playing_on", &[("name", &name)]),
-                    None => duckify_i18n::t("player.playing_elsewhere"),
-                }),
-                lyrics_on,
-                self.vm.read(cx).volume_openness(),
-            ));
+            .when(has_song && !on_glass, |d| {
+                let surface = player_bar::Surface::Painted {
+                    left: bar_left,
+                    right: bar_right,
+                };
+                d.child(player_bar::of_shell(&self.vm, surface, bar_width, &t, cx))
+            });
 
         let root =
             div()

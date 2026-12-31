@@ -8,7 +8,7 @@ use duckify_components::{Icon, IconName, TextField};
 use duckify_theme::Theme;
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, Anchor, Animation, AnimationExt, AnyElement,
-    App, BoxShadow, Entity, SharedString, Window,
+    App, BoxShadow, Entity, Pixels, SharedString, Window,
 };
 use std::rc::Rc;
 
@@ -84,9 +84,11 @@ fn separate(out: &mut Vec<Entry>) {
 /// The open menu, drawn above everything at the click position.
 /// `closing`: `None` while open (it pops in once), or how far the fade-out
 /// after closing has gone, 0..=1.
+/// `below`: height at the bottom of the window that has to stay free.
 pub fn render(
     menu: &Menu,
     closing: Option<f32>,
+    below: Pixels,
     shell: &Entity<ShellVm>,
     t: &Theme,
     cx: &App,
@@ -224,7 +226,8 @@ pub fn render(
             .position(menu.position)
             .anchor(Anchor::TopLeft)
             .snap_to_window_with_margin(px(8.))
-            .child(panel),
+            // The empty space counts when the menu is fitted into the window.
+            .child(div().pb(below).child(panel)),
     )
     .with_priority(2)
     .into_any_element()
