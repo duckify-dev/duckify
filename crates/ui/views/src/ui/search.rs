@@ -2,9 +2,9 @@
 
 use super::{loading_indicator, message, section_label, track_list};
 use crate::shell_vm::{MenuKind, ShellVm};
-use crate::vm::{SearchItem, SearchVm};
+use crate::vm::{FailureText, SearchItem, SearchVm};
 use duckify_app::{PlayContext, RecentSearch};
-use duckify_components::{Cover, Icon, IconButton, IconName, TextField};
+use duckify_components::{Cover, Icon, IconButton, IconName, PillButton, TextField};
 use duckify_theme::Theme;
 use gpui::{
     deferred, div, point, prelude::*, px, App, BoxShadow, Div, Entity, FocusHandle, FontWeight,
@@ -242,14 +242,49 @@ fn found_cards(items: &[SearchItem], shell: &Entity<ShellVm>, t: &Theme) -> Div 
         }))
 }
 
+/// Why the search failed. While Spotify would refuse it anyway, there is no button but the
+/// time when it can be repeated.
+fn failed(failure: &FailureText, shell: &Entity<ShellVm>, t: &Theme) -> Div {
+    let (c, m) = (t.colors, t.metrics.clone());
+    let shell = shell.clone();
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .text_center()
+        .gap(m.space_3)
+        .py(m.space_8)
+        .text_size(m.text_base)
+        .child(
+            Icon::new(IconName::Warning)
+                .size(m.icon_button)
+                .color(c.text_muted),
+        )
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c.text)
+                .child(failure.reason.clone()),
+        )
+        .child(match &failure.when {
+            Some(when) => div()
+                .text_color(c.text_muted)
+                .child(when.clone())
+                .into_any_element(),
+            None => PillButton::new("search-again", duckify_i18n::t("search.again"))
+                .on_click(move |_, cx| shell.read(cx).app().search_again())
+                .into_any_element(),
+        })
+}
+
 pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let mut col = div().flex().flex_col().gap(m.space_4).p(m.space_6);
     if vm.loading {
         col = col.child(loading_indicator(t, "search-loading"));
     }
-    if vm.error.is_some() {
-        col = col.child(super::load_failed(t));
+    if let Some(failure) = &vm.failure {
+        return col.child(failed(failure, shell, t));
     }
     if let Some(msg) = vm.empty_message() {
         return col.child(message(t, msg));

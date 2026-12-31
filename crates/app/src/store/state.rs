@@ -2,13 +2,13 @@
 
 use duckify_domain::ports::{ApiKey, BrowserPrompt, ReleaseKind};
 use duckify_domain::{
-    Album, AlbumId, Artist, ArtistId, ArtistProfile, AudioQuality, AuthError, PageReq, Playlist,
-    PlaylistId, SearchResults, Track, TrackId, UserId, UserProfile,
+    Album, AlbumId, Artist, ArtistId, ArtistProfile, AudioQuality, AuthError, CatalogError,
+    PageReq, Playlist, PlaylistId, SearchResults, Track, TrackId, UserId, UserProfile,
 };
 use duckify_player::{QueueSnapshot, RepeatMode, ShuffleMode};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Most tracks of the last session's queue sent to another device.
 const MAX_RESTORED: usize = 100;
@@ -237,11 +237,29 @@ pub struct SearchState {
     pub query: String,
     pub loading: bool,
     pub results: Option<SearchResults>,
-    pub error: Option<String>,
+    pub error: Option<SearchFailure>,
     /// The query is a link and leads to this page. `results` hold it too.
     pub opens: Option<RecentSearch>,
     /// The query is a link that cannot be opened.
     pub link_problem: Option<LinkProblem>,
+}
+
+/// Why there are no results, and when it makes sense to search again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchFailure {
+    pub error: CatalogError,
+    pub again: SearchAgain,
+}
+
+/// When a failed search may be repeated. Before that Spotify would refuse it again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchAgain {
+    /// As soon as the user wants.
+    Now,
+    /// The user may repeat it from then on.
+    After(SystemTime),
+    /// It repeats by itself then.
+    ByItself(SystemTime),
 }
 
 /// Why a link to Spotify does not open.

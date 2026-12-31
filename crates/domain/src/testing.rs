@@ -257,6 +257,10 @@ pub struct FakeCatalog {
     pub album_reads: std::sync::atomic::AtomicUsize,
     /// `my_playlists` fails with this until it is taken out.
     pub playlists_fail: std::sync::Mutex<Option<CatalogError>>,
+    /// A search fails with this until it is taken out.
+    pub search_fails: std::sync::Mutex<Option<CatalogError>>,
+    /// How many searches there were.
+    pub searches: std::sync::atomic::AtomicUsize,
     /// Renaming and reordering a playlist fail with this until it is taken out.
     pub edits_fail: std::sync::Mutex<Option<CatalogError>>,
     /// Adding songs to a playlist never ends.
@@ -357,6 +361,11 @@ impl CatalogSearch for FakeCatalog {
         kinds: SearchKinds,
         page: PageReq,
     ) -> Result<SearchResults, CatalogError> {
+        self.searches
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(e) = self.search_fails.lock().expect("lock").clone() {
+            return Err(e);
+        }
         let q = query.to_lowercase();
         let mut r = SearchResults::default();
         if kinds.tracks {

@@ -42,7 +42,7 @@ pub use player_choice::{PlayerCard, PlayerChoiceVm};
 pub use playlist_drag::{DragOver, PlaylistDrag};
 pub use queue::{QueueEntry, QueueVm};
 pub use route::{History, Route};
-pub use search::{SearchItem, SearchVm};
+pub use search::{FailureText, SearchItem, SearchVm};
 pub use settings::{AccountAction, SettingsVm};
 pub use share::ShareLink;
 pub use sidebar::{LibraryEntry, NavEntry, NavSection, PlaylistEntry, SidebarVm};
