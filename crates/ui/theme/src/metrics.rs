@@ -146,7 +146,9 @@ impl Metrics {
             radius_control: None,
             titlebar_height: px(52.),
             traffic_light_inset: px(52.),
-            sidebar_width: px(76.),
+            // The rail with the window edge on its left. The space on its right is up to the page,
+            // so that it is as wide as the one next to the queue.
+            sidebar_width: px(64.),
             queue_width: px(300.),
             search_width: px(420.),
             search_height: px(36.),

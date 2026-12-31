@@ -5,7 +5,7 @@ use crate::shell_vm::ShellVm;
 use crate::vm::{NavSection, SidebarVm};
 use duckify_components::{Icon, IconName};
 use duckify_theme::Theme;
-use gpui::{deferred, div, prelude::*, px, AnyElement, Entity, Pixels, SharedString};
+use gpui::{deferred, div, prelude::*, px, AnyElement, Div, Entity, Pixels, SharedString};
 
 /// Size of a rail button and its icon.
 const BUTTON: Pixels = px(44.);
@@ -82,13 +82,14 @@ fn rail_button(
 }
 
 /// A rounded column holding rail buttons.
-fn pill(children: Vec<AnyElement>, t: &Theme) -> impl IntoElement {
+fn pill(children: Vec<AnyElement>, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap(m.space_3)
+        .ml(m.space_4)
         .p(m.space_2)
         .rounded(m.control_radius(BUTTON) + m.space_2)
         .bg(c.card)
@@ -111,7 +112,7 @@ pub fn render(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEl
         .flex()
         .flex_col()
         .flex_none()
-        .items_center()
+        .items_start()
         .w(m.sidebar_width)
         .h_full()
         .pb(m.space_4)
