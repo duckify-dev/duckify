@@ -22,6 +22,8 @@
 //!
 //! [ui]
 //! appearance = "dark"                 # system | dark | light
+//! # home_sections = ["now_playing", "top_songs"]   # their order on Home
+//! # home_hidden = ["top_mixes"]
 //!
 //! [proxy]
 //! enabled = false
@@ -250,6 +252,12 @@ pub struct UiConfig {
     /// UI language code (`en`, `sr`); missing means English.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// Sections of Home in the user's order; empty = never changed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub home_sections: Vec<String>,
+    /// Those of them that do not show.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub home_hidden: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -749,6 +757,8 @@ mod tests {
                 theme: Theme::Dark,
                 palette: AccentPalette::Teal,
                 language: Some("sr".into()),
+                home_sections: vec!["top_mixes".into(), "now_playing".into()],
+                home_hidden: vec!["top_mixes".into()],
             },
             backend: Backend::Librespot,
             ask_player: true,

@@ -35,6 +35,7 @@ const STEP_PAUSE: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
+    Text,
     Row,
     Tile,
 }
@@ -48,6 +49,7 @@ pub struct DragPreview {
     subtitle: Option<SharedString>,
     shape: Shape,
     width: Pixels,
+    /// Without a cover, the height of the item.
     cover_size: Pixels,
     cover_radius: Option<Pixels>,
     margin: Point<Pixels>,
@@ -66,6 +68,11 @@ impl DragPreview {
             cover_radius: None,
             margin: Point::default(),
         }
+    }
+
+    /// Only text, as high as a row of `height`.
+    pub fn text(title: impl Into<SharedString>, width: Pixels, height: Pixels) -> Self {
+        Self::new(Shape::Text, title.into(), width, height)
     }
 
     /// Cover on the left, text next to it.
@@ -121,7 +128,7 @@ impl Render for DragPreview {
             cover = cover.radius(radius);
         }
         let (title_size, subtitle_size) = match self.shape {
-            Shape::Row => (m.text_base, m.text_small),
+            Shape::Text | Shape::Row => (m.text_base, m.text_small),
             Shape::Tile => (m.text_base - px(1.), m.text_xs),
         };
         let text = div()
@@ -150,6 +157,12 @@ impl Render for DragPreview {
             .shadow_lg()
             .opacity(PREVIEW_OPACITY);
         let card = match self.shape {
+            Shape::Text => card
+                .items_center()
+                .h(self.cover_size)
+                .px(m.space_4)
+                .rounded(m.radius_lg)
+                .child(text.flex_1()),
             Shape::Row => card
                 .items_center()
                 .gap(m.space_4 - m.space_1)

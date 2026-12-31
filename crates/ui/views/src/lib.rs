@@ -48,6 +48,10 @@ pub struct Hooks {
     pub accent_palette: AccentPalette,
     /// Saves an accent palette choice to config.
     pub save_accent_palette: Option<std::sync::Arc<dyn Fn(AccentPalette) + Send + Sync>>,
+    /// Order of the sections on Home, restored from config at startup.
+    pub home_layout: vm::HomeLayout,
+    /// Saves it to config.
+    pub save_home_layout: Option<SaveHomeLayout>,
     /// Izvor omota i kanal koji javlja da je nova slika stigla (prozor se tada
     /// ponovo iscrta). Bez njega se crtaju samo gradijenti.
     pub covers: Option<(Covers, mpsc::UnboundedReceiver<()>)>,
@@ -94,6 +98,8 @@ pub struct Hooks {
 }
 
 impl gpui::Global for Hooks {}
+
+pub type SaveHomeLayout = std::sync::Arc<dyn Fn(&vm::HomeLayout) + Send + Sync>;
 
 /// Something the app was given at the start; nothing when it has no hooks (as in tests).
 pub(crate) fn hook<T>(cx: &App, get: impl FnOnce(&Hooks) -> Option<T>) -> Option<T> {
@@ -352,6 +358,7 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
     application.run(move |cx: &mut App| {
         let appearance = appearance::set_mode(hooks.appearance, cx);
         Theme::with_palette(Platform::current(), appearance, hooks.accent_palette).install(cx);
+        cx.set_global(shell_vm::KeptHomeLayout(hooks.home_layout.clone()));
         cx.set_global(hooks);
         if let Some(autostart) = autostart {
             autostart.interface_started();

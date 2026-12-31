@@ -40,6 +40,7 @@ impl LastPage {
             | Route::SettingsEqualizer
             | Route::SettingsCrossfade
             | Route::SettingsProxy
+            | Route::SettingsHome
             | Route::SettingsShortcuts => None,
         }
     }

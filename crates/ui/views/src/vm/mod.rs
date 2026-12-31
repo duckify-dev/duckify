@@ -9,6 +9,7 @@ mod auth;
 mod collection;
 mod duplicates;
 mod equalizer;
+mod home_layout;
 mod library;
 mod list_view;
 mod now_playing;
@@ -33,6 +34,7 @@ pub use collection::{
 };
 pub use duplicates::{AddAgainVm, DuplicateRow, DuplicateSearch, DuplicatesVm, Fate};
 pub use equalizer::{EqMatch, EqNameProblem, EqProfile, EqProfiles, EQ_PRESETS};
+pub use home_layout::{HomeLayout, HomeSection, SectionDrag};
 pub use library::{Folder, LibraryLayout, PlaylistPlace};
 pub use list_view::{ListView, Sort, SortBy};
 pub use now_playing::NowPlayingVm;

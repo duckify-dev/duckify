@@ -10,7 +10,7 @@ use duckify_storage::{
     CrossfadeCurve, Theme as ConfigTheme,
 };
 use duckify_theme::AppearanceMode;
-use duckify_views::vm::{EqProfile, EqProfiles};
+use duckify_views::vm::{EqProfile, EqProfiles, HomeLayout};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -42,6 +42,19 @@ pub fn save_appearance(mode: AppearanceMode) {
 pub fn save_accent_palette(palette: duckify_theme::AccentPalette) {
     save("accent palette", |c| {
         c.ui.palette = accent_palette_to_config(palette)
+    });
+}
+
+pub fn save_home_layout(layout: &HomeLayout) {
+    // Only what the user changed: the default may be another one in a later version.
+    let (order, hidden) = if *layout == HomeLayout::default() {
+        Default::default()
+    } else {
+        layout.ids()
+    };
+    save("home sections", |c| {
+        c.ui.home_sections = order;
+        c.ui.home_hidden = hidden;
     });
 }
 

@@ -11,15 +11,16 @@ mod settings;
 mod volume;
 
 pub use settings::Dropdown;
+pub(crate) use settings::KeptHomeLayout;
 
 use crate::cover_colors::CoverColors;
 use crate::ui::selection::{ListId, Pick, TrackSelection};
 use crate::vm::{
     AddAgainVm, ApiKeyPrompt, ApiKeyVm, AuthAction, AuthDialog, AuthDialogVm, DragOver,
-    DuplicateSearch, DuplicatesVm, EqMatch, EqNameProblem, EqProfiles, History, LibraryLayout,
-    LibraryTab, ListView, PlayerChoiceVm, PlaylistDrag, PlaylistPlace, Route, SetupAction,
-    SetupDialogVm, ShareLink, SoloistSetup, Sort, UpdateAction, UpdateDialogVm, UpdatePrompt,
-    Words,
+    DuplicateSearch, DuplicatesVm, EqMatch, EqNameProblem, EqProfiles, History, HomeLayout,
+    HomeSection, LibraryLayout, LibraryTab, ListView, PlayerChoiceVm, PlaylistDrag, PlaylistPlace,
+    Route, SectionDrag, SetupAction, SetupDialogVm, ShareLink, SoloistSetup, Sort, UpdateAction,
+    UpdateDialogVm, UpdatePrompt, Words,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
@@ -80,6 +81,8 @@ pub struct ShellVm {
     library_shown: usize,
     /// Playlist being dragged in the library.
     playlist_drag: Option<PlaylistDrag>,
+    /// Section of Home being dragged in Settings.
+    section_drag: Option<SectionDrag>,
     /// Folder whose name is being edited in the sidebar.
     renaming: Option<u64>,
     /// The user looks for duplicates in the open playlist.
@@ -391,6 +394,7 @@ impl ShellVm {
             library_tab: LibraryTab::default(),
             library_shown: LIBRARY_STEP,
             playlist_drag: None,
+            section_drag: None,
             renaming: None,
             duplicates: None,
             menu: None,
@@ -690,6 +694,7 @@ impl ShellVm {
             | Route::SettingsEqualizer
             | Route::SettingsCrossfade
             | Route::SettingsProxy
+            | Route::SettingsHome
             | Route::SettingsShortcuts
             | Route::Lyrics => {}
         }
