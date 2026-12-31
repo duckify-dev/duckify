@@ -24,7 +24,7 @@ impl Render for GlassBar {
         }
         let t = cx.theme().clone();
         let m = &t.metrics;
-        let width = window.viewport_size().width + m.bar_margin_x * 2.;
+        let width = window.viewport_size().width;
         let vm = self.vm.clone();
         div()
             .size_full()

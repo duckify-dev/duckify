@@ -374,14 +374,15 @@ impl Shell {
         cx.notify();
     }
 
-    /// Puts the glass under the bar, which is `width` wide with its margins. `false` = there
-    /// is no glass to be seen, and the bar has to be painted here.
+    /// Puts the glass under the bar, `left` and `right` from the sides of the window.
+    /// `false` = there is no glass to be seen, and the bar has to be painted here.
     /// `hidden`: there is no bar, or a dialog lies over the whole window. The glass is above
     /// everything that is drawn here, so it has to go for that time.
     #[cfg(target_os = "macos")]
     fn place_glass(
         &mut self,
-        width: Pixels,
+        left: Pixels,
+        right: Pixels,
         hidden: bool,
         t: &Theme,
         window: &Window,
@@ -393,8 +394,8 @@ impl Shell {
         let (m, size) = (&t.metrics, window.viewport_size());
         glass.place(
             crate::glass::Placement {
-                left: (size.width - width + m.bar_margin_x).to_f64(),
-                right: m.bar_margin_x.to_f64(),
+                left: left.to_f64(),
+                right: right.to_f64(),
                 bottom: m.bar_margin_bottom.to_f64(),
                 height: m.bar_height.to_f64(),
                 radius: m.radius_xl.to_f64(),
@@ -408,7 +409,15 @@ impl Shell {
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn place_glass(&mut self, _: Pixels, _: bool, _: &Theme, _: &Window, _: &App) -> bool {
+    fn place_glass(
+        &mut self,
+        _: Pixels,
+        _: Pixels,
+        _: bool,
+        _: &Theme,
+        _: &Window,
+        _: &App,
+    ) -> bool {
         false
     }
 
@@ -1004,10 +1013,37 @@ impl Render for Shell {
         } else {
             Pixels::ZERO
         };
-        let bar_width = window.viewport_size().width - sidebar_width;
+        let lyrics_full = vm.lyrics_full();
+        let motion = !cx.reduce_motion();
+        let current = match (&devices_panel, queue_open) {
+            _ if lyrics_full => None,
+            (Some(_), _) => Some(SideKind::Devices),
+            (None, true) => Some(SideKind::Queue),
+            (None, false) => None,
+        };
+        self.side.follow(current);
+        if let Some(d) = &devices_panel {
+            self.side_last_devices = Some(d.clone());
+        }
+        let side = self.side.frame(motion);
+        if side.is_some_and(|f| f.moving) {
+            window.request_animation_frame();
+        }
+        // The bar begins and ends where the page does, or the side panel next to the page.
+        let bar_left = m.space_6;
+        let beside_panel = side.map_or(0., |f| f.width);
+        let bar_right = m.space_6 - (m.space_6 - m.bar_margin_x) * beside_panel;
+        let bar_width = window.viewport_size().width - sidebar_width - bar_left - bar_right;
         // The first one is the menu, which stays clear of the bar.
         let covered = overlays.iter().skip(1).any(Option::is_some);
-        let on_glass = self.place_glass(bar_width, covered || !has_song, &t, window, cx);
+        let on_glass = self.place_glass(
+            sidebar_width + bar_left,
+            bar_right,
+            covered || !has_song,
+            &t,
+            window,
+            cx,
+        );
         // Without the bar the side panels need no room for it.
         let under_bar = self.has_glass() || !has_song;
         self.enter_page(&route);
@@ -1061,7 +1097,6 @@ impl Render for Shell {
             }
         };
         let lyrics_on = vm.lyrics_visible();
-        let lyrics_full = vm.lyrics_full();
         let needs_key = vm.needs_api_key();
         let lyrics_view = lyrics_on.then(|| self.lyrics_page(vm, &t, cx));
         if self.lyrics_scroll.is_gliding() || self.vm.read(cx).volume_animating() {
@@ -1110,7 +1145,6 @@ impl Render for Shell {
         };
 
         // A new page fades in and rises a little; side panels slide in from the right.
-        let motion = !cx.reduce_motion();
         let page = div()
             .relative()
             .flex()
@@ -1133,20 +1167,6 @@ impl Render for Shell {
         } else {
             page.into_any_element()
         };
-        let current = match (&devices_panel, &queue_vm) {
-            _ if lyrics_full => None,
-            (Some(_), _) => Some(SideKind::Devices),
-            (None, Some(_)) => Some(SideKind::Queue),
-            (None, None) => None,
-        };
-        self.side.follow(current);
-        if let Some(d) = &devices_panel {
-            self.side_last_devices = Some(d.clone());
-        }
-        let side = self.side.frame(motion);
-        if side.is_some_and(|f| f.moving) {
-            window.request_animation_frame();
-        }
         let side_panel = side.and_then(|frame| {
             let panel = match frame.kind {
                 SideKind::Queue => queue::render(
@@ -1197,7 +1217,10 @@ impl Render for Shell {
             .child(body)
             .child(notices::render(&notices, &app, &t))
             .when(has_song && !on_glass, |d| {
-                let surface = player_bar::Surface::Painted;
+                let surface = player_bar::Surface::Painted {
+                    left: bar_left,
+                    right: bar_right,
+                };
                 d.child(player_bar::of_shell(&self.vm, surface, bar_width, &t, cx))
             });
 

@@ -22,10 +22,10 @@ fn slider_from_volume(volume: f32) -> f32 {
 }
 
 /// What the bar is drawn on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Surface {
-    /// Its own background, at the bottom of the content.
-    Painted,
+    /// Its own background, at the bottom of the content, this far from its sides.
+    Painted { left: Pixels, right: Pixels },
     /// Liquid Glass of macOS, in a window that is exactly as large as the bar.
     #[cfg(target_os = "macos")]
     Glass,
@@ -33,7 +33,7 @@ pub enum Surface {
 
 impl Surface {
     fn is_glass(self) -> bool {
-        self != Self::Painted
+        !matches!(self, Self::Painted { .. })
     }
 }
 
@@ -191,7 +191,7 @@ fn playing_on_line(text: String, shell: &Entity<ShellVm>, t: &Theme) -> impl Int
 }
 
 /// Najmanja širina trake na kojoj se prikazuje kvalitet zvuka.
-const QUALITY_MIN_BAR_WIDTH: f32 = 1260.;
+const QUALITY_MIN_BAR_WIDTH: f32 = 1236.;
 
 /// Procena širine oznake kvaliteta (prikazuje se samo u širokom prozoru).
 const QUALITY_BADGE_WIDTH: f32 = 160.;
@@ -286,7 +286,7 @@ impl BarSizes {
 pub fn of_shell(
     shell: &Entity<ShellVm>,
     surface: Surface,
-    available_width: Pixels,
+    width: Pixels,
     t: &Theme,
     cx: &App,
 ) -> impl IntoElement {
@@ -300,7 +300,7 @@ pub fn of_shell(
         surface,
         t,
         vm.queue_open(),
-        available_width,
+        width,
         vm.devices_menu().is_some() || elsewhere,
         elsewhere.then(|| match vm.playing_on() {
             Some(name) => duckify_i18n::tf("player.playing_on", &[("name", &name)]),
@@ -319,7 +319,7 @@ fn render(
     surface: Surface,
     t: &Theme,
     queue_open: bool,
-    available_width: Pixels,
+    width: Pixels,
     devices_active: bool,
     // Where it plays, when that is not this computer.
     playing_on: Option<String>,
@@ -328,7 +328,7 @@ fn render(
 ) -> impl IntoElement {
     // Oznaka kvaliteta staje desno tek kad ima mesta pored centra (koji je
     // ograničen na `bar_center_max_width`); u uskom prozoru ostaje samo ikonica.
-    let show_quality = available_width >= px(QUALITY_MIN_BAR_WIDTH);
+    let show_quality = width >= px(QUALITY_MIN_BAR_WIDTH);
     let (c, m) = (t.colors, t.metrics.clone());
     let f = |p: Pixels| f32::from(p);
 
@@ -369,8 +369,7 @@ fn render(
         mute: f(m.icon_md),
         slider: f(m.bar_volume_width),
     };
-    let bar_width = f(available_width) - f(m.bar_margin_x) * 2.;
-    let layout = sizes.layout(bar_width, volume_open);
+    let layout = sizes.layout(f(width), volume_open);
     let right_min = px(sizes.right_width(layout));
 
     // --- levo: omot, naslov, srce ---
@@ -640,7 +639,7 @@ fn render(
                     .size(m.bar_button)
                     .icon_size(m.bar_icon)
                     .on_click(move |window, cx| match surface {
-                        Surface::Painted => mini_player::open(&s, window, cx),
+                        Surface::Painted { .. } => mini_player::open(&s, window, cx),
                         // `window` is only that of the controls.
                         #[cfg(target_os = "macos")]
                         Surface::Glass => {
@@ -666,18 +665,22 @@ fn render(
         .pr(m.space_4)
         // Klikovi kroz traku ne idu na sadržaj ispod nje.
         .occlude()
-        .when(!surface.is_glass(), |d| painted(d, t))
+        .map(|d| match surface {
+            Surface::Painted { left, right } => painted(d, left, right, t),
+            #[cfg(target_os = "macos")]
+            Surface::Glass => d,
+        })
         .child(left)
         .child(center)
         .child(right)
 }
 
 /// Place and look of the bar without glass.
-fn painted(bar: Stateful<Div>, t: &Theme) -> Stateful<Div> {
+fn painted(bar: Stateful<Div>, left: Pixels, right: Pixels, t: &Theme) -> Stateful<Div> {
     let (c, m) = (t.colors, t.metrics.clone());
     bar.absolute()
-        .left(m.bar_margin_x)
-        .right(m.bar_margin_x)
+        .left(left)
+        .right(right)
         .bottom(m.bar_margin_bottom)
         .rounded(m.radius_xl)
         .bg(c.bar)
