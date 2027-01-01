@@ -242,6 +242,10 @@ pub struct FakeCatalog {
     pub control_fails: std::sync::Mutex<Option<CatalogError>>,
     /// Connect devices of the account; `None` = one idle phone.
     pub connect: std::sync::Mutex<Option<Vec<crate::ConnectDevice>>>,
+    /// What the active device plays.
+    pub playback: std::sync::Mutex<Option<crate::ports::DevicePlayback>>,
+    /// Its track and what follows there.
+    pub device_queue: std::sync::Mutex<Option<(TrackId, Vec<TrackId>)>>,
     /// What the account heard, the last one first.
     pub heard: std::sync::Mutex<Vec<crate::ports::HeardTrack>>,
     pub tracks: Vec<Track>,
@@ -721,6 +725,14 @@ impl crate::ports::ConnectDevices for FakeCatalog {
     async fn devices(&self) -> Result<Vec<crate::ConnectDevice>, CatalogError> {
         let set = self.connect.lock().expect("lock").clone();
         Ok(set.unwrap_or_else(|| vec![fake_device("Phone", false, None)]))
+    }
+
+    async fn playback(&self) -> Result<Option<crate::ports::DevicePlayback>, CatalogError> {
+        Ok(self.playback.lock().expect("lock").clone())
+    }
+
+    async fn device_queue(&self) -> Result<Option<(TrackId, Vec<TrackId>)>, CatalogError> {
+        Ok(self.device_queue.lock().expect("lock").clone())
     }
 
     async fn play_on(

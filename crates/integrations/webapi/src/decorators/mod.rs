@@ -336,6 +336,22 @@ macro_rules! delegate_ports {
                 self.run("devices", true, || self.inner.devices()).await
             }
 
+            async fn playback(
+                &self,
+            ) -> Result<Option<duckify_domain::ports::DevicePlayback>, duckify_domain::CatalogError>
+            {
+                self.run("playback", true, || self.inner.playback()).await
+            }
+
+            async fn device_queue(
+                &self,
+            ) -> Result<
+                Option<(duckify_domain::TrackId, Vec<duckify_domain::TrackId>)>,
+                duckify_domain::CatalogError,
+            > {
+                self.run("device_queue", true, || self.inner.device_queue()).await
+            }
+
             async fn play_on(
                 &self,
                 device_id: &str,

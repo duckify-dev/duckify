@@ -75,6 +75,68 @@ pub(crate) fn devices(body: &str) -> Result<Vec<duckify_domain::ConnectDevice>, 
         .collect())
 }
 
+#[derive(Deserialize)]
+struct PlaybackJson {
+    device: Option<DeviceJson>,
+    #[serde(default)]
+    is_playing: bool,
+    progress_ms: Option<u64>,
+    item: Option<PlayingItem>,
+}
+
+#[derive(Deserialize)]
+struct PlayingItem {
+    uri: Option<String>,
+    duration_ms: Option<u64>,
+}
+
+impl PlayingItem {
+    /// `None` for what Duckify does not play, such as a local file.
+    fn id(&self) -> Option<TrackId> {
+        let uri = self.uri.as_deref()?;
+        let song = uri.strip_prefix("spotify:track:").map(TrackId::new);
+        song.or_else(|| Some(TrackId::new(uri)).filter(TrackId::is_episode))
+    }
+}
+
+#[derive(Deserialize)]
+struct DeviceQueueJson {
+    currently_playing: Option<PlayingItem>,
+    #[serde(default)]
+    queue: Vec<PlayingItem>,
+}
+
+/// `GET /me/player`; the body is empty when no device is active.
+pub(crate) fn playback(
+    body: &str,
+) -> Result<Option<duckify_domain::ports::DevicePlayback>, CatalogError> {
+    if body.trim().is_empty() {
+        return Ok(None);
+    }
+    let p: PlaybackJson =
+        serde_json::from_str(body).map_err(|e| CatalogError::Decode(e.to_string()))?;
+    Ok(p.item.and_then(|item| {
+        Some(duckify_domain::ports::DevicePlayback {
+            device: p.device.and_then(|d| d.id),
+            track: item.id()?,
+            duration: item.duration_ms.map(Duration::from_millis),
+            playing: p.is_playing,
+            position: Duration::from_millis(p.progress_ms.unwrap_or_default()),
+        })
+    }))
+}
+
+/// `GET /me/player/queue`: the track that plays and what follows it.
+pub(crate) fn device_queue(body: &str) -> Result<Option<(TrackId, Vec<TrackId>)>, CatalogError> {
+    if body.trim().is_empty() {
+        return Ok(None);
+    }
+    let q: DeviceQueueJson =
+        serde_json::from_str(body).map_err(|e| CatalogError::Decode(e.to_string()))?;
+    let current = q.currently_playing.and_then(|i| i.id());
+    Ok(current.map(|c| (c, q.queue.iter().filter_map(PlayingItem::id).collect())))
+}
+
 /// Pretvara HTTP status u grešku domena; `Ok(())` za 2xx.
 pub(crate) fn check_status(resp: &HttpResponse) -> Result<(), CatalogError> {
     match resp.status {

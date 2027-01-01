@@ -542,6 +542,14 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             self.remember(&e);
         }
         match &e {
+            PlayerEvent::QueueAdopted(tracks) => {
+                let s = &mut self.session.session;
+                let items = tracks.iter().cloned().map(QueueItem::new);
+                s.queue = items.map(|i| SavedItem::from(&i)).collect();
+                s.after = None;
+                s.set_context(&PlayContext::None);
+                self.save_session_soon();
+            }
             PlayerEvent::ShuffleChanged(mode) => self.suggestions.set_mode(*mode),
             PlayerEvent::Suggestions(tracks) => self.suggestions.player_suggests(tracks.clone()),
             PlayerEvent::QueueChanged(q) => {

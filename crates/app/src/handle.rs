@@ -420,6 +420,12 @@ impl AppHandle {
         });
     }
 
+    /// Moves playback from another device to this computer. Not over the Web API: Spotify's
+    /// server often refuses to wake up an idle player (error 500), and ours is right here.
+    pub fn play_here(&self) {
+        self.cmd(PlayerCommand::TakeBack);
+    }
+
     /// Forgets cached lists and artists (memory and disk); they are fetched again when opened.
     pub fn clear_list_cache(&self) {
         self.lib(LibraryRequest::ClearCache);

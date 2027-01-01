@@ -1,12 +1,12 @@
 //! Integracioni testovi: ceo plejer sa lažnim izvorom i lažnim izlazom.
 //! Bez interneta i bez zvučne kartice.
 
-use duckify_domain::ports::{AudioSink, SinkEvent};
+use duckify_domain::ports::{AudioSink, ConnectCommand, SinkEvent};
 use duckify_domain::testing::{FakeSink, FakeTrackSource};
 use duckify_domain::{AudioFormat, SourceError, TrackId};
 use duckify_player::{
-    PlayContext, Player, PlayerCommand, PlayerConfig, PlayerEvent, PlayerState, QueueItem,
-    QueueLocation,
+    Elsewhere, PlayContext, Player, PlayerCommand, PlayerConfig, PlayerEvent, PlayerState,
+    QueueItem, QueueLocation,
 };
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -740,4 +740,52 @@ fn a_new_list_goes_on_from_the_song_that_plays() {
     g.wait_position("a");
     g.player.send(PlayerCommand::Next);
     assert_eq!(g.next_opened(), "d");
+}
+
+#[test]
+fn another_device_is_followed_and_goes_on_here() {
+    let (p, rx, _sink) = setup(&[("a", 30_000), ("b", 30_000)]);
+    let report = |track: &str| {
+        p.send(PlayerCommand::ReportElsewhere(Some(Elsewhere {
+            track: track.into(),
+            duration: Some(Duration::from_secs(30)),
+            playing: true,
+            position: Duration::from_secs(10),
+            our_queue: false,
+        })))
+    };
+    p.send(PlayerCommand::PlayTracks {
+        tracks: items(&["a", "b"]),
+        start: 0,
+        context: PlayContext::None,
+    });
+    wait_for(&rx, |e| matches!(e, PlayerEvent::TrackChanged { .. }));
+    // What plays here stays on screen.
+    report("x");
+    p.send(PlayerCommand::Pause);
+    p.send(PlayerCommand::SentElsewhere(vec!["a".into(), "b".into()]));
+    let seen = wait_for(&rx, |e| {
+        matches!(e, PlayerEvent::StateChanged(PlayerState::Paused { .. }))
+    });
+    assert!(!seen.iter().any(|e| matches!(e, PlayerEvent::Elsewhere(_))));
+
+    report("a");
+    wait_for(
+        &rx,
+        |e| matches!(e, PlayerEvent::Elsewhere(Some(o)) if o.our_queue && o.track == "a".into()),
+    );
+    report("b");
+    wait_for(
+        &rx,
+        |e| matches!(e, PlayerEvent::QueueChanged(q) if q.current == Some("b".into())),
+    );
+    p.send(PlayerCommand::TakeBack);
+    // The other device does not stop by itself.
+    let pause = PlayerEvent::ControlElsewhere(ConnectCommand::Pause);
+    wait_for(&rx, |e| *e == pause);
+    wait_for(&rx, |e| *e == PlayerEvent::Elsewhere(None));
+    wait_for(
+        &rx,
+        |e| matches!(e, PlayerEvent::Position { track, position } if *track == "b".into() && position.as_secs() >= 10),
+    );
 }

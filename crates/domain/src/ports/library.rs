@@ -222,12 +222,30 @@ impl ConnectCommand {
     }
 }
 
+/// What the account's active device plays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DevicePlayback {
+    pub device: Option<String>,
+    pub track: TrackId,
+    pub duration: Option<std::time::Duration>,
+    pub playing: bool,
+    pub position: std::time::Duration,
+}
+
 /// Spotify Connect: the account's other devices, moving playback to them and
 /// controlling it there.
 pub trait ConnectDevices: Send + Sync {
     fn devices(
         &self,
     ) -> impl Future<Output = Result<Vec<crate::ConnectDevice>, CatalogError>> + Send;
+    /// `None` when no device is active, or it plays something Duckify cannot show.
+    fn playback(&self)
+        -> impl Future<Output = Result<Option<DevicePlayback>, CatalogError>> + Send;
+    /// The track on the active device and what follows it there. Spotify gives only the
+    /// next 20 or so, and does not say which of them were queued by hand.
+    fn device_queue(
+        &self,
+    ) -> impl Future<Output = Result<Option<(TrackId, Vec<TrackId>)>, CatalogError>> + Send;
     /// Starts playing on `device_id`: `tracks`, the first one from `position`
     /// (continues what Duckify was playing). Without any, moves the account's current
     /// playback there.

@@ -184,7 +184,7 @@ fn connect_row(
         t,
         move |_, cx| {
             pick.update(cx, |s, cx| match &target {
-                _ if own => s.play_here(target.clone(), cx),
+                _ if own => s.play_here(cx),
                 Some(id) => s.play_on_device(id.clone(), cx),
                 None => {}
             })

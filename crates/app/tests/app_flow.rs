@@ -6,7 +6,7 @@ use duckify_app::{
 };
 use duckify_domain::ports::{
     AccessToken, ApiKey, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt,
-    ConnectCommand, RemoteCommand, RemoteEvent, RemotePlayer, RemoteStatus,
+    ConnectCommand, DevicePlayback, RemoteCommand, RemoteEvent, RemotePlayer, RemoteStatus,
 };
 use duckify_domain::testing::{
     fake_device, fake_playlist, fake_track, FakeAuth, FakeCatalog, FakePersonalPlaylists,
@@ -518,8 +518,10 @@ async fn connect_devices_are_loaded_on_request() {
     let duckify_app::Loadable::Loaded(d) = s.library.connect else {
         unreachable!()
     };
-    assert_eq!(d[0].name, "Phone");
-    assert!(!d[0].own);
+    // The built-in player is no device for Spotify, but music can be moved back to it.
+    assert!(d[0].own && d[0].id.is_none());
+    assert_eq!(d[1].name, "Phone");
+    assert!(!d[1].own);
 }
 
 struct IdleRemote(std::sync::mpsc::Sender<RemoteCommand>);
@@ -1731,6 +1733,85 @@ async fn unmute_after_dragging_to_zero_brings_back_the_volume_before_the_drag() 
     assert!(!h.keep_volume(), "a click on the speaker keeps nothing new");
     h.toggle_mute();
     until(&h, |s| s.playback.volume == 0.4).await;
+}
+
+fn on_the_phone(track: &str) -> Option<DevicePlayback> {
+    Some(DevicePlayback {
+        device: Some("phone".into()),
+        track: track.into(),
+        duration: Some(Duration::from_secs(200)),
+        playing: true,
+        position: Duration::from_secs(1),
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn built_in_player_follows_the_phone_and_takes_over_from_it() {
+    let catalog = catalog();
+    *catalog.playback.lock().unwrap() = on_the_phone("t1");
+    *catalog.device_queue.lock().unwrap() = Some(("t1".into(), vec!["t2".into(), "t3".into()]));
+    let app = App::builder(
+        FakeTrackSource::new().with_track("t2", 440.0, Duration::from_secs(30)),
+        FakeSink::new(AudioFormat::CD),
+        catalog.clone(),
+        Arc::new(FakeAuth::default()),
+    )
+    .build()
+    .unwrap();
+    let h = app.handle();
+    h.login();
+    let s = until(&h, |s| s.plays_elsewhere() && s.queue.current.is_some()).await;
+    assert_eq!(s.playback.track, Some("t1".into()));
+    assert_eq!(s.queue.next_in_context, ["t2".into(), "t3".into()]);
+
+    // Another song is chosen on the phone.
+    *catalog.playback.lock().unwrap() = on_the_phone("t2");
+    *catalog.device_queue.lock().unwrap() = Some(("t2".into(), vec!["t3".into()]));
+    // Opening the devices panel does not wait for the next look at it.
+    h.load_devices();
+    until(&h, |s| {
+        s.playback.track == Some("t2".into()) && s.queue.current == Some("t2".into())
+    })
+    .await;
+
+    h.play_here();
+    until(&h, |s| !s.plays_elsewhere() && s.playback.is_playing()).await;
+    assert_eq!(h.state().playback.track, Some("t2".into()));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while *catalog.controlled.lock().unwrap() != [ConnectCommand::Pause] {
+        assert!(std::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // Spotify's server, which refuses such a move, is not asked for it.
+    assert!(catalog.moved.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spotify_is_asked_when_soloist_does_not_report_the_other_device() {
+    let catalog = catalog();
+    let (_tx, events) = std::sync::mpsc::channel();
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog.clone(),
+        Arc::new(FakeAuth::default()),
+    )
+    .remote_player(
+        Box::new(ToldRemote(events)),
+        None,
+        Arc::new(|| "Duckify".into()),
+    )
+    .build()
+    .unwrap();
+    let h = app.handle();
+    h.login();
+    until(&h, |s| matches!(s.session, SessionStatus::LoggedIn(_))).await;
+    *catalog.playback.lock().unwrap() = on_the_phone("t2");
+    h.play_on_device("phone".into());
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!h.state().plays_elsewhere(), "Soloist has time to say it");
+    let s = until(&h, |s| s.plays_elsewhere()).await;
+    assert_eq!(s.playback.track, Some("t2".into()));
 }
 
 /// Logged in, with a track that plays on another device of the account.

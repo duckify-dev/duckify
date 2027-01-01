@@ -1,5 +1,6 @@
 //! Komande plejera (Command pattern).
 
+use crate::event::Elsewhere;
 use crate::policy::repeat::RepeatMode;
 use crate::policy::shuffle::ShuffleMode;
 use duckify_domain::{AlbumId, ArtistId, PlaylistId, TrackId};
@@ -190,6 +191,16 @@ pub enum PlayerCommand {
     ForgetElsewhere,
     /// Another device was given these tracks of our queue, the current one first.
     SentElsewhere(Vec<TrackId>),
+    /// What the Web API says about the active device, for a player that is not told by
+    /// Spotify itself; `None` = no device is active. Ignored while this player plays.
+    ReportElsewhere(Option<Elsewhere>),
+    /// The queue of the device that plays `track`.
+    ReportQueue {
+        track: TrackId,
+        next: Vec<TrackId>,
+    },
+    /// Continues here what another device plays.
+    TakeBack,
     /// Fills the queue without playing: `tracks[start]` waits, paused at `position`.
     Load {
         tracks: Vec<QueueItem>,

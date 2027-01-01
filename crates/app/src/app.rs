@@ -237,8 +237,14 @@ where
                 .run(),
             ),
             tokio::spawn(
-                ConnectService::new(connect_rx, self.catalog.clone(), bus.clone(), own_device)
-                    .run(),
+                ConnectService::new(
+                    connect_rx,
+                    self.catalog.clone(),
+                    bus.clone(),
+                    player_tx.clone(),
+                    own_device,
+                )
+                .run(),
             ),
             tokio::spawn(
                 ArtistService::new(

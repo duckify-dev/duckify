@@ -1321,3 +1321,75 @@ fn a_new_list_goes_on_from_the_song_that_plays() {
     go_on_with(&r, &["x", "r3"]);
     r.start("x");
 }
+
+#[test]
+fn what_the_phone_plays_goes_on_here_without_the_web_api() {
+    let r = queue_on_the_phone(&["a", "b", "c"], RepeatMode::Off);
+    phone_plays(&r, "b");
+    queue_at(&r, "b");
+    while r.commands.try_recv().is_ok() {}
+    r.player.send(PlayerCommand::TakeBack);
+    r.wait(|e| *e == PlayerEvent::Elsewhere(None));
+    // Soloist makes itself the active device before it plays.
+    r.expect(RemoteCommand::Play(id("b")));
+    r.report([RemoteEvent::Active]);
+    r.track("b");
+    r.changed_to("b");
+    seeks_to(&r, 20);
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("c")));
+}
+
+fn phone_queue(r: &Rig, track: &str, next: &[&str]) {
+    r.player.send(PlayerCommand::ReportQueue {
+        track: id(track),
+        next: next.iter().map(|t| id(t)).collect(),
+    });
+}
+
+#[test]
+fn queue_of_the_phone_becomes_ours() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.start("a");
+    r.report([RemoteEvent::Inactive]);
+    phone_plays(&r, "x");
+    // An answer for an earlier track does not count.
+    phone_queue(&r, "w", &["q"]);
+    phone_queue(&r, "x", &["y", "z"]);
+    r.wait(|e| {
+        let PlayerEvent::QueueChanged(q) = e else {
+            return false;
+        };
+        assert_ne!(q.current, Some(id("w")));
+        q.current == Some(id("x")) && q.next_in_context == [id("y"), id("z")]
+    });
+    // Its list stays as it is there: "next" only skips.
+    r.player.send(PlayerCommand::Next);
+    r.wait(|e| *e == PlayerEvent::ControlElsewhere(ConnectCommand::Next));
+    phone_plays(&r, "y");
+    std::thread::sleep(Duration::from_millis(1100));
+    phone_queue(&r, "y", &["z", "v"]);
+    r.wait(
+        |e| matches!(e, PlayerEvent::QueueChanged(q) if q.next_in_context == [id("z"), id("v")]),
+    );
+    // Near the end nothing is added that it has anyway, or that it goes on to by itself.
+    phone_near_end(&r);
+    std::thread::sleep(Duration::from_millis(200));
+    while let Ok(e) = r.events.try_recv() {
+        assert!(!matches!(e, PlayerEvent::ControlElsewhere(_)), "{e:?}");
+    }
+    r.player.send(PlayerCommand::SkipTo(in_context(1, "v")));
+    sent(&r, &["v"]);
+}
+
+#[test]
+fn queue_we_gave_to_the_phone_is_not_replaced() {
+    let r = queue_on_the_phone(&["a", "b"], RepeatMode::Off);
+    elsewhere(&r, |o| o.our_queue);
+    phone_queue(&r, "a", &["other"]);
+    std::thread::sleep(Duration::from_millis(200));
+    while let Ok(e) = r.events.try_recv() {
+        assert!(!matches!(e, PlayerEvent::QueueAdopted(_)));
+    }
+}
