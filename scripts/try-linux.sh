@@ -40,9 +40,13 @@ try() {
     [ "$colors" -gt 50 ]
 }
 
+# There is no graphics card, so Duckify takes OpenGL.
 try deb duckify
-# No Vulkan, only OpenGL.
-try deb-opengl env VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent duckify
+# Software Vulkan shows nothing on X11 in older Mesa, such as 23 (bin/duckify/src/graphics_linux.rs).
+mesa=$(dpkg-query -W -f '${Version}' mesa-vulkan-drivers)
+if dpkg --compare-versions "$mesa" ge 24; then
+    try deb-vulkan env VK_DRIVER_FILES="$(echo /usr/share/vulkan/icd.d/lvp_icd*.json)" duckify
+fi
 
 # From the package: container images are set up to leave out what is in /usr/share/doc.
 for file in LICENSE.txt THIRD-PARTY-NOTICES.txt; do
