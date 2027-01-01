@@ -1680,6 +1680,7 @@ dependencies = [
 name = "duckify-images"
 version = "0.15.0"
 dependencies = [
+ "image",
  "reqwest 0.13.5",
  "tempfile",
  "tokio",
