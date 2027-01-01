@@ -1393,3 +1393,66 @@ fn queue_we_gave_to_the_phone_is_not_replaced() {
         assert!(!matches!(e, PlayerEvent::QueueAdopted(_)));
     }
 }
+
+#[test]
+fn list_that_another_computer_starts_here_replaces_our_queue() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.start("a");
+    let upcoming =
+        |t: &[&str]| r.report([RemoteEvent::Upcoming(t.iter().map(|t| id(t)).collect())]);
+    // Our own track: what the player has there is not news.
+    upcoming(&["q"]);
+    r.track("x");
+    r.changed_to("x");
+    upcoming(&["y", "z"]);
+    r.wait(|e| {
+        matches!(e, PlayerEvent::QueueChanged(q)
+            if q.current == Some(id("x")) && q.next_in_context == [id("y"), id("z")])
+    });
+    while r.commands.try_recv().is_ok() {}
+    // The player goes on by itself, and "b" does not come in between.
+    r.near_end();
+    r.silent();
+    r.track("y");
+    r.changed_to("y");
+    upcoming(&["z", "v"]);
+    r.wait(
+        |e| matches!(e, PlayerEvent::QueueChanged(q) if q.next_in_context == [id("z"), id("v")]),
+    );
+    r.player.send(PlayerCommand::Next);
+    r.expect(RemoteCommand::SkipNext);
+    r.track("z");
+    queue_at(&r, "z");
+    // A song queued by hand here still comes next, and then their list.
+    r.player
+        .send(QueueEdit::PlayNext(vec![QueueItem::new(id("m"))]));
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("m")));
+    r.report([RemoteEvent::Enqueued]);
+    r.track("m");
+    r.changed_to("m");
+    upcoming(&["v"]);
+    r.near_end();
+    r.track("v");
+    r.changed_to("v");
+    // Chosen here: ours again.
+    r.play(&["k", "l"]);
+    r.start("k");
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("l")));
+}
+
+#[test]
+fn list_of_another_computer_is_ours_once_it_is_changed_here() {
+    let r = rig();
+    std::thread::sleep(Duration::from_millis(50));
+    r.track("x");
+    r.report([RemoteEvent::Status(RemoteStatus::Playing)]);
+    r.changed_to("x");
+    r.report([RemoteEvent::Upcoming(vec![id("y"), id("z")])]);
+    queue_at(&r, "x");
+    r.player.send(QueueEdit::Remove(in_context(0, "y")));
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("z")));
+}

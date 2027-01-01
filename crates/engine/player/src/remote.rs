@@ -13,6 +13,7 @@ use crate::joint::Joint;
 use crate::player::{
     playing_tick, Msg, PlayerConfig, IDLE_TICK, MAX_CONSECUTIVE_FAILURES, RESTART_THRESHOLD,
 };
+use crate::policy::repeat::RepeatMode;
 use crate::queue::Queue;
 use crate::state::{PlaybackError, PlayerState};
 use duckify_domain::ports::{
@@ -110,6 +111,9 @@ pub(crate) struct RemoteEngine<R: RemotePlayer, O: AudioSink> {
     /// The current track was started from another Spotify app, and the player has
     /// what follows it there.
     foreign: bool,
+    /// Our queue is a copy of the list that another app gave the player, which goes
+    /// through it by itself.
+    theirs: bool,
     /// What the player would go on to by itself after the last track it was given.
     suggested: HashSet<TrackId>,
     /// Another device of the account is the active one: what the player is told now
@@ -185,6 +189,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             away: false,
             restarting: None,
             foreign: false,
+            theirs: false,
             suggested: HashSet::new(),
             inactive: false,
             loaded_at: None,
@@ -362,14 +367,16 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             PlayerCommand::Stop => self.stop(),
             PlayerCommand::Next => {
                 self.failures = 0;
+                if self.theirs_goes_on() && self.pending.is_none() {
+                    // Starting it by name would cut their list down to what we know.
+                    self.skip_in_player();
+                    return;
+                }
                 match self.queue.advance(true).cloned() {
                     Some(item) => self.play(item.id),
                     // Nothing in our queue: go on in the one of the other app.
                     None if self.foreign && !self.away && self.pending.is_none() => {
-                        self.drop_audio();
-                        self.anchor.position = Duration::ZERO;
-                        self.anchor.at = Instant::now();
-                        self.send(RemoteCommand::SkipNext);
+                        self.skip_in_player();
                     }
                     None => {
                         self.stop();
@@ -399,8 +406,16 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             }
             PlayerCommand::SetVolume(v) => self.set_volume(v.clamp(0.0, 1.0)),
             // The songs stay in the order they have there.
-            PlayerCommand::Queue(QueueEdit::MixIn(_)) if self.elsewhere.has_theirs() => {}
+            PlayerCommand::Queue(QueueEdit::MixIn(_))
+                if self.theirs || self.elsewhere.has_theirs() => {}
             PlayerCommand::Queue(edit) => {
+                if matches!(
+                    edit,
+                    QueueEdit::SetShuffle(_) | QueueEdit::Remove(_) | QueueEdit::Move { .. }
+                ) {
+                    // Another order than the player has: from here on it gets ours.
+                    self.theirs = false;
+                }
                 let applied = self.queue.apply(edit);
                 if let Some(event) = applied.event {
                     self.emit(event);
@@ -516,6 +531,52 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
 
     // --- another device ---
 
+    /// The player goes on in the list of the other app, with nothing of ours before that.
+    fn theirs_goes_on(&self) -> bool {
+        self.theirs
+            && !self.away
+            && !self.queue.next_is_manual()
+            // The player does not know about ours.
+            && self.queue.repeat() == RepeatMode::Off
+    }
+
+    fn skip_in_player(&mut self) {
+        self.drop_audio();
+        self.anchor.position = Duration::ZERO;
+        self.anchor.at = Instant::now();
+        self.send(RemoteCommand::SkipNext);
+    }
+
+    /// Another app, which can be Duckify on another computer, started a list here: our
+    /// queue becomes the same, or the two would play against each other.
+    fn on_upcoming(&mut self, next: Vec<TrackId>) {
+        if self.pending.is_some() || self.away || next.is_empty() {
+            return;
+        }
+        let Some(track) = self.state.track().cloned() else {
+            return;
+        };
+        let current = self.queue.current().is_some_and(|i| i.id == track);
+        let started_there = self.foreign && !current;
+        if !self.theirs && !started_there {
+            return;
+        }
+        if current && self.queue.snapshot().next_in_context == next {
+            return;
+        }
+        if !self.theirs {
+            self.queue.clear_up_next();
+        }
+        self.theirs = true;
+        let queued = self.queue.snapshot().up_next;
+        let mut tracks = vec![track];
+        // What we put in the player's queue is shown among the songs queued by hand.
+        tracks.extend(next.into_iter().filter(|t| !queued.contains(t)));
+        self.emit(PlayerEvent::QueueAdopted(tracks.clone()));
+        self.queue.adopt(tracks);
+        self.emit_queue();
+    }
+
     /// Something is heard here, or is about to be.
     fn sounds(&self) -> bool {
         self.pending.is_some() || self.state.is_rendering()
@@ -550,6 +611,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
 
     fn play_from(&mut self, track: TrackId, seek: Option<Duration>) {
         self.forget_elsewhere();
+        self.theirs = false;
         if let Some(old) = self.pending.take() {
             self.superseded.push(old.track);
         }
@@ -732,6 +794,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 }
             }
             RemoteEvent::Waiting(tracks) => self.on_waiting(&tracks),
+            RemoteEvent::Upcoming(tracks) => self.on_upcoming(tracks),
             RemoteEvent::Suggestions(tracks) => {
                 // While another track starts these still follow from the old one.
                 if self.pending.is_none() && !self.away {
@@ -837,6 +900,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
 
     /// Playback is no longer here; the track and position stay for a later resume.
     fn leave(&mut self) {
+        self.theirs = false;
         self.away = true;
         self.heard = None;
         self.ahead.clear();
@@ -975,6 +1039,13 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         if self.pause_after_track {
             self.sleep_after_track();
             self.emit_queue();
+            return;
+        }
+        if let Some((id, duration)) = playing
+            .clone()
+            .filter(|(id, _)| self.theirs_goes_on() && !self.suggested.contains(id))
+        {
+            self.chosen_elsewhere(id, duration);
             return;
         }
         match self.queue.advance(false).cloned() {
@@ -1222,6 +1293,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             || self.pending.is_some()
             || !matches!(self.state, PlayerState::Playing { .. })
             || !self.ahead.is_empty()
+            || self.theirs_goes_on()
             || self
                 .remaining()
                 .map_or(true, |left| left > ENQUEUE_BEFORE_END)
