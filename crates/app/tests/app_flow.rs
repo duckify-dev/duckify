@@ -1601,6 +1601,74 @@ mod artists {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn what_was_played_here_and_elsewhere_is_remembered_until_logout() {
+        use duckify_app::PlayedList;
+        use duckify_domain::ports::{HeardTrack, PlayedFrom};
+        let names = |s: &AppState| -> Vec<String> {
+            let played = s.library.recently_played.iter();
+            let names = played.map(|p| match &p.list {
+                PlayedList::Album(a) => a.name.clone(),
+                PlayedList::Artist(a) => a.name.clone(),
+                PlayedList::Playlist(p) => p.name.clone(),
+                PlayedList::Saved => "saved".into(),
+            });
+            names.collect()
+        };
+        let store = Arc::new(MemKv::default());
+        let app = |heard: Vec<HeardTrack>| {
+            let length = Duration::from_secs(30);
+            let source = ["t1", "t3"].iter().fold(FakeTrackSource::new(), |s, id| {
+                s.with_track(*id, 440.0, length)
+            });
+            let mut sink = FakeSink::new(AudioFormat::CD);
+            sink.capacity = Some(AudioFormat::CD.samples_for(Duration::from_millis(300)));
+            let catalog = super::catalog();
+            *catalog.heard.lock().unwrap() = heard;
+            App::builder(source, sink, catalog, Arc::new(FakeAuth::default()))
+                .store(store.clone())
+                .build()
+                .unwrap()
+        };
+        let on_phone = |from, played_at: &str| HeardTrack {
+            track: "t2".into(),
+            from: Some(from),
+            played_at: played_at.into(),
+        };
+        {
+            let app = app(vec![
+                on_phone(PlayedFrom::Artist("ar1".into()), "2026-12-30T10:00:00Z"),
+                on_phone(PlayedFrom::Playlist("37i9".into()), "2026-12-30T09:00:00Z"),
+            ]);
+            let h = app.handle();
+            h.login();
+            // Spotify does not give the other one.
+            until(&h, |s| names(s) == ["ar1"]).await;
+            let tracks = [
+                fake_track("t1", "One", "ar1", "al1"),
+                fake_track("t3", "Three", "ar1", "al2"),
+            ];
+            h.play(&tracks, 1, PlayContext::Playlist("p1".into()));
+            until(&h, |s| s.playback.status == PlaybackStatus::Playing).await;
+            h.seek(Duration::from_secs(10));
+            let s = until(&h, |s| names(s).len() == 2).await;
+            assert_eq!(names(&s)[1], "ar1");
+            let played = &s.library.recently_played[0];
+            assert!(matches!(&played.list, PlayedList::Playlist(p) if p.id.as_str() == "p1"));
+            assert_eq!(played.track, Some("t3".into()));
+        }
+        // At the next start from disk.
+        let app = app(vec![]);
+        let h = app.handle();
+        until(&h, |s| names(s).len() == 2).await;
+        h.login();
+        until(&h, |s| matches!(s.session, SessionStatus::LoggedIn(_))).await;
+        h.logout();
+        until(&h, |s| names(s).is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!store.0.lock().unwrap().contains_key("recently_played"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn album_page_knows_its_artists_also_after_a_restart() {
         let store = Arc::new(MemKv::default());
         let loaded = |s: &AppState| {

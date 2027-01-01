@@ -6,14 +6,14 @@ use crate::handle::AppHandle;
 use crate::services::{
     ArtistService, AutoplayService, ClearHook, CollectionService, ConnectService, HomeService,
     KeepApiKey, LibraryService, ListCache, PlayerService, RadioService, RecentSearchesService,
-    SearchService, SessionService, SleepService,
+    RecentlyPlayedService, SearchService, SessionService, SleepService,
 };
 use crate::store::spawn_store;
 use duckify_domain::ports::{
     AlbumReader, ArtistProfiles, ArtistReader, AudioCapture, AudioSink, AuthProvider,
-    CatalogSearch, Collection, ConnectDevices, KeyValueStore, PersonalPlaylists, PlaylistReader,
-    PlaylistWriter, Recommendations, RemotePlayer, SavedTracks, ShortLinks, TopItems, TrackReader,
-    TrackSource,
+    CatalogSearch, Collection, ConnectDevices, KeyValueStore, PersonalPlaylists, PlayHistory,
+    PlaylistReader, PlaylistWriter, Recommendations, RemotePlayer, SavedTracks, ShortLinks,
+    TopItems, TrackReader, TrackSource,
 };
 use duckify_player::{Player, PlayerConfig};
 use std::sync::Arc;
@@ -32,6 +32,7 @@ pub trait Catalog:
     + SavedTracks
     + Collection
     + TopItems
+    + PlayHistory
     + ConnectDevices
     + 'static
 {
@@ -47,6 +48,7 @@ impl<T> Catalog for T where
         + SavedTracks
         + Collection
         + TopItems
+        + PlayHistory
         + ConnectDevices
         + 'static
 {
@@ -258,6 +260,15 @@ where
                 HomeService::new(
                     self.catalog.clone(),
                     self.personal,
+                    bus.clone(),
+                    self.store.clone(),
+                )
+                .run(),
+            ),
+            tokio::spawn(
+                RecentlyPlayedService::new(
+                    self.catalog.clone(),
+                    state.clone(),
                     bus.clone(),
                     self.store.clone(),
                 )

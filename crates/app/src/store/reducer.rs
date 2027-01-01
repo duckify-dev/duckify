@@ -117,6 +117,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 top_songs: std::mem::take(&mut state.library.top_songs),
                 shelves: std::mem::take(&mut state.library.shelves),
                 new_releases: std::mem::take(&mut state.library.new_releases),
+                recently_played: std::mem::take(&mut state.library.recently_played),
                 saved_albums: std::mem::take(&mut state.library.saved_albums),
                 saved_shows: std::mem::take(&mut state.library.saved_shows),
                 followed: std::mem::take(&mut state.library.followed),
@@ -266,6 +267,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
         }
         Action::HomeShelves(shelves) => state.library.shelves = shelves,
         Action::NewReleases(albums) => state.library.new_releases = albums,
+        Action::RecentlyPlayed(played) => state.library.recently_played = played,
         Action::ListPage {
             source,
             first,

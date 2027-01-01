@@ -4,8 +4,8 @@ mod common;
 
 use common::*;
 use duckify_domain::ports::{
-    AlbumReader, ArtistReader, CatalogSearch, Collection, PlaylistReader, PlaylistWriter,
-    ReleaseKind, SavedTracks, TopItems, TrackReader,
+    AlbumReader, ArtistReader, CatalogSearch, Collection, PlayHistory, PlayedFrom, PlaylistReader,
+    PlaylistWriter, ReleaseKind, SavedTracks, TopItems, TrackReader,
 };
 use duckify_domain::{
     AlbumId, AlbumKind, ArtistId, CatalogError, PageReq, PlaylistId, SearchKinds, TrackId,
@@ -547,6 +547,42 @@ async fn most_played_songs_of_the_user() {
     assert_eq!(page.items[0].name, "One");
     let q = query_of(&http.requests()[0]);
     assert_eq!((&*q["limit"], &*q["time_range"]), ("20", "short_term"));
+}
+
+#[tokio::test]
+async fn lately_heard_songs_say_what_they_were_played_from() {
+    let item = |id: &str, context: &str| {
+        format!(
+            r#"{{"track": {{"id": "{id}", "name": "S", "duration_ms": 1000, "artists": []}},
+            "played_at": "2026-12-31T20:42:17.016Z", "context": {context}}}"#
+        )
+    };
+    let from = |uri: &str| format!(r#"{{"type": "x", "uri": "{uri}"}}"#);
+    let items = [
+        item("s1", &from("spotify:playlist:p1")),
+        item("s2", &from("spotify:user:me:playlist:p2")),
+        item("s3", &from("spotify:album:al1")),
+        item("s4", &from("spotify:artist:ar1")),
+        item("s5", &from("spotify:user:me:collection")),
+        item("s6", &from("spotify:station:x")),
+        item("s7", "null"),
+    ];
+    let body: &'static str = format!(r#"{{"items": [{}]}}"#, items.join(",")).leak();
+    let http = FakeHttp::default().route(Method::Get, "me/player/recently-played", ok(body));
+    let heard = catalog(&http).heard_lately().await.unwrap();
+    assert_eq!(heard[0].track.as_str(), "s1");
+    assert_eq!(heard[0].played_at, "2026-12-31T20:42:17.016Z");
+    let from: Vec<_> = heard.into_iter().map(|h| h.from).collect();
+    let expected = [
+        Some(PlayedFrom::Playlist("p1".into())),
+        Some(PlayedFrom::Playlist("p2".into())),
+        Some(PlayedFrom::Album("al1".into())),
+        Some(PlayedFrom::Artist("ar1".into())),
+        Some(PlayedFrom::SavedTracks),
+        None,
+        None,
+    ];
+    assert_eq!(from, expected);
 }
 
 #[tokio::test]
