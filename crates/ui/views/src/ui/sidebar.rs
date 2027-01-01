@@ -3,11 +3,13 @@
 
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{NavSection, PlaylistEntry, Route, SidebarVm};
-use duckify_components::{drags_window, Cover, Icon, IconName};
+use duckify_components::{
+    drag_hover, drags_window, Cover, DragPreview, DragScroll, DropSlot, Icon, IconName,
+};
 use duckify_theme::Theme;
 use gpui::{
-    canvas, div, point, prelude::*, px, size, AnyElement, App, AvailableSpace, Div, Entity,
-    HitboxBehavior, MouseButton, Pixels, SharedString,
+    canvas, div, point, prelude::*, px, size, AnyElement, App, AvailableSpace, Axis, Bounds, Div,
+    Entity, HitboxBehavior, MouseButton, Pixels, Point, SharedString,
 };
 
 /// Size of a rail button and its icon.
@@ -20,6 +22,12 @@ const TOOLTIP_MAX_WIDTH: Pixels = px(280.);
 const FOLD: Pixels = px(24.);
 /// Around the cover of a pinned playlist; filled in when its page is open.
 const PIN_RING: Pixels = px(2.);
+/// How far from the pinned playlists a dragged one still moves among them. The rail is too
+/// narrow to keep the pointer on it.
+const DRAG_REACH: Pixels = px(64.);
+
+/// Marks the drag as one of a pinned playlist; [`ShellVm`] knows which one and where to.
+pub(super) struct PinDragMark;
 
 fn icon(s: NavSection, selected: bool) -> IconName {
     match s {
@@ -130,11 +138,48 @@ fn pill(children: Vec<AnyElement>, t: &Theme) -> Div {
         .children(children)
 }
 
-/// The cover of a pinned playlist. A click opens it.
-fn pin(p: &PlaylistEntry, menu_open: bool, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
+/// Which of the `count` pinned playlists, each `step` high with the gap after it, is at the
+/// height of the pointer. `list` is the part of the window they scroll in, by `offset`.
+fn pin_at(
+    pointer: Point<Pixels>,
+    list: Bounds<Pixels>,
+    offset: Pixels,
+    step: Pixels,
+    count: usize,
+) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    if !list.dilate(DRAG_REACH).contains(&pointer) {
+        return None;
+    }
+    let y = pointer.y.clamp(list.top(), list.bottom()) - list.top() - offset;
+    Some(((y / step).max(0.) as usize).min(last))
+}
+
+/// Tells the shell where the dragged pin would land.
+fn on_pin_drag(count: usize, step: Pixels, shell: &Entity<ShellVm>) -> impl IntoElement {
+    let shell = shell.clone();
+    drag_hover(move |_, window, cx| {
+        let vm = shell.read(cx);
+        let Some(drag) = vm.pin_drag() else { return };
+        let list = vm.pins_scroll();
+        let (bounds, offset) = (list.bounds(), list.offset().y);
+        let to = pin_at(window.mouse_position(), bounds, offset, step, count);
+        if drag.to != to {
+            let shell = shell.clone();
+            window.on_next_frame(move |_, cx| {
+                shell.update(cx, |s, cx| s.drag_pin_to(to, cx));
+            });
+        }
+    })
+}
+
+/// The cover of a pinned playlist. A click opens it, and it can be dragged to another
+/// place. `quiet`: its name does not show.
+fn pin(p: &PlaylistEntry, quiet: bool, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let (open, menu) = (shell.clone(), shell.clone());
     let hover = if p.selected { c.accent } else { c.text_muted };
+    let (drag, dragged, radius) = (shell.clone(), p.clone(), m.radius_lg);
     let (id, menu_id) = (p.id.clone(), p.id.clone());
     div()
         .id(SharedString::from(format!("rail-pin-btn-{}", p.id)))
@@ -153,14 +198,23 @@ fn pin(p: &PlaylistEntry, menu_open: bool, shell: &Entity<ShellVm>, t: &Theme) -
                 .url(p.cover_url.clone())
                 .radius(m.radius_lg - PIN_RING),
         )
-        // The name would stick out from under the menu.
-        .when(!menu_open, |d| d.child(tooltip(p.name.clone(), t)))
+        .when(!quiet, |d| d.child(tooltip(p.name.clone(), t)))
         .on_click(move |_, _, cx| {
             open.update(cx, |s, cx| s.navigate(Route::Playlist(id.clone()), cx))
         })
         .on_mouse_down(MouseButton::Right, move |e, _, cx| {
             let kind = MenuKind::Playlist(menu_id.clone());
             menu.update(cx, |s, cx| s.open_menu(kind, e.position, cx));
+        })
+        .on_drag(PinDragMark, move |_, held_at, _, cx| {
+            drag.update(cx, |s, cx| s.start_pin_drag(dragged.id.clone(), cx));
+            let (seed, url) = (dragged.id.to_string(), dragged.cover_url.clone());
+            cx.new(|_| {
+                DragPreview::cover_only(BUTTON)
+                    .cover(seed, url)
+                    .cover_radius(radius)
+                    .scaled(1., held_at)
+            })
         })
         .into_any_element()
 }
@@ -191,7 +245,35 @@ fn pins(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
         .child(tooltip(duckify_i18n::t(label), t))
         .on_click(move |_, _, cx| fold.update(cx, |s, cx| s.toggle_pins(cx)));
     let shell_vm = shell.read(cx);
-    let menu_open = shell_vm.menu().is_some();
+    let drag = shell_vm.pin_drag();
+    // The name would stick out from under the menu, and get in the way of a drag.
+    let quiet = shell_vm.menu().is_some() || cx.has_active_drag();
+    let mut shown = vm.pins.clone();
+    if let Some(drag) = drag {
+        drag.apply(&mut shown);
+    }
+    let covers = shown.iter().map(|p| {
+        if drag.is_some_and(|d| d.id == p.id) {
+            return DropSlot::new(Some(BUTTON), Some(BUTTON), m.radius_lg).into_any_element();
+        }
+        pin(p, quiet, shell, t)
+    });
+    let list = div()
+        .id("rail-pins")
+        .flex()
+        .flex_col()
+        .min_h(Pixels::ZERO)
+        .gap(m.space_2)
+        .overflow_y_scroll()
+        .track_scroll(shell_vm.pins_scroll())
+        .children(covers);
+    let scroll = drag.map(|_| {
+        DragScroll::new(
+            "rail-pins-drag-scroll",
+            shell_vm.pins_scroll(),
+            Axis::Vertical,
+        )
+    });
     div()
         .flex()
         .flex_col()
@@ -206,14 +288,13 @@ fn pins(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
         .when(!vm.pins_folded, |d| {
             d.child(
                 div()
-                    .id("rail-pins")
+                    .relative()
                     .flex()
                     .flex_col()
                     .min_h(Pixels::ZERO)
-                    .gap(m.space_2)
-                    .overflow_y_scroll()
-                    .track_scroll(shell_vm.pins_scroll())
-                    .children(vm.pins.iter().map(|p| pin(p, menu_open, shell, t))),
+                    .child(list)
+                    .child(on_pin_drag(shown.len(), BUTTON + m.space_2, shell))
+                    .children(scroll),
             )
         })
 }
@@ -256,4 +337,29 @@ pub fn render(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> i
         .when(!bottom_nav.is_empty(), |d| {
             d.child(pill(buttons(bottom_nav), t))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dragged_pin_follows_the_height_of_the_pointer() {
+        let list = Bounds::new(point(px(16.), px(250.)), size(px(44.), px(200.)));
+        let at = |x: f32, y: f32, offset: f32| {
+            pin_at(point(px(x), px(y)), list, px(offset), px(48.), 10)
+        };
+        assert_eq!(at(38., 251., 0.), Some(0));
+        assert_eq!(at(38., 299., 0.), Some(1));
+        assert_eq!(at(38., 251., -96.), Some(2), "scrolled by two");
+        assert_eq!(at(100., 299., 0.), Some(1), "a little to the side");
+        assert_eq!(at(38., 220., 0.), Some(0), "a little above");
+        assert_eq!(at(38., 480., -280.), Some(9), "a little below the end");
+        assert_eq!(at(300., 299., 0.), None);
+        assert_eq!(at(38., 600., 0.), None);
+        assert_eq!(
+            pin_at(point(px(38.), px(251.)), list, px(0.), px(48.), 0),
+            None
+        );
+    }
 }

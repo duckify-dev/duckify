@@ -38,6 +38,7 @@ enum Shape {
     Text,
     Row,
     Tile,
+    Cover,
 }
 
 /// The item that floats under the pointer. Give it the size and the padding of
@@ -85,6 +86,11 @@ impl DragPreview {
         Self::new(Shape::Tile, title.into(), width, cover_size)
     }
 
+    /// Only the cover.
+    pub fn cover_only(size: Pixels) -> Self {
+        Self::new(Shape::Cover, SharedString::default(), size, size)
+    }
+
     /// The same `seed` and `url` as the [`Cover`] in the list.
     pub fn cover(
         mut self,
@@ -129,7 +135,7 @@ impl Render for DragPreview {
         }
         let (title_size, subtitle_size) = match self.shape {
             Shape::Text | Shape::Row => (m.text_base, m.text_small),
-            Shape::Tile => (m.text_base - px(1.), m.text_xs),
+            Shape::Tile | Shape::Cover => (m.text_base - px(1.), m.text_xs),
         };
         let text = div()
             .flex()
@@ -177,6 +183,9 @@ impl Render for DragPreview {
                 .rounded(m.radius_inner)
                 .child(cover)
                 .child(text.gap(px(2.))),
+            Shape::Cover => card
+                .rounded(self.cover_radius.unwrap_or(m.radius_sm))
+                .child(cover),
         };
         div().pl(self.margin.x).pt(self.margin.y).child(card)
     }

@@ -192,6 +192,17 @@ impl LibraryLayout {
         self.pins.retain(|p| p != id);
     }
 
+    /// Puts the pinned playlists that show into this order. Those that do not show keep
+    /// their places among them.
+    pub fn order_pins(&mut self, shown: &[PlaylistId]) {
+        let mut next = shown.iter();
+        for pin in self.pins.iter_mut().filter(|p| shown.contains(p)) {
+            if let Some(id) = next.next() {
+                *pin = id.clone();
+            }
+        }
+    }
+
     pub fn pins_folded(&self) -> bool {
         self.pins_folded
     }
@@ -311,6 +322,16 @@ mod tests {
         assert!(!l.pins_folded());
         l.unpin(&PlaylistId::new("b"));
         assert_eq!(l.pins(), ids("a c"));
+    }
+
+    #[test]
+    fn pins_take_another_order_around_one_that_does_not_show() {
+        let mut l = LibraryLayout::default();
+        for id in ids("a gone b c") {
+            l.pin(id);
+        }
+        l.order_pins(&ids("c a b"));
+        assert_eq!(l.pins(), ids("c gone a b"));
     }
 
     #[test]

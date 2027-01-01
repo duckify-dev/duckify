@@ -967,6 +967,9 @@ impl Render for Shell {
         if !cx.has_active_drag() && shell_vm.read(cx).playlist_drag().is_some() {
             shell_vm.update(cx, |s, _| s.end_playlist_drag());
         }
+        if !cx.has_active_drag() && shell_vm.read(cx).pin_drag().is_some() {
+            shell_vm.update(cx, |s, _| s.end_pin_drag());
+        }
         if !cx.has_active_drag() && shell_vm.read(cx).section_drag().is_some() {
             shell_vm.update(cx, |s, _| s.end_section_drag());
         }
@@ -1268,6 +1271,10 @@ impl Render for Shell {
                 .text_color(c.text)
                 .text_size(m.text_base)
                 .font_family(m.font_family.clone())
+                // The sidebar is narrow, so a pin may be let go next to it.
+                .on_drop(cx.listener(|this, _: &sidebar::PinDragMark, _, cx| {
+                    this.vm.update(cx, |s, cx| s.drop_pin(cx))
+                }))
                 .on_action(cx.listener(|this, _: &TogglePlayback, _, cx| {
                     this.vm.read(cx).app().toggle_pause()
                 }))

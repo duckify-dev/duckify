@@ -1,6 +1,7 @@
 //! What the user does with the library: folders, playlists, likes.
 
 use super::*;
+use crate::vm::SidebarVm;
 use duckify_domain::Playlist;
 
 impl ShellVm {
@@ -171,6 +172,42 @@ impl ShellVm {
     /// Folds the pinned playlists away, or shows them again.
     pub fn toggle_pins(&mut self, cx: &mut Context<Self>) {
         self.edit_layout(LibraryLayout::toggle_pins, cx);
+    }
+
+    pub fn pin_drag(&self) -> Option<&PinDrag> {
+        self.pin_drag.as_ref()
+    }
+
+    pub fn start_pin_drag(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        self.pin_drag = Some(PinDrag { id, to: None });
+        cx.notify();
+    }
+
+    pub fn drag_pin_to(&mut self, to: Option<usize>, cx: &mut Context<Self>) {
+        if let Some(drag) = &mut self.pin_drag {
+            drag.to = to;
+            cx.notify();
+        }
+    }
+
+    /// The dragged pin was let go.
+    pub fn drop_pin(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.pin_drag.take() else {
+            return;
+        };
+        if drag.to.is_some() {
+            let route = self.route().clone();
+            let mut pins = SidebarVm::from_state(&self.state, &route, true, &self.layout).pins;
+            drag.apply(&mut pins);
+            let shown: Vec<_> = pins.into_iter().map(|p| p.id).collect();
+            self.edit_layout(|l| l.order_pins(&shown), cx);
+        }
+        cx.notify();
+    }
+
+    /// The drag ended, wherever that was.
+    pub fn end_pin_drag(&mut self) {
+        self.pin_drag = None;
     }
 
     pub fn playlist_drag(&self) -> Option<&PlaylistDrag> {
