@@ -21,9 +21,9 @@ use crate::ui::selection::{ListId, Pick, TrackSelection};
 use crate::vm::{
     AddAgainVm, ApiKeyPrompt, ApiKeyVm, AuthAction, AuthDialog, AuthDialogVm, DragOver,
     DuplicateSearch, DuplicatesVm, EqMatch, EqNameProblem, EqProfiles, History, HomeLayout,
-    HomeSection, LibraryLayout, LibraryTab, ListView, PlayedCard, PlayerChoiceVm, PlaylistDrag,
-    PlaylistPlace, Route, SectionDrag, SetupAction, SetupDialogVm, ShareLink, SoloistSetup, Sort,
-    UpdateAction, UpdateDialogVm, UpdatePrompt, Words,
+    HomeSection, LibraryLayout, LibraryTab, ListView, PinDrag, PlayedCard, PlayerChoiceVm,
+    PlaylistDrag, PlaylistPlace, Route, SectionDrag, SetupAction, SetupDialogVm, ShareLink,
+    SoloistSetup, Sort, UpdateAction, UpdateDialogVm, UpdatePrompt, Words,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
@@ -93,6 +93,7 @@ pub struct ShellVm {
     layout_path: Option<std::path::PathBuf>,
     /// Scroll of the playlists pinned to the sidebar.
     pins_scroll: gpui::ScrollHandle,
+    pin_drag: Option<PinDrag>,
     /// Part of the library on screen, and how many of its cards are shown.
     library_tab: LibraryTab,
     library_shown: usize,
@@ -442,6 +443,7 @@ impl ShellVm {
             layout,
             layout_path,
             pins_scroll: gpui::ScrollHandle::new(),
+            pin_drag: None,
             library_tab: LibraryTab::default(),
             library_shown: LIBRARY_STEP,
             playlist_drag: None,

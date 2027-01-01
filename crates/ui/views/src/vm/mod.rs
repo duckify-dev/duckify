@@ -47,7 +47,7 @@ pub use route::{History, Route};
 pub use search::{FailureText, SearchItem, SearchVm};
 pub use settings::{AccountAction, SettingsVm};
 pub use share::ShareLink;
-pub use sidebar::{LibraryEntry, NavEntry, NavSection, PlaylistEntry, SidebarVm};
+pub use sidebar::{LibraryEntry, NavEntry, NavSection, PinDrag, PlaylistEntry, SidebarVm};
 pub use soloist::{SetupAction, SetupDialog, SetupDialogVm, SoloistSetup};
 pub use track_list::{track_row, TrackListVm};
 pub use update::{update_line, UpdateAction, UpdateDialogVm, UpdateLine, UpdatePrompt};

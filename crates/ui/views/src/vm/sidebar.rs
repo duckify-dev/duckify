@@ -71,6 +71,26 @@ pub enum LibraryEntry {
     Playlist(PlaylistEntry),
 }
 
+/// A pinned playlist being dragged, and where it would land.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinDrag {
+    pub id: PlaylistId,
+    /// Its new index among the pinned playlists that show; `None` = too far from them,
+    /// so it stays where it was.
+    pub to: Option<usize>,
+}
+
+impl PinDrag {
+    /// Puts the pinned playlists in the order they would have if it was let go now.
+    pub fn apply(&self, pins: &mut Vec<PlaylistEntry>) {
+        let from = pins.iter().position(|p| p.id == self.id);
+        if let (Some(from), Some(to)) = (from, self.to) {
+            let pin = pins.remove(from);
+            pins.insert(to.min(pins.len()), pin);
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SidebarVm {
     pub nav: Vec<NavEntry>,
@@ -303,6 +323,30 @@ mod tests {
         let all = ["p1", "p2", "p3"].map(|id| fake_playlist(id, id));
         s.library.playlists = Loadable::Loaded(all.to_vec());
         assert_eq!(pins(&s), ["p2", "p1"]);
+    }
+
+    #[test]
+    fn a_dragged_pin_lands_where_the_pointer_is() {
+        let mut s = AppState::default();
+        let all = ["a", "b", "c"].map(|id| fake_playlist(id, id));
+        s.library.playlists = Loadable::Loaded(all.to_vec());
+        let mut layout = LibraryLayout::default();
+        for id in ["a", "b", "c"] {
+            layout.pin(PlaylistId::new(id));
+        }
+        let pins = SidebarVm::from_state(&s, &Route::Home, true, &layout).pins;
+        let dropped = |id: &str, to| {
+            let mut pins = pins.clone();
+            let id = PlaylistId::new(id);
+            PinDrag { id, to }.apply(&mut pins);
+            pins.iter().map(|p| p.id.as_str()).collect::<String>()
+        };
+        assert_eq!(dropped("a", Some(2)), "bca");
+        assert_eq!(dropped("c", Some(0)), "cab");
+        assert_eq!(dropped("b", Some(1)), "abc");
+        assert_eq!(dropped("a", Some(9)), "bca");
+        assert_eq!(dropped("a", None), "abc");
+        assert_eq!(dropped("gone", Some(0)), "abc");
     }
 
     #[test]
