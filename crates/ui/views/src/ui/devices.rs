@@ -192,14 +192,9 @@ fn connect_row(
     )
 }
 
-/// `under_bar`: the panel goes on under the player bar and ends as far from the bottom of
+/// The panel goes on under the player bar and ends as far from the bottom of
 /// the window as from its right edge.
-pub fn render(
-    menu: &DevicesMenu,
-    shell: &Entity<ShellVm>,
-    under_bar: bool,
-    t: &Theme,
-) -> impl IntoElement {
+pub fn render(menu: &DevicesMenu, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let (close, refresh) = (shell.clone(), shell.clone());
     let (to_local, to_connect) = (shell.clone(), shell.clone());
@@ -344,9 +339,7 @@ pub fn render(
                 .flex_col()
                 .gap(m.space_1)
                 // The last device can be scrolled out from under the bar.
-                .when(under_bar, |d| {
-                    d.pb(m.bar_clearance() - m.space_4 - m.space_6)
-                })
+                .pb(m.bar_clearance() - m.space_4 - m.space_6)
                 .children(body),
         );
     div()
@@ -357,6 +350,6 @@ pub fn render(
         .h_full()
         .pr(m.gap)
         .pt(m.page_top())
-        .pb(if under_bar { m.gap } else { m.bar_clearance() })
+        .pb(m.gap)
         .child(panel)
 }

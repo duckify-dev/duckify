@@ -7,7 +7,7 @@ use duckify_domain::{Normalization, StorageError};
 use duckify_mixer::{EqControl, FadeControl};
 use duckify_storage::{
     AccentPalette as ConfigAccentPalette, AppPaths, Backend, Config, ConfigStore, CrossfadeConfig,
-    CrossfadeCurve, Theme as ConfigTheme,
+    CrossfadeCurve, Theme as ConfigTheme, UiConfig,
 };
 use duckify_theme::AppearanceMode;
 use duckify_views::vm::{EqProfile, EqProfiles, HomeLayout};
@@ -63,7 +63,22 @@ pub fn save_now_playing_small(small: bool) {
 }
 
 pub fn save_liquid_glass(on: bool) {
-    save("liquid glass", |c| c.ui.liquid_glass = on);
+    save("liquid glass", |c| {
+        if cfg!(target_os = "macos") {
+            c.ui.liquid_glass_macos = Some(on);
+        } else {
+            c.ui.liquid_glass = on;
+        }
+    });
+}
+
+/// `None` = never chosen.
+pub fn liquid_glass_from_config(ui: &UiConfig) -> Option<bool> {
+    if cfg!(target_os = "macos") {
+        ui.liquid_glass_macos
+    } else {
+        Some(ui.liquid_glass)
+    }
 }
 
 pub fn appearance_from_config(theme: ConfigTheme) -> AppearanceMode {

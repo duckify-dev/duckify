@@ -1,7 +1,6 @@
 //! Choices made in Settings, their dropdowns and the cache on disk.
 
 use super::*;
-use duckify_theme::{ActiveTheme, Platform};
 use gpui::{App, Global};
 
 /// How Home is laid out. Outside [`ShellVm`], which does not outlive the window.
@@ -9,8 +8,8 @@ pub(crate) struct KeptHomeLayout(pub HomeLayout);
 
 impl Global for KeptHomeLayout {}
 
-/// Whether the user wants the player bar to be glass, where that is a choice.
-pub(crate) struct KeptLiquidGlass(pub bool);
+/// Whether the user wants the player bar to be glass, once chosen.
+pub(crate) struct KeptLiquidGlass(pub Option<bool>);
 
 impl Global for KeptLiquidGlass {}
 
@@ -146,17 +145,21 @@ impl ShellVm {
         cx.notify();
     }
 
-    /// The player bar is glass. `None` = not a choice: macOS has its own glass.
-    pub fn liquid_glass(&self, cx: &App) -> Option<bool> {
-        let on = cx.try_global::<KeptLiquidGlass>().is_some_and(|k| k.0);
-        (cx.theme().platform != Platform::MacOs).then_some(on)
+    /// The player bar is glass. Until the user chooses, only where the system has its own.
+    pub fn liquid_glass(&self, cx: &App) -> bool {
+        #[cfg(target_os = "macos")]
+        let native = crate::glass::available();
+        #[cfg(not(target_os = "macos"))]
+        let native = false;
+        let chosen = cx.try_global::<KeptLiquidGlass>().and_then(|k| k.0);
+        chosen.unwrap_or(native)
     }
 
     pub fn set_liquid_glass(&mut self, on: bool, cx: &mut Context<Self>) {
         if let Some(save) = crate::hook(cx, |h| h.save_liquid_glass.clone()) {
             save(on);
         }
-        cx.set_global(KeptLiquidGlass(on));
+        cx.set_global(KeptLiquidGlass(Some(on)));
         cx.notify();
     }
 

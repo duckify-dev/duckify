@@ -383,8 +383,9 @@ impl Shell {
 
     /// Puts the glass under the bar, `left` and `right` from the sides of the window.
     /// `false` = there is no glass to be seen, and the bar has to be painted here.
-    /// `hidden`: there is no bar, or a dialog lies over the whole window. The glass is above
-    /// everything that is drawn here, so it has to go for that time.
+    /// `hidden`: there is no bar, the user turned the glass off, or a dialog lies over the
+    /// whole window. The glass is above everything that is drawn here, so it has to go for
+    /// that time.
     #[cfg(target_os = "macos")]
     fn place_glass(
         &mut self,
@@ -428,12 +429,15 @@ impl Shell {
         false
     }
 
-    /// Whether the bar is on glass, also while a dialog hides it.
-    fn has_glass(&self) -> bool {
+    /// Whether the bar is on the glass of macOS, also while a dialog hides it.
+    fn has_glass(&self, cx: &App) -> bool {
         #[cfg(target_os = "macos")]
-        return self.glass.is_some();
+        return self.glass.is_some() && self.vm.read(cx).liquid_glass(cx);
         #[cfg(not(target_os = "macos"))]
-        false
+        {
+            let _ = cx;
+            false
+        }
     }
 
     /// Keeps the greeting right while the app stays open. The clock is checked often,
@@ -932,7 +936,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frosted = {
             let vm = self.vm.read(cx);
-            vm.has_song() && (self.has_glass() || vm.liquid_glass(cx) == Some(true))
+            vm.has_song() && vm.liquid_glass(cx)
         };
         begin_frost(frosted, window, cx);
         self.sync_rename(window, cx);
@@ -1029,7 +1033,7 @@ impl Render for Shell {
         self.last_question.follow(vm.add_question(cx));
         let has_song = vm.has_song();
         // Glass would lie over a popup menu, so the menu stays above the bar.
-        let below_menu = if has_song && self.has_glass() {
+        let below_menu = if has_song && self.has_glass(cx) {
             m.bar_clearance()
         } else {
             Pixels::ZERO
@@ -1098,13 +1102,11 @@ impl Render for Shell {
         let on_glass = self.place_glass(
             sidebar_width + m.bar_margin_x,
             m.bar_margin_x,
-            covered || !has_song,
+            covered || !has_song || !self.has_glass(cx),
             &t,
             window,
             cx,
         );
-        // Without the bar the side panels need no room for it.
-        let under_bar = self.has_glass() || !has_song;
         self.enter_page(&route);
         if route == Route::Settings && std::mem::take(&mut self.about_wanted) {
             self.settings_scroll.scroll_to_bottom();
@@ -1237,14 +1239,13 @@ impl Render for Shell {
                     &self.vm,
                     &t,
                     show_now_playing_in_queue,
-                    under_bar,
                     window,
                     cx,
                 )
                 .into_any_element(),
                 SideKind::Devices => {
                     let menu = devices_panel.clone().or(self.side_last_devices.clone())?;
-                    devices::render(&menu, &self.vm, under_bar, &t).into_any_element()
+                    devices::render(&menu, &self.vm, &t).into_any_element()
                 }
             };
             Some(frame.render(panel, &t))

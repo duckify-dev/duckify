@@ -27,6 +27,7 @@
 //! # home_hidden = ["top_mixes"]
 //! now_playing_small = false           # one row over the queue, without the large cover
 //! liquid_glass = false                # the player bar on Windows and Linux
+//! # liquid_glass_macos = false        # and on macOS
 //!
 //! [proxy]
 //! enabled = false
@@ -270,8 +271,12 @@ pub struct UiConfig {
     pub home_hidden: Vec<String>,
     /// "Now playing" over the queue is one row instead of a large cover.
     pub now_playing_small: bool,
-    /// The player bar is glass on Windows and Linux. macOS does not ask.
+    /// The player bar is glass on Windows and Linux.
     pub liquid_glass: bool,
+    /// The same on macOS; missing = never changed. Not the key above: 0.15.1 wrote `false`
+    /// there on macOS too, where it was not a choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub liquid_glass_macos: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -776,6 +781,7 @@ mod tests {
                 home_hidden: vec!["top_mixes".into()],
                 now_playing_small: true,
                 liquid_glass: true,
+                liquid_glass_macos: Some(false),
             },
             backend: Backend::Librespot,
             ask_player: true,

@@ -222,14 +222,13 @@ fn list_label(t: &Theme, key: &str) -> Div {
         .pt(t.metrics.space_2)
 }
 
-/// `under_bar`: the panel goes on under the player bar and ends as far from the bottom of
+/// The panel goes on under the player bar and ends as far from the bottom of
 /// the window as from its right edge.
 pub fn render(
     vm: &QueueVm,
     shell: &Entity<ShellVm>,
     t: &Theme,
     show_now_playing: bool,
-    under_bar: bool,
     window: &mut Window,
     cx: &App,
 ) -> impl IntoElement {
@@ -246,11 +245,7 @@ pub fn render(
     let has_history = !vm.history.is_empty();
     let shows_list = has_next || has_history || !show_now_playing;
     // What the bar covers of the list; the last song can be scrolled out from under it.
-    let covered = if under_bar {
-        m.bar_clearance() - m.space_4 * 2.
-    } else {
-        Pixels::ZERO
-    };
+    let covered = m.bar_clearance() - m.space_4 * 2.;
     let mut next = div()
         .id("queue-next")
         .flex()
@@ -402,11 +397,7 @@ pub fn render(
         .gap(m.gap)
         .pr(m.gap)
         .pt(m.page_top())
-        .pb(if under_bar && shows_list {
-            m.gap
-        } else {
-            m.bar_clearance()
-        })
+        .pb(if shows_list { m.gap } else { m.bar_clearance() })
         .overflow_y_scroll()
         .children(now)
         .when(shows_list, |d| d.child(next))

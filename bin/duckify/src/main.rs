@@ -111,7 +111,7 @@ fn run() -> anyhow::Result<()> {
     let home_layout =
         duckify_views::vm::HomeLayout::from_ids(&cfg.ui.home_sections, &cfg.ui.home_hidden);
     let now_playing_small = cfg.ui.now_playing_small;
-    let liquid_glass = cfg.ui.liquid_glass;
+    let liquid_glass = settings::liquid_glass_from_config(&cfg.ui);
     if let Some(lang) = cfg
         .ui
         .language

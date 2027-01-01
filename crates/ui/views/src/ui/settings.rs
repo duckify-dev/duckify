@@ -420,8 +420,8 @@ pub struct Parts {
     pub api_key: Option<String>,
     /// The cache folder and its size, once measured.
     pub cache: Option<(std::path::PathBuf, Option<u64>)>,
-    /// Whether the player bar is glass, where that is a choice.
-    pub liquid_glass: Option<bool>,
+    /// Whether the player bar is glass.
+    pub liquid_glass: bool,
     pub equalizer: bool,
     pub crossfade: Option<Arc<dyn crate::CrossfadeHook>>,
     pub engine: Option<Arc<dyn crate::EngineHook>>,
@@ -544,15 +544,13 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
         .child(row(t, &t_("settings.language"), lang_select))
         .children(autostart.map(|a| super::autostart::entry(&a, t)))
         .child(super::shortcuts::entry(shell, t));
+    let glass_shell = shell.clone();
+    let glass_switch = Switch::new("liquid-glass-switch", liquid_glass)
+        .on_toggle(move |on, _, cx| glass_shell.update(cx, |s, cx| s.set_liquid_glass(on, cx)));
     let appearance = card(t)
         .child(row(t, &t_("settings.theme"), theme_select))
         .child(row(t, &t_("settings.color_palette"), palette_select))
-        .children(liquid_glass.map(|on| {
-            let shell = shell.clone();
-            let switch = Switch::new("liquid-glass-switch", on)
-                .on_toggle(move |on, _, cx| shell.update(cx, |s, cx| s.set_liquid_glass(on, cx)));
-            row(t, &t_("settings.liquid_glass"), switch)
-        }))
+        .child(row(t, &t_("settings.liquid_glass"), glass_switch))
         .child(super::home_layout::entry(shell, t));
     let playback = card(t)
         .child(row(

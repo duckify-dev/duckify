@@ -60,9 +60,8 @@ pub struct Hooks {
     pub now_playing_small: bool,
     /// Saves it to config.
     pub save_now_playing_small: Option<std::sync::Arc<dyn Fn(bool) + Send + Sync>>,
-    /// The player bar is glass, where that is a choice (not on macOS); restored from
-    /// config at startup.
-    pub liquid_glass: bool,
+    /// The player bar is glass; `None` = never chosen. Restored from config at startup.
+    pub liquid_glass: Option<bool>,
     /// Saves it to config.
     pub save_liquid_glass: Option<std::sync::Arc<dyn Fn(bool) + Send + Sync>>,
     /// Izvor omota i kanal koji javlja da je nova slika stigla (prozor se tada
