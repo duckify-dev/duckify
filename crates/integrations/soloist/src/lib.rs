@@ -17,6 +17,7 @@
 mod capture;
 mod install;
 mod name;
+mod pairing;
 mod process;
 mod protocol;
 // Only captured audio needs it; tests run everywhere.
@@ -89,6 +90,8 @@ pub enum Status {
     NeedsKey,
     Downloading,
     Starting,
+    /// Running and paired before, but not logged in at the moment.
+    Connecting,
     /// Running; waits for the user to pick it in a Spotify app.
     Pairing,
     Ready,
@@ -102,6 +105,7 @@ impl Status {
             Self::NeedsKey => "Soloist has no API key, add it in Settings".into(),
             Self::Downloading => "Soloist is still downloading".into(),
             Self::Starting => "Soloist is still starting".into(),
+            Self::Connecting => "Soloist is still connecting to Spotify".into(),
             // Without the full name: this ends up in the log.
             Self::Pairing => {
                 format!("open Spotify on this network and pick {PRODUCT} on this computer in its device list")

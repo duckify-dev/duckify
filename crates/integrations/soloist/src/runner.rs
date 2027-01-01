@@ -1,6 +1,7 @@
 //! Thread that installs Soloist, keeps it running and carries messages both ways.
 
 use crate::capture::Pid;
+use crate::pairing::{self, LoginWait};
 use crate::process::{self, Process, EXPIRED};
 use crate::protocol::Protocol;
 use crate::{install, Msg, Shared, SoloistConfig, Status};
@@ -323,13 +324,15 @@ impl Runner {
     ) -> Result<End, End> {
         let mut socket = connect(port)?;
         let mut protocol = Protocol::default();
+        let mut login = LoginWait::default();
         let mut reconnected: Option<Instant> = None;
         loop {
-            let dropped = match self.talk(&mut socket, &mut protocol, process, output, rx) {
-                Ok(end) => return Ok(end),
-                Err(Broken::End(end)) => return Err(end),
-                Err(Broken::Socket(e)) => e,
-            };
+            let dropped =
+                match self.talk(&mut socket, &mut protocol, &mut login, process, output, rx) {
+                    Ok(end) => return Ok(end),
+                    Err(Broken::End(end)) => return Err(end),
+                    Err(Broken::Socket(e)) => e,
+                };
             // It may have dropped because the program ended.
             std::thread::sleep(Duration::from_millis(100));
             Self::check(process)?;
@@ -347,6 +350,7 @@ impl Runner {
         &mut self,
         socket: &mut Socket,
         protocol: &mut Protocol,
+        login: &mut LoginWait,
         process: &mut Process,
         output: Option<&str>,
         rx: &Receiver<Msg>,
@@ -408,6 +412,15 @@ impl Runner {
                     return Ok(End::NewOptions);
                 }
             }
+            if login.over(now, pairing::check_online) {
+                let waited = login.end(now).unwrap_or_default().as_secs();
+                tracing::warn!(
+                    waited,
+                    "Soloist does not log in although Spotify is reachable, asking to pair it again"
+                );
+                pairing::forget(&self.config.dir);
+                self.shared.set(Status::Pairing);
+            }
             let message = match socket.read() {
                 Ok(Message::Text(t)) => t,
                 Ok(Message::Close(_)) => {
@@ -436,12 +449,26 @@ impl Runner {
                 let _ = self.events.send(e);
             }
             if auth {
+                if protocol.logged_in {
+                    pairing::remember(&self.config.dir);
+                    if let Some(waited) = login.end(Instant::now()) {
+                        tracing::info!(waited_ms = waited.as_millis() as u64, "Soloist logged in");
+                    }
+                }
                 if protocol.logged_in && self.shared.status() != Status::Ready {
                     self.shared.set(Status::Ready);
                     let _ = self.events.send(RemoteEvent::Ready);
                     send(socket, &Protocol::query("get_state"))?;
                 } else if !protocol.logged_in {
-                    self.shared.set(Status::Pairing);
+                    if !pairing::paired_before(&self.config.dir) {
+                        self.shared.set(Status::Pairing);
+                    } else if login.begin(Instant::now()) {
+                        tracing::info!(
+                            lost = before,
+                            "Soloist was paired before and is not logged in, waiting for it"
+                        );
+                        self.shared.set(Status::Connecting);
+                    }
                     if before {
                         let _ = self
                             .events
@@ -592,6 +619,11 @@ exec sleep 600
             r#"{"type":"auth_state","logged_in":true,"is_active":true}"#,
         );
         until("ready", || control.status() == Status::Ready);
+        // Paired by now: a login that is lost for a moment does not ask for it again.
+        say(&mut ws, r#"{"type":"auth_state","logged_in":false}"#);
+        until("connecting", || control.status() == Status::Connecting);
+        say(&mut ws, r#"{"type":"auth_state","logged_in":true}"#);
+        until("ready again", || control.status() == Status::Ready);
         player.send(play).unwrap();
         let wanted = r#""uri":"spotify:track:abc""#;
         while !ws.read().unwrap().to_text().unwrap().contains(wanted) {}

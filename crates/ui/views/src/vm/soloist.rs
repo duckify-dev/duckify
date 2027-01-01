@@ -141,7 +141,10 @@ impl SoloistSetup {
                 self.dialog = std::mem::take(&mut self.pair_asked).then_some(SetupDialog::Paired);
                 return sent;
             }
-            EngineStatus::Downloading | EngineStatus::Starting | EngineStatus::Failed(_) => {
+            EngineStatus::Downloading
+            | EngineStatus::Starting
+            | EngineStatus::Connecting
+            | EngineStatus::Failed(_) => {
                 match self.dialog {
                     // Not closed by the user: it is due again when Soloist is back.
                     Some(SetupDialog::Pair(_)) => {
@@ -192,6 +195,8 @@ mod tests {
     fn says_nothing_when_soloist_was_paired_before() {
         let mut s = SoloistSetup::default();
         s.status(&EngineStatus::Starting);
+        s.status(&EngineStatus::Connecting);
+        assert!(!s.status(&EngineStatus::Ready));
         s.status(&EngineStatus::Pairing("Duckify".into()));
         assert!(!s.status(&EngineStatus::Ready));
         assert_eq!(s.dialog(), None);

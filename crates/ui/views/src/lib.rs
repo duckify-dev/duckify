@@ -195,6 +195,8 @@ pub enum EngineStatus {
     NeedsKey,
     Downloading,
     Starting,
+    /// Paired before, but not logged in at the moment.
+    Connecting,
     /// Has to be picked once in a Spotify app, under this name.
     Pairing(String),
     Ready,

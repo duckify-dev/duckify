@@ -80,6 +80,7 @@ fn status_row(status: &EngineStatus, engine: &Arc<dyn EngineHook>, t: &Theme) ->
         EngineStatus::NeedsKey => return None,
         EngineStatus::Downloading => row(t, &title, value("engine.downloading")),
         EngineStatus::Starting => row(t, &title, value("engine.starting")),
+        EngineStatus::Connecting => row(t, &title, value("engine.connecting")),
         EngineStatus::Ready => row(t, &title, value("engine.ready")),
         EngineStatus::Pairing(name) => {
             let help = tf("engine.pairing_help", &[("name", name)]);
