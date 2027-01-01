@@ -9,8 +9,8 @@ use duckify_i18n::{t as t_, Lang};
 use duckify_theme::{AccentPalette, AppearanceMode, Theme};
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, relative, Animation, AnimationExt, AnyElement,
-    App, BoxShadow, Context, Div, Entity, FontWeight, Hsla, MouseButton, Pixels, SharedString,
-    Stateful, Window,
+    App, BoxShadow, Context, Div, Entity, FontWeight, MouseButton, Pixels, SharedString, Stateful,
+    Window,
 };
 use std::rc::Rc;
 use std::sync::Arc;
@@ -28,42 +28,9 @@ pub(super) fn rows(t: &Theme) -> Div {
         .border_color(t.colors.card_border)
 }
 
-/// [`rows`] with a thin line between one and the next.
-pub(super) struct Card {
-    card: Div,
-    line: Hsla,
-    inset: Pixels,
-    empty: bool,
-}
-
-impl Card {
-    pub fn new(t: &Theme) -> Self {
-        Self {
-            card: rows(t),
-            line: t.colors.separator,
-            inset: t.metrics.space_3,
-            empty: true,
-        }
-    }
-
-    pub fn row(mut self, row: impl IntoElement) -> Self {
-        if !self.empty {
-            let line = div().flex_none().h(px(1.)).mx(self.inset).my(px(3.));
-            self.card = self.card.child(line.bg(self.line));
-        }
-        self.card = self.card.child(row);
-        self.empty = false;
-        self
-    }
-
-    /// For rows that are not always there.
-    pub fn rows<R: IntoElement>(self, rows: impl IntoIterator<Item = R>) -> Self {
-        rows.into_iter().fold(self, Self::row)
-    }
-
-    pub fn finish(self) -> Div {
-        self.card
-    }
+/// [`rows`] with room between them, where each row is a setting of its own.
+pub(super) fn card(t: &Theme) -> Div {
+    rows(t).gap(t.metrics.space_3)
 }
 
 /// Named group of settings; `rows` is its card.
@@ -126,7 +93,7 @@ pub(super) fn row_with_hint(t: &Theme, label: &str, hint: String, value: impl In
                     div()
                         .text_size(m.text_xs)
                         .line_height(relative(1.35))
-                        .text_color(c.text_muted)
+                        .text_color(c.text_hint())
                         .whitespace_normal()
                         .child(hint),
                 ),
@@ -536,7 +503,7 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
         language_choice(duckify_i18n::lang())
             .render(open, shell, t, |lang, s, cx| s.set_language(lang, cx));
 
-    let account = Card::new(t).row(row(
+    let account = card(t).child(row(
         t,
         &vm.account,
         div()
@@ -555,7 +522,7 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
             })
             .child(account_action),
     ));
-    let account = account.rows(api_key.map(|key| {
+    let account = account.children(api_key.map(|key| {
         let shell = shell.clone();
         let change = PillButton::new("api-key-change", t_("api_key.change"))
             .compact()
@@ -568,21 +535,21 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
             .child(change);
         row(t, &t_("api_key.name"), value)
     }));
-    let general = Card::new(t)
-        .row(row(t, &t_("settings.language"), lang_select))
-        .rows(autostart.map(|a| super::autostart::entry(&a, t)))
-        .row(super::shortcuts::entry(shell, t));
-    let appearance = Card::new(t)
-        .row(row(t, &t_("settings.theme"), theme_select))
-        .row(row(t, &t_("settings.color_palette"), palette_select))
-        .row(super::home_layout::entry(shell, t));
-    let playback = Card::new(t)
-        .row(row(
+    let general = card(t)
+        .child(row(t, &t_("settings.language"), lang_select))
+        .children(autostart.map(|a| super::autostart::entry(&a, t)))
+        .child(super::shortcuts::entry(shell, t));
+    let appearance = card(t)
+        .child(row(t, &t_("settings.theme"), theme_select))
+        .child(row(t, &t_("settings.color_palette"), palette_select))
+        .child(super::home_layout::entry(shell, t));
+    let playback = card(t)
+        .child(row(
             t,
             &t_("settings.output_device"),
             muted(vm.device.clone()).text_size(m.text_small),
         ))
-        .rows(equalizer.then(|| {
+        .children(equalizer.then(|| {
             nav_row(
                 "settings-equalizer",
                 &t_("settings.equalizer"),
@@ -592,16 +559,16 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
                 t,
             )
         }))
-        .row(super::crossfade::entry(crossfade.as_ref(), shell, t))
-        .row(super::sleep_timer::entry(vm.sleep, open, shell, t));
+        .child(super::crossfade::entry(crossfade.as_ref(), shell, t))
+        .child(super::sleep_timer::entry(vm.sleep, open, shell, t));
     let network_title = if proxy.is_some() {
         "settings.network_storage"
     } else {
         "settings.storage"
     };
-    let network = Card::new(t)
-        .rows(proxy.map(|proxy| super::proxy::entry(&proxy, shell, t)))
-        .row(cache_row(cache, shell, t));
+    let network = card(t)
+        .children(proxy.map(|proxy| super::proxy::entry(&proxy, shell, t)))
+        .child(cache_row(cache, shell, t));
 
     div()
         .flex()
@@ -616,10 +583,10 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
                 .text_color(c.text)
                 .child(t_("settings.title")),
         )
-        .child(group(t, t_("settings.account"), account.finish()))
-        .child(group(t, t_("settings.general"), general.finish()))
-        .child(group(t, t_("settings.appearance"), appearance.finish()))
-        .child(group(t, t_("settings.playback"), playback.finish()))
+        .child(group(t, t_("settings.account"), account))
+        .child(group(t, t_("settings.general"), general))
+        .child(group(t, t_("settings.appearance"), appearance))
+        .child(group(t, t_("settings.playback"), playback))
         .when_some(engine, |d, engine| {
             d.child(
                 super::engine::render(&engine, shell, t, engine_mark.strength, open)
@@ -628,7 +595,7 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
             )
         })
         .children(listenbrainz.map(|l| super::listenbrainz::render(&l, shell, t)))
-        .child(group(t, t_(network_title), network.finish()))
+        .child(group(t, t_(network_title), network))
         // Stays last: "About Duckify" in the menu scrolls to the end.
         .child(super::about::render(updates.as_ref(), shell, t))
         .into_any_element()

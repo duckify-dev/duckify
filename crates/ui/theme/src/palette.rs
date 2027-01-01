@@ -156,6 +156,14 @@ impl Palette {
         self
     }
 
+    /// Small explanations under a setting: quieter than [`text_muted`](Self::text_muted),
+    /// and still readable on a card.
+    pub fn text_hint(&self) -> Hsla {
+        // Dark text on a light card loses contrast sooner.
+        let light = self.text.l < 0.5;
+        self.text_muted.opacity(if light { 0.88 } else { 0.84 })
+    }
+
     fn dark() -> Self {
         Self {
             window_bg: c(0x17171fff),
@@ -297,6 +305,10 @@ mod tests {
                 assert!(
                     contrast(p.on_accent, p.accent) >= 4.5,
                     "{palette:?} {appearance:?} on accent"
+                );
+                assert!(
+                    contrast(p.text_hint(), p.card) >= 4.5,
+                    "{palette:?} {appearance:?} hint"
                 );
             }
         }

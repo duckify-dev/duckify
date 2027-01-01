@@ -407,6 +407,7 @@ mod tests {
             assert!(contrast(p.text_muted, surface) >= 4.5, "{}", at("muted"));
             assert!(contrast(p.accent_text, surface) >= 4.5, "{}", at("accent"));
         }
+        assert!(contrast(p.text_hint(), p.card) >= 4.5, "{}", at("hint"));
         if appearance == Appearance::Light {
             assert!(contrast(p.card, p.window_bg) >= 1.2, "{}", at("section"));
         }
