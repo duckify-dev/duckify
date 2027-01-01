@@ -432,6 +432,31 @@ fn playback_moved_away_resumes_here_at_the_same_position() {
     }
 }
 
+fn volume(gain: f32) -> RemoteEvent {
+    RemoteEvent::Volume {
+        heard: gain,
+        meant: gain,
+    }
+}
+
+#[test]
+fn a_volume_from_another_app_is_taken_as_it_is_meant_while_captured() {
+    let r = rig();
+    r.play(&["a"]);
+    r.start("a");
+    *r.capture.state.lock().unwrap() = CaptureState::Routed;
+    r.expect(RemoteCommand::SetVolume(1.0));
+    // Later than a level of the freshly opened stream.
+    std::thread::sleep(Duration::from_millis(2600));
+    r.report([RemoteEvent::Volume {
+        heard: 0.1,
+        meant: 0.25,
+    }]);
+    // The player goes back to full level, and our output plays the new one.
+    r.expect(RemoteCommand::SetVolume(1.0));
+    assert_eq!(r.sink.0.lock().unwrap().volume, 0.25);
+}
+
 #[test]
 fn captured_audio_reaches_the_output_and_owns_the_volume() {
     let r = rig();
@@ -454,7 +479,7 @@ fn captured_audio_reaches_the_output_and_owns_the_volume() {
     *r.capture.state.lock().unwrap() = CaptureState::Failed;
     r.expect(RemoteCommand::SetVolume(0.6));
     assert!(!*r.capture.released.lock().unwrap());
-    r.report([RemoteEvent::Volume(0.6)]);
+    r.report([volume(0.6)]);
     let deadline = Instant::now() + Duration::from_secs(1);
     while !*r.capture.released.lock().unwrap() {
         assert!(Instant::now() < deadline, "not released");
@@ -1140,7 +1165,7 @@ fn fade_out_turns_the_player_down_and_back_up_after_the_pause() {
         match r.commands.recv_timeout(Duration::from_secs(3)).unwrap() {
             RemoteCommand::SetVolume(v) => {
                 // What the player reports back is not a choice of the user.
-                r.report([RemoteEvent::Volume(told.last().copied().unwrap_or(0.8))]);
+                r.report([volume(told.last().copied().unwrap_or(0.8))]);
                 told.push(v);
             }
             RemoteCommand::Pause => break,

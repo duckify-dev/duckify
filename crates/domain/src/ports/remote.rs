@@ -42,8 +42,14 @@ pub enum RemoteEvent {
     Status(RemoteStatus),
     /// Position at the moment the event is read.
     Position(Duration),
-    /// Gain, like in `SetVolume`.
-    Volume(f32),
+    /// The player's volume level, as two gains (like in `SetVolume`).
+    Volume {
+        /// What the player itself makes of its level.
+        heard: f32,
+        /// What the level stands for in Spotify Connect, where another app may have
+        /// set it. Counts when the player's own volume is not what is heard.
+        meant: f32,
+    },
     /// Quality of the loaded track; `None` = not known (yet).
     Quality(Option<AudioQuality>),
     Enqueued,

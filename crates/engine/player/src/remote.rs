@@ -811,7 +811,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             RemoteEvent::Track { id, duration } => self.on_track(id, duration),
             RemoteEvent::Status(status) => self.on_status(status),
             RemoteEvent::Position(position) => self.on_position(position),
-            RemoteEvent::Volume(v) => self.on_volume(v),
+            RemoteEvent::Volume { heard, meant } => self.on_volume(heard, meant),
             RemoteEvent::Quality(quality) => self.on_quality(quality),
             RemoteEvent::Enqueued => {
                 if let Some(item) = self.ahead.iter_mut().find(|(_, ok)| !ok) {
@@ -1247,9 +1247,9 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         self.anchor.at = Instant::now();
     }
 
-    fn on_volume(&mut self, v: f32) {
+    fn on_volume(&mut self, heard: f32, meant: f32) {
         let wanted = self.source_volume();
-        if same_volume(v, wanted) {
+        if same_volume(heard, wanted) {
             if self.releasing.is_some() {
                 self.release_capture();
             }
@@ -1263,8 +1263,8 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             self.send_volume();
             return;
         }
-        // Changed from another Spotify app.
-        self.set_volume(v);
+        // Changed from another Spotify app. Routed, our output plays it, not the player.
+        self.set_volume(if self.routed { meant } else { heard });
         if self.routed {
             self.send_volume();
         }
@@ -1561,6 +1561,13 @@ mod tests {
         for v in [1.0, 0.25, 0.05] {
             assert!(same_volume(v, v / half), "{v}");
             assert!(!same_volume(v, v / step), "{v}");
+        }
+        // The same with steps that are even in the cube root (Soloist on Linux).
+        for i in 0..=1000 {
+            let wanted = (i as f32 / 1000.0).powi(2);
+            let percent = duckify_domain::connect_percent_from_gain(wanted);
+            let told = duckify_domain::gain_from_connect_percent(percent);
+            assert!(same_volume(told, wanted), "{wanted}: {told}");
         }
         assert!(same_volume(0.0, 0.0));
         assert!(!same_volume(0.0, 0.05));
