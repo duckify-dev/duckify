@@ -255,7 +255,7 @@ pub trait UpdateHook: Send + Sync {
     fn check(&self);
     /// Downloads and installs the version that was found.
     fn install(&self);
-    /// Stops the download.
+    /// Stops the download or the preparation.
     fn cancel(&self);
     /// Checks at startup and installs what it finds; otherwise only when asked.
     fn automatic(&self) -> bool;
@@ -293,6 +293,8 @@ pub enum UpdateStatus {
     Available(NewVersion),
     /// With the percentage.
     Downloading(NewVersion, u8),
+    /// Everything before the app itself is replaced; can still be cancelled.
+    Preparing(NewVersion),
     Installing(NewVersion),
     /// The app restarts into it.
     Installed,

@@ -75,6 +75,9 @@ pub enum Status {
     Available(Available),
     /// 0..=100
     Downloading(Available, u8),
+    /// Unpacked and checked next to the app, which is still untouched.
+    Preparing(Available),
+    /// The app is being replaced. Too late to cancel.
     Installing(Available),
     /// The new version is in place and the app has to restart.
     Installed,
@@ -85,7 +88,7 @@ impl Status {
     fn busy(&self) -> bool {
         matches!(
             self,
-            Self::Downloading(..) | Self::Installing(_) | Self::Installed
+            Self::Downloading(..) | Self::Preparing(_) | Self::Installing(_) | Self::Installed
         )
     }
 }
@@ -102,6 +105,8 @@ pub(crate) enum UpdateError {
     Signature,
     #[error("the package is not the one that was signed")]
     Hash,
+    #[error("cancelled")]
+    Cancelled,
     #[error("{0}")]
     Install(String),
     #[error(transparent)]
@@ -115,6 +120,9 @@ struct Inner {
     automatic: AtomicBool,
     runtime: Handle,
     state: Mutex<State>,
+    /// Held while the files of an update are written: a cancelled one may still be
+    /// removing its own when the next one starts.
+    files: Mutex<()>,
     on_change: Mutex<Option<OnChange>>,
 }
 
@@ -122,7 +130,9 @@ struct Inner {
 struct State {
     status: Status,
     release: Option<Release>,
-    download: Option<AbortHandle>,
+    task: Option<AbortHandle>,
+    /// Of the update in progress. Aborting its task does not stop the work with files.
+    cancelled: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -138,6 +148,7 @@ impl Updater {
             config,
             runtime,
             state: Mutex::default(),
+            files: Mutex::default(),
             on_change: Mutex::default(),
         }))
     }
@@ -208,23 +219,29 @@ impl Updater {
                 return;
             };
             state.status = Status::Downloading(a.clone(), 0);
-            // The lock is held, so the task cannot get ahead of `download`.
+            let cancelled = Arc::new(AtomicBool::new(false));
+            state.cancelled = cancelled.clone();
+            // The lock is held, so the task cannot get ahead of `task`.
             let this = self.clone();
-            let task = self.0.runtime.spawn(async move { this.run(release).await });
-            state.download = Some(task.abort_handle());
+            let task = self
+                .0
+                .runtime
+                .spawn(async move { this.run(release, cancelled).await });
+            state.task = Some(task.abort_handle());
         }
         self.changed();
     }
 
-    /// Stops the download. An installation is not stopped halfway.
+    /// Stops the update, until the app starts being replaced.
     pub fn cancel(&self) {
         {
             let mut state = self.state();
-            let Status::Downloading(a, _) = &state.status else {
+            let (Status::Downloading(a, _) | Status::Preparing(a)) = &state.status else {
                 return;
             };
             state.status = Status::Available(a.clone());
-            if let Some(task) = state.download.take() {
+            state.cancelled.store(true, Ordering::Relaxed);
+            if let Some(task) = state.task.take() {
                 task.abort();
             }
         }
@@ -289,11 +306,17 @@ impl Updater {
         Ok(Some((release, available)))
     }
 
-    async fn run(&self, release: Release) {
-        let result = self.download_and_install(&release).await;
+    async fn run(&self, release: Release, cancelled: Arc<AtomicBool>) {
+        let result = self.download_and_install(&release, &cancelled).await;
         {
             let mut state = self.state();
-            let (Status::Downloading(a, _) | Status::Installing(a)) = &state.status else {
+            // Another update may be in progress by now.
+            if cancelled.load(Ordering::Relaxed) {
+                return;
+            }
+            let (Status::Downloading(a, _) | Status::Preparing(a) | Status::Installing(a)) =
+                &state.status
+            else {
                 return;
             };
             state.status = match result {
@@ -307,7 +330,11 @@ impl Updater {
         self.changed();
     }
 
-    async fn download_and_install(&self, release: &Release) -> Result<(), UpdateError> {
+    async fn download_and_install(
+        &self,
+        release: &Release,
+        cancelled: &Arc<AtomicBool>,
+    ) -> Result<(), UpdateError> {
         let client = self.client()?;
         let key = self.0.config.key.ok_or(UpdateError::Signature)?;
         let manifest = release.manifest(&client).await?;
@@ -324,17 +351,26 @@ impl Updater {
             let Status::Downloading(a, _) = &state.status else {
                 return Ok(());
             };
-            state.status = Status::Installing(a.clone());
+            state.status = Status::Preparing(a.clone());
         }
         self.changed();
         let (dir, name) = (self.0.config.dir.clone(), release.package_name());
         let version = release.version.to_string();
-        let this = self.clone();
+        let (this, cancelled) = (self.clone(), cancelled.clone());
         tokio::task::spawn_blocking(move || {
+            let _files = lock(&this.0.files);
+            let permit = Permit {
+                updater: &this,
+                cancelled: &cancelled,
+            };
+            permit.go_on()?;
             std::fs::create_dir_all(&dir)?;
             let file = dir.join(name);
-            std::fs::write(&file, package)?;
-            install::install(&file, &dir, &version)?;
+            let installed = std::fs::write(&file, package)
+                .map_err(UpdateError::from)
+                .and_then(|()| install::install(&file, &dir, &version, &permit));
+            let _ = std::fs::remove_file(&file);
+            installed?;
             (this.0.config.installed)();
             Ok(())
         })
@@ -374,6 +410,36 @@ impl Updater {
         if let Some(f) = lock(&self.0.on_change).as_ref() {
             f();
         }
+    }
+}
+
+/// Asked by the installation between its steps.
+pub(crate) struct Permit<'a> {
+    updater: &'a Updater,
+    cancelled: &'a AtomicBool,
+}
+
+impl Permit<'_> {
+    /// An error once the user has cancelled.
+    pub fn go_on(&self) -> Result<(), UpdateError> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(UpdateError::Cancelled);
+        }
+        Ok(())
+    }
+
+    /// Asked right before the app is replaced; from here on it cannot be cancelled.
+    pub fn replace(&self) -> Result<(), UpdateError> {
+        {
+            let mut state = self.updater.state();
+            // Under the lock, so `cancel` comes either before this or too late.
+            self.go_on()?;
+            if let Status::Preparing(a) = &state.status {
+                state.status = Status::Installing(a.clone());
+            }
+        }
+        self.updater.changed();
+        Ok(())
     }
 }
 
@@ -462,9 +528,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn installation_is_not_cancelled() {
-        let u = updater(Status::Installing(available(true)));
+    async fn cancelled_until_the_app_is_replaced() {
+        let u = updater(Status::Preparing(available(true)));
+        let cancelled = u.state().cancelled.clone();
+        let permit = Permit {
+            updater: &u,
+            cancelled: &cancelled,
+        };
+        assert!(permit.go_on().is_ok());
+        u.cancel();
+        assert_eq!(u.status(), Status::Available(available(true)));
+        assert!(permit.go_on().is_err());
+
+        // The next update is not touched by what is left of the cancelled one.
+        u.state().status = Status::Preparing(available(true));
+        u.state().cancelled = Arc::default();
+        assert!(permit.replace().is_err());
+        assert_eq!(u.status(), Status::Preparing(available(true)));
+    }
+
+    #[tokio::test]
+    async fn replacing_the_app_is_not_cancelled() {
+        let u = updater(Status::Preparing(available(true)));
+        let cancelled = u.state().cancelled.clone();
+        let permit = Permit {
+            updater: &u,
+            cancelled: &cancelled,
+        };
+        permit.replace().unwrap();
         u.cancel();
         assert_eq!(u.status(), Status::Installing(available(true)));
+        assert!(permit.go_on().is_ok());
     }
 }

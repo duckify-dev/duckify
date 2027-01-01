@@ -93,6 +93,7 @@ impl UpdateHook for Updates {
             Status::CheckFailed => U::CheckFailed,
             Status::Available(a) => U::Available(new_version(a)),
             Status::Downloading(a, percent) => U::Downloading(new_version(a), percent),
+            Status::Preparing(a) => U::Preparing(new_version(a)),
             Status::Installing(a) => U::Installing(new_version(a)),
             Status::Installed => U::Installed,
             Status::Failed(a) => U::Failed(new_version(a)),
