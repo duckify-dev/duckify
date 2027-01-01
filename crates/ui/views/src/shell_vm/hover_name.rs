@@ -5,7 +5,7 @@ use super::*;
 use crate::vm::NavSection;
 
 /// How long the pointer stays on a button before its name shows.
-const NAME_WAIT: Duration = Duration::from_millis(1500);
+const NAME_WAIT: Duration = Duration::from_secs(1);
 
 /// What can show its name while the pointer is over it.
 #[derive(Clone, Debug, PartialEq, Eq)]
