@@ -7,7 +7,7 @@
 
 use super::disk::{now_ms, Disk};
 use crate::bus::EventBus;
-use crate::store::{Action, AppState, Played, PlayedList, SessionStatus};
+use crate::store::{Action, AppState, OpenPage, Played, PlayedList, SessionStatus};
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, HeardTrack, KeyValueStore, PlayHistory, PlayedFrom, PlaylistReader,
 };
@@ -258,6 +258,7 @@ where
                 self.learn(list.iter());
             }
             Action::HomeShelves(shelves) => self.learn(shelves.iter()),
+            Action::Reload(OpenPage::Home) => self.ask(),
             Action::PlaylistDeleted(id) => self.change(|s| {
                 let gone = PlayedFrom::Playlist(id);
                 s.entries.retain(|e| e.from != gone);

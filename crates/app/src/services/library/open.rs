@@ -7,7 +7,7 @@ use super::paging::{
     fetch_pages, After, Cursor, Header, PageCtx, PageFetch, Rest, LOAD_MORE_BACKOFF, QUIET_TRIES,
 };
 use super::{check_liked, LibraryService, PAGE};
-use crate::store::{Action, ListSource};
+use crate::store::{Action, CachedList, ListSource};
 use duckify_domain::ports::{AlbumReader, PlaylistReader, PlaylistWriter, SavedTracks};
 use duckify_domain::{AlbumId, CatalogError, Page, PageReq, PlaylistId, Track};
 use std::future::Future;
@@ -15,11 +15,21 @@ use std::pin::Pin;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
+/// Why a list opens.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Opening {
+    /// The user came to it: a copy that is new enough will do.
+    Visit,
+    /// It is on screen and the user wants it as it is on the server now.
+    Reload,
+}
+
 /// How to tell whether a cached list changed on the server.
 enum Probe {
     /// Version known without a request (playlist `snapshot_id` from the playlist list).
     Known(Option<String>),
-    /// One small request returns the current version (liked songs: first page of one).
+    /// One small request returns the current version (liked songs: first page of one;
+    /// a playlist that is loaded again: its `snapshot_id`).
     Remote(Pin<Box<dyn Future<Output = Option<String>> + Send>>),
 }
 
@@ -33,7 +43,7 @@ impl<C> LibraryService<C>
 where
     C: PlaylistReader + PlaylistWriter + SavedTracks + AlbumReader + 'static,
 {
-    pub(super) fn open_playlist(&mut self, id: PlaylistId) {
+    pub(super) fn open_playlist(&mut self, id: PlaylistId, how: Opening) {
         if let Some(m) = self.moving.get_mut(&id) {
             // What loads now may still be the order before the moves.
             m.reload = true;
@@ -41,6 +51,7 @@ where
         let (c, c2) = (self.catalog.clone(), self.catalog.clone());
         let (pid, tid) = (id.clone(), id.clone());
         let name = self.playlist_names.get(&id).cloned();
+        let in_library = name.is_some();
         // Plejliste iz biblioteke već imaju ime; ostale traže još jedan zahtev.
         let title = name.is_none().then_some(async move {
             c2.playlist(&tid).await.ok().map(|p| Header {
@@ -48,15 +59,24 @@ where
                 album: None,
             })
         });
-        let probe = Probe::Known(self.snapshots.get(&id).cloned());
-        self.open(ListSource::Playlist(id), name, title, probe, move |p| {
+        let probe = match how {
+            Opening::Visit => Probe::Known(self.snapshots.get(&id).cloned()),
+            Opening::Reload if in_library => {
+                let (c, id) = (self.catalog.clone(), id.clone());
+                Probe::Remote(Box::pin(async move { c.snapshot(&id).await.ok()? }))
+            }
+            // Its name may be new even if the songs are not.
+            Opening::Reload => Probe::Known(None),
+        };
+        let source = ListSource::Playlist(id);
+        self.open(source, how, name, title, probe, move |p| {
             let c = c.clone();
             let id = pid.clone();
             async move { PlaylistReader::tracks(&*c, &id, p).await }
         });
     }
 
-    pub(super) fn open_album(&mut self, id: AlbumId) {
+    pub(super) fn open_album(&mut self, id: AlbumId, how: Opening) {
         let source = ListSource::Album(id.clone());
         // One request brings the album and its first tracks: the header and
         // the first page share it. Later pages only need the album's name.
@@ -76,7 +96,7 @@ where
         // once more.
         let probe = Probe::Known((!id.is_show()).then(|| "album-2".into()));
         let c = self.catalog.clone();
-        self.open(source, None, Some(title), probe, move |p| {
+        self.open(source, how, None, Some(title), probe, move |p| {
             let (c, d) = (c.clone(), details.clone());
             let (id, known) = (id.clone(), known.clone());
             async move {
@@ -95,11 +115,12 @@ where
         });
     }
 
-    pub(super) fn open_saved(&mut self) {
+    pub(super) fn open_saved(&mut self, how: Opening) {
         let c = self.catalog.clone();
         let probe = Probe::Remote(Box::pin(probe_saved(self.catalog.clone())));
         self.open(
             ListSource::Saved,
+            how,
             None,
             None::<std::future::Ready<Option<Header>>>,
             probe,
@@ -111,13 +132,14 @@ where
     }
 
     /// These come whole, not in pages.
-    pub(super) fn open_mix(&mut self, id: PlaylistId) {
+    pub(super) fn open_mix(&mut self, id: PlaylistId, how: Opening) {
         let Some(personal) = self.personal.clone() else {
             return;
         };
         let name = self.mix_name(&id).cloned();
         self.open(
             ListSource::Playlist(id.clone()),
+            how,
             name,
             None::<std::future::Ready<Option<Header>>>,
             Probe::Known(None),
@@ -170,6 +192,7 @@ where
     fn open<F, Fut, T>(
         &mut self,
         source: ListSource,
+        how: Opening,
         title: Option<String>,
         fetch_title: Option<T>,
         probe: Probe,
@@ -183,15 +206,29 @@ where
             t.abort();
         }
         let fetch: PageFetch = Arc::new(move |p| Box::pin(fetch(p)));
+        let reload = how == Opening::Reload;
         let mut cached = self.cache.get(&source);
+        if reload {
+            // The list on screen may have changes that its saved copy does not.
+            self.edit_cursor(&source, |c| {
+                if !c.tracks.is_empty() {
+                    let version = c.version.clone().filter(|_| !c.stale);
+                    cached = Some(CachedList {
+                        version,
+                        ..c.to_cache(false)
+                    });
+                }
+            });
+        }
         // Sveža keširana lista se ne preuzima ponovo.
-        let mut refresh = !cached.as_ref().is_some_and(is_fresh);
+        let mut refresh = reload || !cached.as_ref().is_some_and(is_fresh);
         // Older cache with the same server version is still valid: no refetch.
         let mut known_version = None;
         let mut remote = None;
         match probe {
             Probe::Known(v) => {
                 if refresh
+                    && !reload
                     && v.is_some()
                     && cached.as_ref().and_then(|c| c.version.as_ref()) == v.as_ref()
                 {
@@ -227,6 +264,7 @@ where
                 fails: 0,
                 version: known_version.clone(),
                 stale: false,
+                wanted: reload,
                 fetch: fetch.clone(),
             },
         };

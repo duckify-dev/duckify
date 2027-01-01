@@ -302,6 +302,7 @@ where
             suggests: self.recommendations.is_some(),
             clear_api_cache: self.clear_api_cache,
             mute_volume: Arc::default(),
+            reloaded: Arc::default(),
         };
         Ok(App {
             handle,

@@ -6,7 +6,7 @@
 
 use crate::ui::{
     in_main_window, FocusSearch, GoBack, GoForward, NextTrack, OpenSaved, OpenSettings,
-    PreviousTrack, Quit, ToggleMiniPlayer, REPOSITORY,
+    PreviousTrack, Quit, ReloadPage, ToggleMiniPlayer, REPOSITORY,
 };
 use crate::vm::Route;
 use crate::Hooks;
@@ -131,6 +131,7 @@ fn menus(updates: bool) -> Vec<Menu> {
         Menu::new(t("menubar.view")).items([
             MenuItem::action(t("menubar.back"), GoBack),
             MenuItem::action(t("menubar.forward"), GoForward),
+            MenuItem::action(t("menubar.reload"), ReloadPage),
             MenuItem::separator(),
             MenuItem::action(t("menubar.liked_songs"), OpenSaved),
         ]),

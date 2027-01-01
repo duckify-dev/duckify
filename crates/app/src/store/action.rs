@@ -2,7 +2,8 @@
 
 use super::state::{
     Access, AddQuestion, ArtistPage, CachedList, EpisodeProgress, HomeShelves, KeptPage, KeyCheck,
-    LinkProblem, ListSource, Loadable, Played, RecentSearch, SearchFailure, SessionStatus, Sleep,
+    LinkProblem, ListSource, Loadable, OpenPage, Played, RecentSearch, SearchFailure,
+    SessionStatus, Sleep,
 };
 use duckify_domain::ports::{ApiKey, Permission};
 use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track, TrackId};
@@ -162,4 +163,7 @@ pub enum Action {
     DismissNotice(u64),
     /// No window is open: what the closed screens showed is let go, except this page.
     ScreensClosed(Option<KeptPage>),
+    /// The user wants this page and the playlists read from Spotify again, however new
+    /// they are. Each service reads its part; what is on screen stays until then.
+    Reload(OpenPage),
 }

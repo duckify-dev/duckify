@@ -21,7 +21,9 @@ pub use cache::ListCache;
 
 use super::support::failed;
 use crate::bus::EventBus;
-use crate::store::{Access, Action, CachedPlaylists, ListSource, PlayedList, SessionStatus};
+use crate::store::{
+    Access, Action, CachedPlaylists, ListSource, OpenPage, PlayedList, SessionStatus,
+};
 use changes::{Changing, Moving, Restoring};
 use duckify_domain::ports::{
     AlbumReader, Permission, PersonalPlaylists, PlaylistReader, PlaylistWriter, SavedTracks,
@@ -32,6 +34,7 @@ use duckify_domain::{
 };
 use duckify_player::PlayerEvent;
 use edits::{Edit, Editor, NewCover};
+use open::Opening;
 use paging::{Cursor, Rest};
 use std::collections::HashMap;
 use std::future::Future;
@@ -143,6 +146,8 @@ pub struct LibraryService<C> {
     playlists_task: Option<JoinHandle<()>>,
     /// Asked for again during the load: repeat it if this one fails.
     playlists_retry: bool,
+    /// The user asked for this load, so they are told if it fails.
+    playlists_wanted: bool,
     /// The playlist list on screen, with changes made here; also saved on disk.
     playlists: Option<CachedPlaylists>,
     /// When to repeat a failed refresh of the list on screen.
@@ -195,6 +200,7 @@ where
             playlists_at: None,
             playlists_task: None,
             playlists_retry: false,
+            playlists_wanted: false,
             playlists: None,
             playlists_again: None,
             account: None,
@@ -256,6 +262,7 @@ where
                     Ok(Action::Player(PlayerEvent::Elsewhere(e))) => {
                         self.follow_elsewhere(e.map(|e| e.track));
                     }
+                    Ok(Action::Reload(page)) => self.reload(page),
                     Ok(Action::HomeShelves(shelves)) => self.mixes = names(shelves.iter()),
                     Ok(Action::PlaylistCover { id, images }) => self.cover_changed(&id, &images),
                     Ok(Action::Access(Permission::Covers, Access::Allowed)) => {
@@ -377,10 +384,37 @@ where
         }));
     }
 
+    /// Reads the playlists and the open list again, however new they are.
+    fn reload(&mut self, page: OpenPage) {
+        self.playlists_at = None;
+        self.playlists_wanted = true;
+        self.load_playlists();
+        if let OpenPage::List(source) = page {
+            self.open_list(source, Opening::Reload);
+        }
+    }
+
+    fn open_list(&mut self, source: ListSource, how: Opening) {
+        match source {
+            ListSource::Playlist(id) if self.personal.is_some() && self.mix_name(&id).is_some() => {
+                self.open_mix(id, how);
+            }
+            ListSource::Playlist(id) => self.open_playlist(id, how),
+            ListSource::Album(id) => self.open_album(id, how),
+            ListSource::Saved => self.open_saved(how),
+        }
+    }
+
     fn playlists_loaded(&mut self, result: Result<Vec<Playlist>, CatalogError>) {
         if self.playlists_task.take().is_none() {
             // Prekinuto odjavom, a odgovor je već bio na putu.
             return;
+        }
+        let again = result.is_err() && self.playlists_retry;
+        let wanted = !again && std::mem::take(&mut self.playlists_wanted);
+        // Without a list on screen the store tells about the error.
+        if let (Err(e), true, true) = (&result, wanted, self.playlists.is_some()) {
+            self.bus.publish(failed("notice.action_reload", e));
         }
         match result {
             Ok(list) => {
@@ -397,7 +431,7 @@ where
                 self.cache.put_playlists(&saved);
                 self.playlists = Some(saved);
             }
-            Err(_) if self.playlists_retry => self.load_playlists(),
+            Err(_) if again => self.load_playlists(),
             // The list on screen is from an earlier load: refresh it once Spotify allows.
             Err(e) if self.playlists.is_some() => {
                 let wait = match e {
@@ -414,14 +448,11 @@ where
     fn handle(&mut self, req: LibraryRequest) {
         match req {
             LibraryRequest::LoadPlaylists => self.load_playlists(),
-            LibraryRequest::OpenPlaylist(id)
-                if self.personal.is_some() && self.mix_name(&id).is_some() =>
-            {
-                self.open_mix(id);
+            LibraryRequest::OpenPlaylist(id) => {
+                self.open_list(ListSource::Playlist(id), Opening::Visit);
             }
-            LibraryRequest::OpenPlaylist(id) => self.open_playlist(id),
-            LibraryRequest::OpenAlbum(id) => self.open_album(id),
-            LibraryRequest::OpenSaved => self.open_saved(),
+            LibraryRequest::OpenAlbum(id) => self.open_list(ListSource::Album(id), Opening::Visit),
+            LibraryRequest::OpenSaved => self.open_list(ListSource::Saved, Opening::Visit),
             LibraryRequest::LoadMore(source) => self.load_more(source, Rest::OnScroll),
             LibraryRequest::LoadWhole(source) => self.load_more(source, Rest::Wanted),
             LibraryRequest::LoadQuietly(source) => self.load_more(source, Rest::Quiet),
