@@ -68,7 +68,7 @@ fn appimage_of(exe: &Path) -> Option<PathBuf> {
 }
 
 /// A program that another AppImage started, a terminal for example, has its variables too.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn packed(exe: &Path, unpacked: &Path, appimage: &Path) -> Option<PathBuf> {
     let own = unpacked.is_absolute() && appimage.is_absolute() && exe.starts_with(unpacked);
     own.then(|| appimage.to_owned())
@@ -236,6 +236,7 @@ mod tests {
         assert_eq!(app("/Users/n/duckify/target/debug/duckify"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_only_the_appimage_it_runs_from() {
         let of = |exe: &str| {
