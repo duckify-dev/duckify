@@ -12,6 +12,8 @@
 //! ni koliko dugo (to radi pozivalac preko `ttl`). Ne prati promene fajla na disku.
 
 mod config;
+#[cfg(target_os = "linux")]
+mod keyring_linux;
 mod kv;
 pub mod paths;
 mod secrets;

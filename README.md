@@ -40,7 +40,7 @@ The Linux version is an alpha. There are two packages, each for Intel/AMD (x64) 
 - **`.deb`** for Ubuntu 22.04, Debian 12, Linux Mint 21 and newer: `sudo apt install ./Duckify-*.deb`. Duckify tells you about a new version, and you install it the same way.
 - **`.AppImage`** for other distributions: one file that you allow to run as a program and open. It updates itself.
 
-Sound goes through PipeWire or PulseAudio. With Spotify Soloist, choosing the output in Duckify needs PipeWire. Duckify draws with Vulkan, or with OpenGL where there is no Vulkan. In a virtual machine it draws without the graphics card, unless you start it with `LIBGL_ALWAYS_SOFTWARE=0`. So that you stay logged in, it needs a keyring, such as GNOME Keyring or KWallet.
+Sound goes through PipeWire or PulseAudio. With Spotify Soloist, choosing the output in Duckify needs PipeWire. Duckify draws with Vulkan, or with OpenGL where there is no Vulkan. In a virtual machine it draws without the graphics card, unless you start it with `LIBGL_ALWAYS_SOFTWARE=0`. So that you stay logged in, it needs a keyring, such as GNOME Keyring or KWallet. If the computer has no keyring yet, the system asks you for a password for a new one after the first login.
 
 ## Your own Spotify API key
 

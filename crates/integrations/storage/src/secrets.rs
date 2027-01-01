@@ -175,6 +175,8 @@ impl KeyringSecretStore {
             Ok(()) | Err(keyring::Error::NoEntry) => {}
             Err(e) => tracing::warn!(error = %e, "old keychain item not deleted, updating it"),
         }
+        #[cfg(target_os = "linux")]
+        crate::keyring_linux::ensure()?;
         entry.set_password(&json).map_err(map_keyring_err)
     }
 }
