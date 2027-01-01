@@ -18,6 +18,7 @@ mod glass_bar;
 mod greeting;
 pub mod home;
 mod home_layout;
+mod hover_name;
 pub mod links;
 pub mod listenbrainz;
 pub mod lyrics;

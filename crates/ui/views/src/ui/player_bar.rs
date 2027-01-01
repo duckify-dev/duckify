@@ -1,8 +1,8 @@
 //! Donja traka (jedan red, providna, lebdi iznad sadržaja). Kontrole su u sredini, levo i desno
 //! su jednako široki, a napredak ima ograničenu širinu.
 
-use super::{links, mini_player};
-use crate::shell_vm::ShellVm;
+use super::{hover_name, links, mini_player};
+use crate::shell_vm::{Named, ShellVm};
 use crate::vm::NowPlayingVm;
 use duckify_app::{AppHandle, RepeatMode, ShuffleMode};
 use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider, SPOTIFY_ICON_PATH};
@@ -66,6 +66,18 @@ fn quality_badge(q: String, t: &Theme) -> Div {
         .child(q)
 }
 
+/// The badge that shows above an icon while the pointer is over it.
+fn hover_badge(text: String, t: &Theme) -> Div {
+    let c = t.colors;
+    quality_badge(text, t).bg(c.bar).shadow(vec![BoxShadow {
+        color: c.bar_shadow,
+        offset: point(px(0.), px(2.)),
+        blur_radius: px(8.),
+        spread_radius: px(0.),
+        inset: false,
+    }])
+}
+
 /// How far above the bottom of an icon its badge is. On glass it has to stay in the bar,
 /// because the window of the controls ends there.
 fn badge_above(icon: Pixels, gap: Pixels, surface: Surface, t: &Theme) -> Pixels {
@@ -78,10 +90,17 @@ fn badge_above(icon: Pixels, gap: Pixels, surface: Surface, t: &Theme) -> Pixels
 }
 
 /// U uskom prozoru: mala ikonica, a kvalitet iskače iznad nje na prelaz mišem.
-fn quality_icon(q: String, surface: Surface, t: &Theme) -> Div {
-    let (c, m) = (t.colors, t.metrics.clone());
+fn quality_icon(
+    q: String,
+    surface: Surface,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+    cx: &App,
+) -> Stateful<Div> {
+    let m = t.metrics.clone();
     let group = "bar-quality";
-    div()
+    let icon = div()
+        .id(group)
         .group(group)
         .relative()
         .flex_none()
@@ -102,14 +121,11 @@ fn quality_icon(q: String, surface: Surface, t: &Theme) -> Div {
                 .right_0()
                 .invisible()
                 .group_hover(group, |s| s.visible())
-                .child(quality_badge(q, t).bg(c.bar).shadow(vec![BoxShadow {
-                    color: c.bar_shadow,
-                    offset: point(px(0.), px(2.)),
-                    blur_radius: px(8.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])),
-        )
+                .children(hover_name::shown(&Named::Quality, shell, cx, || {
+                    hover_badge(q, t)
+                })),
+        );
+    hover_name::watch(icon, Named::Quality, shell)
 }
 
 /// Spotify guidelines: the icon is at least 21 px, with clear space of half its height.
@@ -117,14 +133,15 @@ const SPOTIFY_ICON_SIZE: f32 = 21.;
 
 /// Content attribution: the official Spotify icon, monochrome (white on dark,
 /// black on light), with a "Spotify" tooltip on hover.
-fn spotify_mark(surface: Surface, t: &Theme) -> Div {
-    let (c, m) = (t.colors, t.metrics.clone());
+fn spotify_mark(surface: Surface, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Stateful<Div> {
+    let m = t.metrics.clone();
     let group = "bar-spotify";
     let color = match t.appearance {
         Appearance::Dark | Appearance::Black => Hsla::white(),
         Appearance::Light => Hsla::black(),
     };
-    div()
+    let icon = div()
+        .id(group)
         .group(group)
         .relative()
         .flex_none()
@@ -146,18 +163,11 @@ fn spotify_mark(surface: Surface, t: &Theme) -> Div {
                 .right_0()
                 .invisible()
                 .group_hover(group, |s| s.visible())
-                .child(
-                    quality_badge("Spotify".into(), t)
-                        .bg(c.bar)
-                        .shadow(vec![BoxShadow {
-                            color: c.bar_shadow,
-                            offset: point(px(0.), px(2.)),
-                            blur_radius: px(8.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }]),
-                ),
-        )
+                .children(hover_name::shown(&Named::Spotify, shell, cx, || {
+                    hover_badge("Spotify".into(), t)
+                })),
+        );
+    hover_name::watch(icon, Named::Spotify, shell)
 }
 
 /// Devices button next to the volume: opens the devices panel on the right.
@@ -325,6 +335,7 @@ pub fn of_shell(
         }),
         vm.lyrics_visible(),
         vm.volume_openness(),
+        cx,
     )
 }
 
@@ -342,6 +353,7 @@ fn render(
     playing_on: Option<String>,
     lyrics_open: bool,
     volume_open: f32,
+    cx: &App,
 ) -> impl IntoElement {
     // Oznaka kvaliteta staje desno tek kad ima mesta pored centra (koji je
     // ograničen na `bar_center_max_width`); u uskom prozoru ostaje samo ikonica.
@@ -644,12 +656,12 @@ fn render(
                     .on_click(move |_, cx| s3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
         })
-        .when(has_track, |d| d.child(spotify_mark(surface, t)))
+        .when(has_track, |d| d.child(spotify_mark(surface, shell, t, cx)))
         .when_some(vm.quality.clone().filter(|_| layout.quality), |d, q| {
             if show_quality {
                 d.child(quality_badge(q, t).mr(m.space_3))
             } else {
-                d.child(quality_icon(q, surface, t).mr(m.space_2))
+                d.child(quality_icon(q, surface, shell, t, cx).mr(m.space_2))
             }
         })
         .when(layout.lyrics && !vm.is_episode(), |d| {

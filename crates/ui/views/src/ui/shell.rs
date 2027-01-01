@@ -1284,6 +1284,9 @@ impl Render for Shell {
                 .text_color(c.text)
                 .text_size(m.text_base)
                 .font_family(m.font_family.clone())
+                .capture_any_mouse_down(
+                    cx.listener(|this, _, _, cx| this.vm.update(cx, |s, cx| s.cancel_name(cx))),
+                )
                 // The sidebar is narrow, so a pin may be let go next to it.
                 .on_drop(cx.listener(|this, _: &sidebar::PinDragMark, _, cx| {
                     this.vm.update(cx, |s, cx| s.drop_pin(cx))

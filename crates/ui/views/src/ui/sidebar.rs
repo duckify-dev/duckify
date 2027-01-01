@@ -1,7 +1,8 @@
 //! Thin icon rail on the left: Home, Liked Songs and the library on top, the pinned
 //! playlists under them, Settings at the bottom.
 
-use crate::shell_vm::{MenuKind, ShellVm};
+use super::hover_name;
+use crate::shell_vm::{MenuKind, Named, ShellVm};
 use crate::vm::{NavSection, PlaylistEntry, Route, SidebarVm};
 use duckify_components::{
     drag_hover, drags_window, Cover, DragPreview, DragScroll, DropSlot, Icon, IconName,
@@ -64,7 +65,7 @@ fn name_label(name: String, t: &Theme) -> Div {
 /// bar. The bar begins right next to the button and lies over the main window, where the
 /// name would be drawn under it. It is as high as the button here too.
 #[cfg(target_os = "macos")]
-pub(super) fn settings_name_on_glass(t: &Theme) -> impl IntoElement {
+pub(super) fn settings_name_on_glass(t: &Theme) -> Div {
     let m = &t.metrics;
     name_label(NavSection::Settings.label(), t)
         .absolute()
@@ -72,15 +73,21 @@ pub(super) fn settings_name_on_glass(t: &Theme) -> impl IntoElement {
         .bottom(m.space_4 - m.bar_margin_bottom + m.space_2 + (BUTTON - TOOLTIP) / 2.)
 }
 
-/// The name of the rail button it is in, to the right of it while the pointer is over the
-/// button. Drawn later than the rest, so a scrolled list does not cut it off. By then a
+/// The name of the rail button it is in, to the right of it once the pointer has stayed on
+/// the button. Drawn later than the rest, so a scrolled list does not cut it off. By then a
 /// `group_hover` would not find its group any more, so the hover is looked up here.
-/// The button needs a hover style, or nothing is drawn again when the pointer comes.
 /// `below`: height at the bottom of the window that the name stays out of.
-fn tooltip(label: String, below: Pixels, t: &Theme) -> impl IntoElement {
+fn tooltip(
+    item: &Named,
+    label: String,
+    below: Pixels,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+    cx: &App,
+) -> Option<impl IntoElement> {
     let left = BUTTON + t.metrics.space_3;
-    let name = name_label(label, t).into_any_element();
-    canvas(
+    let name = hover_name::shown(item, shell, cx, || name_label(label, t))?;
+    let name = canvas(
         move |button, window, cx| {
             let hitbox = window.insert_hitbox(button, HitboxBehavior::Normal);
             let mut at = button.origin + point(left, (button.size.height - TOOLTIP) / 2.);
@@ -103,9 +110,8 @@ fn tooltip(label: String, below: Pixels, t: &Theme) -> impl IntoElement {
             window.defer_draw(shown, at, 1, None);
         },
         |_, (), _, _| {},
-    )
-    .absolute()
-    .inset_0()
+    );
+    Some(name.absolute().inset_0())
 }
 
 /// One icon button; the label shows as a tooltip to the right on hover.
@@ -115,11 +121,17 @@ fn rail_button(
     on_glass: bool,
     shell: &Entity<ShellVm>,
     t: &Theme,
+    cx: &App,
 ) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
-    let (shell, hovered) = (shell.clone(), shell.clone());
+    let named = Named::Section(section);
+    // Next to the glass bar, which shows the name itself.
+    let name = (!(on_glass && section == NavSection::Settings))
+        .then(|| tooltip(&named, section.label(), Pixels::ZERO, shell, t, cx))
+        .flatten();
+    let open = shell.clone();
     let hover = if selected { c.accent } else { c.card_hover };
-    div()
+    let button = div()
         .id(SharedString::from(format!("rail-btn-{section:?}")))
         .relative()
         .flex()
@@ -136,18 +148,9 @@ fn rail_button(
                 .size(ICON)
                 .color(if selected { c.on_accent } else { c.text_muted }),
         )
-        .map(|d| {
-            // Next to the glass bar, which shows the name itself.
-            if on_glass && section == NavSection::Settings {
-                d.on_hover(move |over, _, cx| {
-                    hovered.update(cx, |s, cx| s.hover_settings(*over, cx))
-                })
-            } else {
-                d.child(tooltip(section.label(), Pixels::ZERO, t))
-            }
-        })
-        .on_click(move |_, _, cx| shell.update(cx, |s, cx| s.navigate(section.route(), cx)))
-        .into_any_element()
+        .children(name)
+        .on_click(move |_, _, cx| open.update(cx, |s, cx| s.navigate(section.route(), cx)));
+    hover_name::watch(button, named, shell).into_any_element()
 }
 
 /// A rounded column holding rail buttons.
@@ -211,13 +214,18 @@ fn pin(
     below: Pixels,
     shell: &Entity<ShellVm>,
     t: &Theme,
+    cx: &App,
 ) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let (open, menu) = (shell.clone(), shell.clone());
     let hover = if p.selected { c.accent } else { c.text_muted };
     let (drag, dragged, radius) = (shell.clone(), p.clone(), m.radius_lg);
     let (id, menu_id) = (p.id.clone(), p.id.clone());
-    div()
+    let named = Named::Pin(p.id.clone());
+    let name = (!quiet)
+        .then(|| tooltip(&named, p.name.clone(), below, shell, t, cx))
+        .flatten();
+    let button = div()
         .id(SharedString::from(format!("rail-pin-btn-{}", p.id)))
         .relative()
         .flex()
@@ -234,7 +242,7 @@ fn pin(
                 .url(p.cover_url.clone())
                 .radius(m.radius_lg - PIN_RING),
         )
-        .when(!quiet, |d| d.child(tooltip(p.name.clone(), below, t)))
+        .children(name)
         .on_click(move |_, _, cx| {
             open.update(cx, |s, cx| s.navigate(Route::Playlist(id.clone()), cx))
         })
@@ -251,8 +259,8 @@ fn pin(
                     .cover_radius(radius)
                     .scaled(1., held_at)
             })
-        })
-        .into_any_element()
+        });
+    hover_name::watch(button, named, shell).into_any_element()
 }
 
 /// The pinned playlists under a button that folds them away. As tall as they need, or as
@@ -270,6 +278,7 @@ fn pins(vm: &SidebarVm, on_glass: bool, shell: &Entity<ShellVm>, t: &Theme, cx: 
     } else {
         (IconName::ChevronUp, "sidebar.hide_pins")
     };
+    let label = duckify_i18n::t(label);
     let button = div()
         .id("rail-fold-btn")
         .relative()
@@ -283,8 +292,9 @@ fn pins(vm: &SidebarVm, on_glass: bool, shell: &Entity<ShellVm>, t: &Theme, cx: 
         .cursor_pointer()
         .hover(move |s| s.bg(c.card_hover))
         .child(Icon::new(icon).size(m.icon_sm).color(c.text_muted))
-        .child(tooltip(duckify_i18n::t(label), below, t))
+        .children(tooltip(&Named::FoldPins, label, below, shell, t, cx))
         .on_click(move |_, _, cx| fold.update(cx, |s, cx| s.toggle_pins(cx)));
+    let button = hover_name::watch(button, Named::FoldPins, shell);
     let shell_vm = shell.read(cx);
     let drag = shell_vm.pin_drag();
     // The name would stick out from under the menu, and get in the way of a drag.
@@ -297,7 +307,7 @@ fn pins(vm: &SidebarVm, on_glass: bool, shell: &Entity<ShellVm>, t: &Theme, cx: 
         if drag.is_some_and(|d| d.id == p.id) {
             return DropSlot::new(Some(BUTTON), Some(BUTTON), m.radius_lg).into_any_element();
         }
-        pin(p, quiet, below, shell, t)
+        pin(p, quiet, below, shell, t, cx)
     });
     let list = div()
         .id("rail-pins")
@@ -355,7 +365,7 @@ pub fn render(
         .partition(|n| n.section != NavSection::Settings);
     let buttons = |v: Vec<&crate::vm::NavEntry>| -> Vec<AnyElement> {
         v.into_iter()
-            .map(|n| rail_button(n.section, n.selected, on_glass, shell, t))
+            .map(|n| rail_button(n.section, n.selected, on_glass, shell, t, cx))
             .collect()
     };
 

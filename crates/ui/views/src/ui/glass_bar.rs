@@ -3,9 +3,10 @@
 
 use super::player_bar::{self, Surface};
 use super::shell::Shell;
-use super::sidebar;
+use super::{hover_name, sidebar};
 use crate::glass::{self, Glass, Placement};
-use crate::shell_vm::ShellVm;
+use crate::shell_vm::{Named, ShellVm};
+use crate::vm::NavSection;
 use duckify_theme::ActiveTheme;
 use gpui::{
     div, prelude::*, App, Context, Entity, FontWeight, Subscription, Window,
@@ -27,7 +28,15 @@ impl Render for GlassBar {
         let m = &t.metrics;
         let width = window.viewport_size().width;
         let (vm, left_settings) = (self.vm.clone(), self.vm.clone());
-        let names_settings = self.vm.read(cx).settings_hovered();
+        let settings = Named::Section(NavSection::Settings);
+        // The button is not there while the lyrics fill the window.
+        let settings_name = (!self.vm.read(cx).lyrics_full())
+            .then(|| {
+                hover_name::shown(&settings, &self.vm, cx, || {
+                    sidebar::settings_name_on_glass(&t)
+                })
+            })
+            .flatten();
         div()
             .size_full()
             .text_color(t.colors.text)
@@ -37,14 +46,15 @@ impl Render for GlassBar {
             // The main window does not hear about this click: it would close its menu and
             // take the focus from a text field.
             .capture_any_mouse_down(move |_, _, cx| {
-                vm.update(cx, |s, cx| s.close_menu(cx));
+                vm.update(cx, |s, cx| {
+                    s.close_menu(cx);
+                    s.cancel_name(cx);
+                });
                 in_main_window(cx, Shell::focus_page);
             })
             // The main window may not hear that the pointer went from its button to here.
-            .when(names_settings, |d| {
-                d.on_mouse_move(move |_, _, cx| {
-                    left_settings.update(cx, |s, cx| s.hover_settings(false, cx))
-                })
+            .on_mouse_move(move |_, _, cx| {
+                left_settings.update(cx, |s, cx| s.hover_name(settings.clone(), false, cx))
             })
             .child(player_bar::of_shell(
                 &self.vm,
@@ -53,9 +63,7 @@ impl Render for GlassBar {
                 &t,
                 cx,
             ))
-            .when(names_settings, |d| {
-                d.child(sidebar::settings_name_on_glass(&t))
-            })
+            .children(settings_name)
     }
 }
 
