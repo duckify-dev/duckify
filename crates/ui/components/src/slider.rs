@@ -11,7 +11,7 @@
 use crate::ValueHandler;
 use duckify_theme::ActiveTheme;
 use gpui::{
-    canvas, div, prelude::*, relative, App, Bounds, DispatchPhase, ElementId, MouseButton,
+    canvas, div, prelude::*, relative, App, Bounds, DispatchPhase, ElementId, Hsla, MouseButton,
     MouseMoveEvent, MouseUpEvent, Pixels, Window,
 };
 use std::cell::Cell;
@@ -32,6 +32,7 @@ pub struct ThinSlider {
     id: ElementId,
     value: f32,
     width: Option<Pixels>,
+    colors: Option<(Hsla, Hsla)>,
     on_change: Option<ValueHandler>,
     on_commit: Option<ValueHandler>,
 }
@@ -73,6 +74,7 @@ impl ThinSlider {
                 0.0
             },
             width: None,
+            colors: None,
             on_change: None,
             on_commit: None,
         }
@@ -81,6 +83,12 @@ impl ThinSlider {
     /// Fiksna širina (bez nje slajder zauzima ostatak reda).
     pub fn width(mut self, w: Pixels) -> Self {
         self.width = Some(w);
+        self
+    }
+
+    /// Colors of the line: all of it, and the filled part. Without them those of the theme.
+    pub fn colors(mut self, line: Hsla, filled: Hsla) -> Self {
+        self.colors = Some((line, filled));
         self
     }
 
@@ -125,6 +133,7 @@ impl RenderOnce for ThinSlider {
             None => el.flex_1().min_w(Pixels::ZERO),
         };
 
+        let (line, filled) = self.colors.unwrap_or((c.fill, c.slider_fill));
         let r = m.thumb_size / 2.;
         // Cela linija (pozadina).
         let track = div()
@@ -133,7 +142,7 @@ impl RenderOnce for ThinSlider {
             .right_0()
             .h(m.track_thickness)
             .rounded(m.track_thickness)
-            .bg(c.fill);
+            .bg(line);
         // Popunjeni deo, u odnosu na celu liniju.
         let fill = div()
             .absolute()
@@ -141,7 +150,7 @@ impl RenderOnce for ThinSlider {
             .right(relative(1.0 - value))
             .h(m.track_thickness)
             .rounded(m.track_thickness)
-            .bg(c.slider_fill);
+            .bg(filled);
         let thumb = div()
             .absolute()
             .left(relative(value))

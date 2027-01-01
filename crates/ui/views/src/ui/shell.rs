@@ -17,8 +17,8 @@ use crate::vm::{
 };
 use duckify_app::{AppHandle, AppState};
 use duckify_components::{
-    drags_window, draws_frame, text_field_key_bindings, window_edges, DragScroll, IconButton,
-    IconName, SelectAll, TextField, TextFieldEvent, WindowCaption, TEXT_FIELD_CONTEXT,
+    begin_frost, drags_window, draws_frame, text_field_key_bindings, window_edges, DragScroll,
+    IconButton, IconName, SelectAll, TextField, TextFieldEvent, WindowCaption, TEXT_FIELD_CONTEXT,
 };
 use duckify_domain::{Track, TrackId};
 use duckify_theme::{ActiveTheme, PlatformChrome, Theme};
@@ -875,6 +875,7 @@ impl Shell {
                 open: vm.dropdown(),
                 api_key: crate::vm::key_line(&vm.state().api_key),
                 cache: crate::hook(cx, |h| h.cache_dir.clone()).map(|dir| (dir, vm.cache_bytes())),
+                liquid_glass: vm.liquid_glass(cx),
                 equalizer: crate::hook(cx, |h| h.equalizer.clone()).is_some(),
                 crossfade: crate::hook(cx, |h| h.crossfade.clone()),
                 engine: crate::hook(cx, |h| h.engine.clone()),
@@ -909,6 +910,11 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frosted = {
+            let vm = self.vm.read(cx);
+            vm.has_song() && (self.has_glass() || vm.liquid_glass(cx) == Some(true))
+        };
+        begin_frost(frosted, window, cx);
         self.sync_rename(window, cx);
         self.sync_proxy_form(cx);
         let opened = {
@@ -1249,8 +1255,21 @@ impl Render for Shell {
             })
             .child(body)
             .child(notices::render(&notices, &app, &t))
+            .when(on_glass, |d| {
+                // The glass of macOS blurs this once more. It gets softer and calmer colors
+                // than those of the page, so that text on it can be read.
+                d.child(
+                    div()
+                        .absolute()
+                        .left(m.bar_margin_x)
+                        .right(m.bar_margin_x)
+                        .bottom(m.bar_margin_bottom)
+                        .h(m.bar_height)
+                        .child(player_bar::frost(gpui::px(3.), &t)),
+                )
+            })
             .when(has_song && !on_glass, |d| {
-                let surface = player_bar::Surface::Painted;
+                let surface = player_bar::Surface::Painted { frosted };
                 d.child(player_bar::of_shell(&self.vm, surface, bar_width, &t, cx))
             });
 

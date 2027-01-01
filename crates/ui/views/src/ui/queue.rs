@@ -5,7 +5,9 @@ use super::{queue_now, section_label};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{QueueEntry, QueueVm};
 use duckify_app::{AppHandle, QueueLocation, QueueSection};
-use duckify_components::{Cover, DragPreview, DragScroll, DropSlot, Icon, IconButton, IconName};
+use duckify_components::{
+    behind, Cover, DragPreview, DragScroll, DropSlot, Icon, IconButton, IconName,
+};
 use duckify_domain::TrackId;
 use duckify_theme::Theme;
 use gpui::{
@@ -206,6 +208,7 @@ pub(super) fn card(t: &Theme) -> Div {
         .bg(c.card)
         .border(t.panel_border())
         .border_color(c.card_border)
+        .child(behind(c.card, m.radius_xl))
 }
 
 /// Width of a row in the list.
@@ -259,7 +262,8 @@ pub fn render(
         .rounded(m.radius_xl)
         .bg(c.card)
         .border(t.panel_border())
-        .border_color(c.card_border);
+        .border_color(c.card_border)
+        .child(behind(c.card, m.radius_xl));
     if !show_now_playing {
         next =
             next.child(

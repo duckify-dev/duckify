@@ -431,6 +431,8 @@ pub fn ui_hooks(
         save_home_layout: Some(Arc::new(settings::save_home_layout)),
         now_playing_small: false,
         save_now_playing_small: Some(Arc::new(settings::save_now_playing_small)),
+        liquid_glass: false,
+        save_liquid_glass: Some(Arc::new(settings::save_liquid_glass)),
         covers: store.map(|(s, ready)| {
             let lookup = move |url: &str| s.local(url);
             (duckify_views::Covers(Arc::new(lookup)), ready)

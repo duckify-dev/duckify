@@ -24,16 +24,23 @@ fn slider_from_volume(volume: f32) -> f32 {
 /// What the bar is drawn on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Surface {
-    /// Its own background, at the bottom of the content.
-    Painted,
+    /// Its own background, at the bottom of the content. `frosted`: on glass that shows
+    /// what is behind it, blurred.
+    Painted { frosted: bool },
     /// Liquid Glass of macOS, in a window that is exactly as large as the bar.
     #[cfg(target_os = "macos")]
     Glass,
 }
 
 impl Surface {
+    /// The bar has a window of its own.
     fn is_glass(self) -> bool {
-        !matches!(self, Self::Painted)
+        !matches!(self, Self::Painted { .. })
+    }
+
+    /// Covers show through the bar, so what is on it needs stronger colors.
+    fn shows_through(self) -> bool {
+        !matches!(self, Self::Painted { frosted: false })
     }
 }
 
@@ -83,7 +90,11 @@ fn quality_icon(q: String, surface: Surface, t: &Theme) -> Div {
         .justify_center()
         .size(m.bar_button)
         .rounded(m.control_radius(m.bar_button))
-        .child(Icon::new(IconName::Quality).size(m.icon_md))
+        .child(
+            Icon::new(IconName::Quality)
+                .size(m.icon_md)
+                .color(c.text_muted),
+        )
         .child(
             div()
                 .absolute()
@@ -152,12 +163,13 @@ fn spotify_mark(surface: Surface, t: &Theme) -> Div {
 /// Devices button next to the volume: opens the devices panel on the right.
 /// `active`: the panel is open or another device plays.
 fn devices_button(shell: &Entity<ShellVm>, active: bool, t: &Theme) -> impl IntoElement {
-    let m = t.metrics.clone();
+    let (c, m) = (t.colors, t.metrics.clone());
     let toggle = shell.clone();
     div().flex_none().child(
         IconButton::new("bar-devices", IconName::Devices)
             .size(m.bar_button)
             .icon_size(m.bar_icon)
+            .color(c.text_muted)
             .pressed(active)
             .on_click(move |_, cx| toggle.update(cx, |s, cx| s.toggle_devices(cx))),
     )
@@ -334,6 +346,14 @@ fn render(
     // Oznaka kvaliteta staje desno tek kad ima mesta pored centra (koji je
     // ograničen na `bar_center_max_width`); u uskom prozoru ostaje samo ikonica.
     let show_quality = width >= px(QUALITY_MIN_BAR_WIDTH);
+    let mut t = t.clone();
+    if surface.shows_through() {
+        let c = &mut t.colors;
+        c.text_muted = c.text.opacity(0.84);
+        c.fill = c.text.opacity(0.4);
+        c.slider_fill = c.text;
+    }
+    let t = &t;
     let (c, m) = (t.colors, t.metrics.clone());
     let f = |p: Pixels| f32::from(p);
 
@@ -438,6 +458,7 @@ fn render(
                     )
                     .size(m.bar_button - px(2.))
                     .icon_size(m.bar_icon)
+                    .color(c.text_muted)
                     .pressed(vm.liked)
                     .on_click(move |_, cx| shell.update(cx, |s, cx| s.toggle_like(id.clone(), cx))),
                 ),
@@ -456,6 +477,7 @@ fn render(
     )
     .size(m.bar_button)
     .icon_size(m.bar_icon)
+    .color(c.text_muted)
     .pressed(vm.shuffle.is_on())
     .on_click(move |_, _| a.cycle_shuffle());
     let a = app.clone();
@@ -494,16 +516,19 @@ fn render(
     )
     .size(m.bar_button)
     .icon_size(m.bar_icon)
+    .color(c.text_muted)
     .pressed(vm.repeat != RepeatMode::Off)
     .on_click(move |_, _| a.cycle_repeat());
 
     let a = app.clone();
     let seek_vm = vm.clone();
-    let progress = ThinSlider::new("bar-progress", vm.progress).on_commit(move |f, _, _| {
-        if let Some(pos) = seek_vm.seek_target(f) {
-            a.seek(pos);
-        }
-    });
+    let progress = ThinSlider::new("bar-progress", vm.progress)
+        .colors(c.fill, c.slider_fill)
+        .on_commit(move |f, _, _| {
+            if let Some(pos) = seek_vm.seek_target(f) {
+                a.seek(pos);
+            }
+        });
     let time = |s: String| {
         div()
             .flex_none()
@@ -554,7 +579,8 @@ fn render(
             } else {
                 IconName::Volume
             })
-            .size(m.icon_md),
+            .size(m.icon_md)
+            .color(c.text_muted),
         );
     // Jačina je ikonica; pod mišem se klizač animirano otvara i ostaje otvoren
     // dok se vuče.
@@ -590,6 +616,7 @@ fn render(
                         div().flex_none().pl(m.space_2).child(
                             ThinSlider::new("bar-volume", slider_from_volume(vm.volume))
                                 .width(m.bar_volume_width)
+                                .colors(c.fill, c.slider_fill)
                                 .on_change(move |v, _, _| a.set_volume(volume_from_slider(v))),
                         ),
                     ),
@@ -612,6 +639,7 @@ fn render(
                 IconButton::new("bar-queue", IconName::Queue)
                     .size(m.bar_button)
                     .icon_size(m.bar_icon)
+                    .color(c.text_muted)
                     .pressed(queue_open)
                     .on_click(move |_, cx| s3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
@@ -630,6 +658,7 @@ fn render(
                 IconButton::new("bar-lyrics", IconName::Lyrics)
                     .size(m.bar_button)
                     .icon_size(m.bar_icon)
+                    .color(c.text_muted)
                     .pressed(lyrics_open)
                     .on_click(move |_, cx| s.update(cx, |s, cx| s.toggle_lyrics(cx))),
             )
@@ -643,8 +672,9 @@ fn render(
                 IconButton::new("bar-mini-player", IconName::MiniPlayer)
                     .size(m.bar_button)
                     .icon_size(m.bar_icon)
+                    .color(c.text_muted)
                     .on_click(move |window, cx| match surface {
-                        Surface::Painted => mini_player::open(&s, window, cx),
+                        Surface::Painted { .. } => mini_player::open(&s, window, cx),
                         // `window` is only that of the controls.
                         #[cfg(target_os = "macos")]
                         Surface::Glass => {
@@ -671,7 +701,7 @@ fn render(
         // Klikovi kroz traku ne idu na sadržaj ispod nje.
         .occlude()
         .map(|d| match surface {
-            Surface::Painted => painted(d, t),
+            Surface::Painted { frosted } => painted(d, frosted, t),
             #[cfg(target_os = "macos")]
             Surface::Glass => d,
         })
@@ -681,19 +711,23 @@ fn render(
 }
 
 /// Place and look of the bar without glass.
-fn painted(bar: Stateful<Div>, t: &Theme) -> Stateful<Div> {
+fn painted(bar: Stateful<Div>, frosted: bool, t: &Theme) -> Stateful<Div> {
     let (c, m) = (t.colors, t.metrics.clone());
     // On pure black the color of the bar would glow around it.
     let halo = match t.appearance {
         Appearance::Black => c.window_bg,
         Appearance::Dark | Appearance::Light => c.bar,
     };
-    bar.absolute()
+    let bar = bar
+        .absolute()
         .left(m.bar_margin_x)
         .right(m.bar_margin_x)
         .bottom(m.bar_margin_bottom)
-        .rounded(m.radius_xl)
-        .bg(c.bar)
+        .rounded(m.radius_xl);
+    if frosted {
+        return on_frost(bar, t);
+    }
+    bar.bg(c.bar)
         .border(px(0.5))
         .border_color(c.bar_border)
         // GPUI nema zamućenje pozadine, pa „mutno staklo“ glumimo: mekani oreol
@@ -722,6 +756,48 @@ fn painted(bar: Stateful<Div>, t: &Theme) -> Stateful<Div> {
                 inset: true,
             },
         ])
+}
+
+fn on_frost(bar: Stateful<Div>, t: &Theme) -> Stateful<Div> {
+    let c = t.colors;
+    let light = |a| Hsla::white().opacity(a);
+    let (rim, top) = match t.appearance {
+        Appearance::Dark | Appearance::Black => (light(0.16), light(0.3)),
+        Appearance::Light => (c.bar_border, light(0.9)),
+    };
+    // The shadow lifts the glass off the page; the rim catches light from above.
+    bar.shadow(vec![BoxShadow {
+        color: c.bar_shadow,
+        offset: point(px(0.), px(4.)),
+        blur_radius: px(18.),
+        spread_radius: px(0.),
+        inset: false,
+    }])
+    .child(frost(BLUR, t))
+    .child(
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(t.metrics.radius_xl)
+            .border_1()
+            .border_color(rim)
+            .shadow(vec![BoxShadow {
+                color: top,
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(1.),
+                spread_radius: px(0.),
+                inset: true,
+            }]),
+    )
+}
+
+/// Shapes behind the bar can still be recognized, and only their details are gone.
+const BLUR: Pixels = px(6.);
+
+/// What is behind the bar, blurred.
+pub(super) fn frost(blur: Pixels, t: &Theme) -> impl IntoElement {
+    let c = t.colors;
+    duckify_components::frost(c.bar.alpha(1.), c.window_bg, t.metrics.radius_xl, blur)
 }
 
 #[cfg(test)]

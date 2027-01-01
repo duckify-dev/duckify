@@ -16,7 +16,7 @@ use crate::vm::{
 };
 use duckify_app::{AppState, PlayContext};
 use duckify_components::{
-    drag_hover, Cover, DragPreview, DropSlot, HorizontalList, Icon, IconButton, IconName,
+    behind, drag_hover, Cover, DragPreview, DropSlot, HorizontalList, Icon, IconButton, IconName,
     PillButton, PillStyle, TextField,
 };
 use duckify_domain::{ArtistRef, Track, TrackId};
@@ -151,6 +151,7 @@ pub(super) fn section(title: Div, body: impl IntoElement, t: &Theme) -> Div {
         .bg(c.card)
         .border(t.panel_border())
         .border_color(c.card_border)
+        .child(behind(c.card, m.radius_xl))
         .child(title.px(m.space_6))
         .child(body)
 }
@@ -293,6 +294,10 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
                 135.,
                 linear_color_stop(c.accent, 0.),
                 linear_color_stop(c.accent_text, 1.),
+            ))
+            .child(behind(
+                c.accent.blend(c.accent_text.opacity(0.5)),
+                m.radius_inner,
             ))
             .child(
                 Icon::new(IconName::HeartFilled)
@@ -815,6 +820,10 @@ fn saved_tile(selected: bool, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement 
                 135.,
                 linear_color_stop(c.accent, 0.),
                 linear_color_stop(c.accent_text, 1.),
+            ))
+            .child(behind(
+                c.accent.blend(c.accent_text.opacity(0.5)),
+                m.radius_lg,
             ))
             .child(
                 Icon::new(IconName::HeartFilled)

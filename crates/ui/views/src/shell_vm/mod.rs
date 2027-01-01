@@ -14,7 +14,7 @@ mod volume;
 pub(crate) use panels::KeptNowPlayingSmall;
 pub use playlist_edit::{NewCover, PlaylistEditVm};
 pub use settings::Dropdown;
-pub(crate) use settings::KeptHomeLayout;
+pub(crate) use settings::{KeptHomeLayout, KeptLiquidGlass};
 
 use crate::cover_colors::CoverColors;
 use crate::ui::selection::{ListId, Pick, TrackSelection};

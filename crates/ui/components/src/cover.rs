@@ -2,6 +2,7 @@
 //! (on ostaje i ispod slike dok se učitava).
 
 use crate::cover_images::cover_images;
+use crate::frost::behind_cover;
 use duckify_theme::{cover_gradient, ActiveTheme};
 use gpui::{
     div, hsla, img, linear_color_stop, linear_gradient, prelude::*, App, Global, ObjectFit, Pixels,
@@ -62,7 +63,15 @@ impl RenderOnce for Cover {
             .as_ref()
             .zip(cx.try_global::<Covers>())
             .and_then(|(url, covers)| (covers.0)(url));
+        let images = cover_images(cx);
+        let behind = {
+            let (images, path) = (images.clone(), path.clone());
+            behind_cover(from.blend(to.opacity(0.5)), radius, move |cx| {
+                images.read(cx).loaded(&path?.into())
+            })
+        };
         div()
+            .relative()
             .flex_none()
             .size(self.size)
             .rounded(radius)
@@ -75,11 +84,12 @@ impl RenderOnce for Cover {
             .when_some(path, |d, p| {
                 d.child(
                     img(p)
-                        .image_cache(&cover_images(cx))
+                        .image_cache(&images)
                         .size_full()
                         .rounded(radius)
                         .object_fit(ObjectFit::Cover),
                 )
             })
+            .child(behind)
     }
 }
