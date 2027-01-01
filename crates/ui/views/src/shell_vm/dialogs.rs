@@ -1,6 +1,7 @@
 //! The dialogs over the window: login, setup of Soloist, choice of the player, updates.
 
 use super::*;
+use crate::ListenBrainzStatus;
 use duckify_domain::ports::Permission;
 
 impl ShellVm {
@@ -38,7 +39,13 @@ impl ShellVm {
     }
 
     pub fn ask_logout(&mut self, cx: &mut Context<Self>) {
-        self.auth_dialog = Some(AuthDialog::ConfirmLogout);
+        let listenbrainz = crate::hook(cx, |h| h.listenbrainz.clone()).is_some_and(|l| {
+            matches!(
+                l.status(),
+                ListenBrainzStatus::Connected { .. } | ListenBrainzStatus::Expired { .. }
+            )
+        });
+        self.auth_dialog = Some(AuthDialog::ConfirmLogout { listenbrainz });
         cx.notify();
     }
 
@@ -212,9 +219,11 @@ impl ShellVm {
         self.setup.dialog().map(SetupDialogVm::from)
     }
 
-    /// Field for the name in Spotify Connect, while it is being changed.
-    pub fn connect_naming(&self) -> Option<&Entity<TextField>> {
-        self.connect_naming.as_ref().map(|(field, _)| field)
+    /// Field for the name in Spotify Connect, while it is being changed. Only what the
+    /// app cannot go on without goes first.
+    pub fn connect_name_dialog(&self, cx: &gpui::App) -> Option<Entity<TextField>> {
+        let naming = self.connect_naming.as_ref().filter(|_| !self.busy(cx))?;
+        Some(naming.0.clone())
     }
 
     pub fn start_connect_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {

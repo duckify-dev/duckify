@@ -1,7 +1,7 @@
 //! New version of Duckify: the dialog, and its rows in Settings.
 
 use super::dialog::{self, Dialog};
-use super::settings::row;
+use super::settings::{row, row_with_hint};
 use crate::shell_vm::ShellVm;
 use crate::vm::{update_line, UpdateDialogVm, UpdateLine};
 use crate::UpdateHook;
@@ -48,8 +48,7 @@ pub fn render(
 }
 
 /// Settings: whether updates come by themselves, and a check on request.
-pub fn rows(updates: &Arc<dyn UpdateHook>, shell: &Entity<ShellVm>, t: &Theme) -> Div {
-    let m = &t.metrics;
+pub fn rows(updates: &Arc<dyn UpdateHook>, shell: &Entity<ShellVm>, t: &Theme) -> [Div; 2] {
     let toggle = updates.clone();
     let switch = Switch::new("updates-switch", updates.automatic()).on_toggle(move |on, _, cx| {
         toggle.set_automatic(on);
@@ -69,17 +68,9 @@ pub fn rows(updates: &Arc<dyn UpdateHook>, shell: &Entity<ShellVm>, t: &Theme) -
                 UpdateLine::Show => shell.update(cx, |s, cx| s.show_update(cx)),
             })
     });
-    div()
-        .flex()
-        .flex_col()
-        .child(row(t, &t_("update.automatic"), switch))
-        .child(
-            div()
-                .px(m.space_3)
-                .pb(m.space_2)
-                .text_size(m.text_small)
-                .text_color(t.colors.text_muted)
-                .child(t_("update.automatic_hint")),
-        )
-        .child(row(t, &news, div().children(button)))
+    let hint = t_("update.automatic_hint");
+    [
+        row_with_hint(t, &t_("update.automatic"), hint, switch),
+        row(t, &news, div().children(button)),
+    ]
 }

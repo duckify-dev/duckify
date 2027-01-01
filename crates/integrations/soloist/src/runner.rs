@@ -288,7 +288,7 @@ impl Runner {
             None => Ok(()),
             Some(s) if s.code() == Some(EXPIRED) => Err(End::Expired),
             Some(s) => Err(End::Failed(format!(
-                "Soloist stopped ({s}); check the API key"
+                "Soloist stopped ({s}). If it keeps happening, check the API key."
             ))),
         }
     }

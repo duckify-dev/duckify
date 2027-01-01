@@ -11,7 +11,10 @@ pub enum AuthDialog {
     Browser,
     Failed,
     /// "Log out?", asked before anything happens.
-    ConfirmLogout,
+    ConfirmLogout {
+        /// It is connected, and logging out ends that too.
+        listenbrainz: bool,
+    },
     LogoutFailed,
 }
 
@@ -163,14 +166,21 @@ impl AuthDialogVm {
                 extra: None,
                 primary: (retry_label(e), AuthAction::Login),
             },
-            (AuthDialog::ConfirmLogout, SessionStatus::LoggedIn(_)) => Self {
+            (AuthDialog::ConfirmLogout { listenbrainz }, SessionStatus::LoggedIn(_)) => Self {
                 tone: AuthTone::Question,
                 title: t("auth.logout_confirm"),
-                text: t(if s.playback.is_playing() {
-                    "auth.logout_confirm_playing"
-                } else {
-                    "auth.logout_confirm_hint"
-                }),
+                text: {
+                    let text = t(if s.playback.is_playing() {
+                        "auth.logout_confirm_playing"
+                    } else {
+                        "auth.logout_confirm_hint"
+                    });
+                    if listenbrainz {
+                        format!("{text} {}", t("auth.logout_listenbrainz"))
+                    } else {
+                        text
+                    }
+                },
                 cancel: (t("auth.cancel"), AuthAction::Close),
                 extra: None,
                 primary: (t("settings.logout"), AuthAction::Logout),
@@ -344,9 +354,19 @@ mod tests {
         });
         assert_eq!(AuthDialog::for_status(&user), None);
         let s = state(user);
-        assert!(AuthDialogVm::from_state(AuthDialog::ConfirmLogout, &s, false).is_some());
+        assert!(AuthDialogVm::from_state(
+            AuthDialog::ConfirmLogout { listenbrainz: true },
+            &s,
+            false
+        )
+        .is_some());
         assert!(AuthDialogVm::from_state(AuthDialog::Browser, &s, false).is_none());
         let s = state(SessionStatus::LoggingOut);
-        assert!(AuthDialogVm::from_state(AuthDialog::ConfirmLogout, &s, false).is_none());
+        assert!(AuthDialogVm::from_state(
+            AuthDialog::ConfirmLogout { listenbrainz: true },
+            &s,
+            false
+        )
+        .is_none());
     }
 }
