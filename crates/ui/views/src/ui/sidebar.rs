@@ -93,6 +93,8 @@ fn pill(children: Vec<AnyElement>, t: &Theme) -> Div {
         .p(m.space_2)
         .rounded(m.control_radius(BUTTON) + m.space_2)
         .bg(c.card)
+        .border(t.panel_border())
+        .border_color(c.card_border)
         .children(children)
 }
 

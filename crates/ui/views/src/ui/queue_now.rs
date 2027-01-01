@@ -117,7 +117,7 @@ fn row(cur: &QueueEntry, shell: &Entity<ShellVm>, t: &Theme) -> Div {
 /// Large cover with the title and the artists under it.
 fn body(cur: &QueueEntry, shell: &Entity<ShellVm>, t: &Theme) -> Div {
     let (c, m) = (t.colors, &t.metrics);
-    let inner = m.queue_width - m.space_4 - m.space_6 * 2.;
+    let inner = m.queue_width - m.space_4 - m.space_6 * 2. - t.panel_border() * 2.;
     div()
         .flex()
         .flex_col()

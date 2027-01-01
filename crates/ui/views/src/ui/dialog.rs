@@ -74,7 +74,7 @@ pub fn card(
         .rounded(m.radius_xl)
         .border(px(0.5))
         .border_color(c.bar_border)
-        .bg(c.card)
+        .bg(c.raised)
         .shadow(vec![BoxShadow {
             color: c.bar_shadow,
             offset: point(px(0.), px(12.)),

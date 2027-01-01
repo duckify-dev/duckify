@@ -110,7 +110,7 @@ fn spotify_mark(surface: Surface, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let group = "bar-spotify";
     let color = match t.appearance {
-        Appearance::Dark => Hsla::white(),
+        Appearance::Dark | Appearance::Black => Hsla::white(),
         Appearance::Light => Hsla::black(),
     };
     div()
@@ -678,6 +678,11 @@ fn render(
 /// Place and look of the bar without glass.
 fn painted(bar: Stateful<Div>, left: Pixels, right: Pixels, t: &Theme) -> Stateful<Div> {
     let (c, m) = (t.colors, t.metrics.clone());
+    // On pure black the color of the bar would glow around it.
+    let halo = match t.appearance {
+        Appearance::Black => c.window_bg,
+        Appearance::Dark | Appearance::Light => c.bar,
+    };
     bar.absolute()
         .left(left)
         .right(right)
@@ -691,7 +696,7 @@ fn painted(bar: Stateful<Div>, left: Pixels, right: Pixels, t: &Theme) -> Statef
         // ivica daje staklen izgled, a tamna senka je odvaja od sadržaja.
         .shadow(vec![
             BoxShadow {
-                color: c.bar.opacity(0.75),
+                color: halo.opacity(0.75),
                 offset: point(px(0.), px(0.)),
                 blur_radius: px(28.),
                 spread_radius: px(6.),

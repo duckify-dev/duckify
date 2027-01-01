@@ -24,6 +24,8 @@ pub(super) fn rows(t: &Theme) -> Div {
         .p(m.space_3)
         .rounded(m.radius_xl)
         .bg(t.colors.card)
+        .border(t.panel_border())
+        .border_color(t.colors.card_border)
 }
 
 /// [`rows`] with a thin line between one and the next.
@@ -240,6 +242,8 @@ pub(super) fn panel(t: &Theme) -> Div {
         .p(m.space_6)
         .rounded(m.radius_xl)
         .bg(t.colors.card)
+        .border(t.panel_border())
+        .border_color(t.colors.card_border)
 }
 
 /// Right side of the account row: what can be done now, one clear step at a time.
@@ -462,12 +466,14 @@ fn theme_choice(chosen: AppearanceMode) -> Choice<AppearanceMode> {
         AppearanceMode::System,
         AppearanceMode::Dark,
         AppearanceMode::Light,
+        AppearanceMode::Black,
     ];
     let label = |mode| {
         t_(match mode {
             AppearanceMode::System => "settings.theme_system",
             AppearanceMode::Dark => "settings.theme_dark",
             AppearanceMode::Light => "settings.theme_light",
+            AppearanceMode::Black => "settings.theme_black",
         })
     };
     Choice::new(Dropdown::Theme, modes, label, chosen)

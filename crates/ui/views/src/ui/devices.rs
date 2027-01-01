@@ -276,6 +276,8 @@ pub fn render(
         .p(m.space_6)
         .rounded(m.radius_xl)
         .bg(c.card)
+        .border(t.panel_border())
+        .border_color(c.card_border)
         .overflow_y_scroll()
         .child(
             div()

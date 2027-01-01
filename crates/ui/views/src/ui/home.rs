@@ -149,6 +149,8 @@ pub(super) fn section(title: Div, body: impl IntoElement, t: &Theme) -> Div {
         .py(m.space_6)
         .rounded(m.radius_xl)
         .bg(c.card)
+        .border(t.panel_border())
+        .border_color(c.card_border)
         .child(title.px(m.space_6))
         .child(body)
 }
@@ -312,6 +314,8 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
         .rounded(m.radius_xl)
         .overflow_hidden()
         .bg(c.card)
+        .border(t.panel_border())
+        .border_color(c.card_border)
         // A soft wash from the selected palette keeps the welcome/now playing
         // banner coordinated with the rest of the interface.
         .child(
@@ -752,6 +756,8 @@ fn song_card(picks: &Picks, index: usize, shell: &Entity<ShellVm>, t: &Theme) ->
         .rounded(m.radius_lg)
         .overflow_hidden()
         .bg(c.card)
+        .border(t.panel_border())
+        .border_color(c.card_border)
         .cursor_pointer()
         .hover(move |s| s.bg(c.card_hover))
         .child(

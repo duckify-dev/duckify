@@ -242,7 +242,11 @@ pub fn render(
             linear_color_stop(c.header_tint, 0.),
             linear_color_stop(if full { c.window_bg } else { c.card }, 0.9),
         ))
-        .when(!full, |d| d.rounded(m.radius_xl))
+        .when(!full, |d| {
+            d.rounded(m.radius_xl)
+                .border(t.panel_border())
+                .border_color(c.card_border)
+        })
         .child(top)
         .child(body);
 

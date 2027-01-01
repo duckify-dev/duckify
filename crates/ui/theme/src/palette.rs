@@ -41,6 +41,10 @@ pub struct Palette {
     pub card: Hsla,
     /// A card under the pointer.
     pub card_hover: Hsla,
+    /// Line around cards, as wide as [`Theme::panel_border`](crate::Theme::panel_border).
+    pub card_border: Hsla,
+    /// What lies over the page: menus and dialogs.
+    pub raised: Hsla,
 }
 
 fn c(hex: u32) -> Hsla {
@@ -67,43 +71,45 @@ impl Palette {
         match appearance {
             Appearance::Dark => Self::dark(),
             Appearance::Light => Self::light(),
+            Appearance::Black => Self::black(),
         }
     }
 
     pub fn with_accent(mut self, palette: AccentPalette, appearance: Appearance) -> Self {
         let (accent, accent_text, selected, header_tint, on_accent) = match (palette, appearance) {
-            (AccentPalette::Indigo | AccentPalette::Cover, Appearance::Dark) => {
-                (0x5e5ce6, 0xa5a3ff, 0x5e5ce6, 0x1f1e3a, 0xffffff)
-            }
+            (
+                AccentPalette::Indigo | AccentPalette::Cover,
+                Appearance::Dark | Appearance::Black,
+            ) => (0x5e5ce6, 0xa5a3ff, 0x5e5ce6, 0x1f1e3a, 0xffffff),
             (AccentPalette::Indigo | AccentPalette::Cover, Appearance::Light) => {
                 (0x5856d6, 0x4240b8, 0x5856d6, 0xd9d8f8, 0xffffff)
             }
-            (AccentPalette::Green, Appearance::Dark) => {
+            (AccentPalette::Green, Appearance::Dark | Appearance::Black) => {
                 (0x4ade80, 0x86efac, 0x4ade80, 0x183326, 0x102116)
             }
             (AccentPalette::Green, Appearance::Light) => {
                 (0x087443, 0x065a34, 0x087443, 0xcbe8d7, 0xffffff)
             }
-            (AccentPalette::Red, Appearance::Dark) => {
+            (AccentPalette::Red, Appearance::Dark | Appearance::Black) => {
                 (0xff6961, 0xff9b95, 0xff6961, 0x3a2022, 0x271010)
             }
             (AccentPalette::Red, Appearance::Light) => {
                 (0xb42318, 0x94190f, 0xb42318, 0xf8d6d4, 0xffffff)
             }
-            (AccentPalette::Teal, Appearance::Dark) => {
+            (AccentPalette::Teal, Appearance::Dark | Appearance::Black) => {
                 (0x2dd4bf, 0x5eead4, 0x2dd4bf, 0x173331, 0x10211f)
             }
             (AccentPalette::Teal, Appearance::Light) => {
                 (0x0f766e, 0x0a5a54, 0x0f766e, 0xc9e8e5, 0xffffff)
             }
-            (AccentPalette::Orange, Appearance::Dark) => {
+            (AccentPalette::Orange, Appearance::Dark | Appearance::Black) => {
                 (0xfb923c, 0xfdba74, 0xfb923c, 0x38291f, 0x27180c)
             }
             (AccentPalette::Orange, Appearance::Light) => {
                 (0xc2410c, 0x8f2f08, 0xc2410c, 0xf8dac9, 0xffffff)
             }
             // The green of the title on the "Avengers: Doomsday" poster.
-            (AccentPalette::Doomsday, Appearance::Dark) => {
+            (AccentPalette::Doomsday, Appearance::Dark | Appearance::Black) => {
                 (0x37822f, 0x6cbf62, 0x37822f, 0x16291a, 0xffffff)
             }
             (AccentPalette::Doomsday, Appearance::Light) => {
@@ -112,21 +118,27 @@ impl Palette {
         };
         self.accent = c((accent << 8) | 0xff);
         self.accent_text = c((accent_text << 8) | 0xff);
-        self.selected = c((selected << 8)
-            | if appearance == Appearance::Dark {
-                0x33
-            } else {
-                0x24
-            });
+        self.selected = c((selected << 8) | if appearance.is_dark() { 0x33 } else { 0x24 });
         self.header_tint = c((header_tint << 8) | 0xff);
+        if appearance == Appearance::Black {
+            self.header_tint = tint(self.header_tint, 0x000000, 0.4);
+        }
         if !matches!(palette, AccentPalette::Indigo | AccentPalette::Cover) {
             let surface_accent = accent;
-            self.window_bg = tint(self.window_bg, surface_accent, 0.025);
+            if appearance != Appearance::Black {
+                self.window_bg = tint(self.window_bg, surface_accent, 0.025);
+            }
             match appearance {
                 Appearance::Dark => {
                     self.sidebar = tint(self.sidebar, surface_accent, 0.025);
                     self.card = tint(self.card, surface_accent, 0.03);
                     self.card_hover = tint(self.card_hover, surface_accent, 0.035);
+                    self.raised = self.card;
+                }
+                // The page and its cards stay pure black.
+                Appearance::Black => {
+                    self.card_hover = tint(self.card_hover, surface_accent, 0.035);
+                    self.raised = tint(self.raised, surface_accent, 0.03);
                 }
                 // From a neutral gray: the lavender one would show through the tint.
                 Appearance::Light => {
@@ -134,6 +146,7 @@ impl Palette {
                     self.sidebar = tint(gray, surface_accent, 0.08);
                     self.card = tint(gray, surface_accent, 0.08);
                     self.card_hover = tint(gray, surface_accent, 0.15);
+                    self.raised = self.card;
                 }
             }
             self.bar = tint(self.bar, surface_accent, 0.025);
@@ -167,6 +180,8 @@ impl Palette {
             danger: c(0xff6961ff),
             card: c(0x21212cff),
             card_hover: c(0x2a2a37ff),
+            card_border: c(0xffffff00),
+            raised: c(0x21212cff),
         }
     }
 
@@ -194,6 +209,27 @@ impl Palette {
             danger: c(0xb00010ff),
             card: c(0xe6e6eeff),
             card_hover: c(0xdadae5ff),
+            card_border: c(0x00000000),
+            raised: c(0xe6e6eeff),
+        }
+    }
+
+    /// The dark one with everything large in pure black. Lines and slightly lighter
+    /// surfaces do what shades of gray do there.
+    fn black() -> Self {
+        Self {
+            window_bg: c(0x000000ff),
+            sidebar: c(0x000000ff),
+            bar: c(0x121218e8),
+            bar_border: c(0xffffff2e),
+            separator: c(0xffffff26),
+            hover: c(0xffffff17),
+            header_tint: c(0x131223ff),
+            card: c(0x000000ff),
+            card_hover: c(0x1c1c25ff),
+            card_border: c(0xffffff26),
+            raised: c(0x131319ff),
+            ..Self::dark()
         }
     }
 }
@@ -221,7 +257,7 @@ mod tests {
 
     #[test]
     fn text_contrast_is_readable() {
-        for ap in [Appearance::Dark, Appearance::Light] {
+        for ap in [Appearance::Dark, Appearance::Light, Appearance::Black] {
             let p = Palette::new(ap);
             assert!(contrast(p.text, p.window_bg) >= 7.0, "{ap:?} tekst");
             assert!(
@@ -252,7 +288,7 @@ mod tests {
             AccentPalette::Orange,
             AccentPalette::Doomsday,
         ] {
-            for appearance in [Appearance::Dark, Appearance::Light] {
+            for appearance in [Appearance::Dark, Appearance::Light, Appearance::Black] {
                 let p = Palette::new(appearance).with_accent(palette, appearance);
                 assert!(
                     contrast(p.accent_text, p.window_bg) >= 4.5,
@@ -290,23 +326,58 @@ mod tests {
     }
 
     #[test]
+    fn black_stays_black_and_its_surfaces_readable() {
+        for palette in [
+            AccentPalette::Indigo,
+            AccentPalette::Green,
+            AccentPalette::Red,
+            AccentPalette::Teal,
+            AccentPalette::Orange,
+            AccentPalette::Doomsday,
+        ] {
+            let p = Palette::new(Appearance::Black).with_accent(palette, Appearance::Black);
+            for large in [p.window_bg, p.sidebar, p.card] {
+                assert_eq!(large, c(0x000000ff), "{palette:?}");
+            }
+            assert!(contrast(p.card_border, p.card) >= 1.3, "{palette:?} line");
+            assert!(contrast(p.card_hover, p.card) >= 1.2, "{palette:?} hover");
+            let chosen = over(p.selected, p.raised);
+            let bar = Hsla { a: 1., ..p.bar };
+            for surface in [p.card, p.raised, p.card_hover, p.header_tint, chosen, bar] {
+                assert!(contrast(p.text, surface) >= 7.0, "{palette:?} text");
+                for color in [p.text_muted, p.accent_text] {
+                    assert!(contrast(color, surface) >= 4.5, "{palette:?} {color:?}");
+                }
+            }
+            // Warnings are never on a chosen row.
+            for surface in [p.card, p.raised, p.card_hover, bar] {
+                assert!(contrast(p.danger, surface) >= 4.5, "{palette:?} danger");
+            }
+        }
+    }
+
+    #[test]
     fn non_indigo_palettes_tint_large_surfaces() {
-        for appearance in [Appearance::Dark, Appearance::Light] {
+        for appearance in [Appearance::Dark, Appearance::Light, Appearance::Black] {
             let base = Palette::new(appearance);
             let green = base.with_accent(AccentPalette::Green, appearance);
             let red = base.with_accent(AccentPalette::Red, appearance);
-            assert_ne!(green.window_bg, base.window_bg);
-            assert_ne!(green.card, base.card);
-            assert_ne!(green.sidebar, base.sidebar);
+            assert_ne!(green.raised, base.raised);
+            assert_ne!(green.card_hover, base.card_hover);
             assert_ne!(green.bar, base.bar);
-            assert_ne!(red.card, green.card);
+            assert_ne!(red.raised, green.raised);
+            if appearance != Appearance::Black {
+                assert_ne!(green.window_bg, base.window_bg);
+                assert_ne!(green.card, base.card);
+                assert_ne!(green.sidebar, base.sidebar);
+            }
         }
     }
 
     #[test]
     fn player_bar_is_translucent_but_readable() {
         // Providna, ali dovoljno gusta (bez zamućenja) da tekst ispod ne smeta čitanju.
-        for ap in [Appearance::Dark, Appearance::Light] {
+        for ap in [Appearance::Dark, Appearance::Light, Appearance::Black] {
             let a = Palette::new(ap).bar.a;
             assert!(a > 0.8 && a < 0.95);
         }
@@ -314,7 +385,7 @@ mod tests {
 
     #[test]
     fn surfaces_are_opaque() {
-        for appearance in [Appearance::Dark, Appearance::Light] {
+        for appearance in [Appearance::Dark, Appearance::Light, Appearance::Black] {
             let p = Palette::new(appearance);
             assert_eq!(p.window_bg.a, 1.0);
             assert_eq!(p.sidebar.a, 1.0);

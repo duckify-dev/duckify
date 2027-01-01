@@ -140,7 +140,7 @@ pub fn recent_list(
             .rounded(m.radius_inner)
             .border_1()
             .border_color(c.bar_border)
-            .bg(c.card)
+            .bg(c.raised)
             .shadow(vec![BoxShadow {
                 color: c.bar_shadow,
                 offset: point(px(0.), px(8.)),
