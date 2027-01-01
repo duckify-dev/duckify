@@ -7,7 +7,7 @@
 use super::disk::{is_fresh, now_ms, Disk};
 use super::library::check_liked;
 use crate::bus::EventBus;
-use crate::store::{Action, ArtistPage, Loadable, Releases, SessionStatus};
+use crate::store::{Action, ArtistPage, Loadable, OpenPage, Releases, SessionStatus};
 use duckify_domain::ports::{
     ArtistProfiles, ArtistReader, KeyValueStore, ReleaseKind, SavedTracks, TopItems,
 };
@@ -270,7 +270,7 @@ impl<C: ArtistReader + TopItems + SavedTracks + 'static> ArtistService<C> {
         loop {
             tokio::select! {
                 req = self.inbox.recv() => match req {
-                    Some(ArtistRequest::Open(id)) => self.open(id),
+                    Some(ArtistRequest::Open(id)) => self.open(id, false),
                     Some(ArtistRequest::MoreSongs) => self.more_songs(),
                     Some(ArtistRequest::MoreReleases(kind)) => self.more_releases(kind),
                     Some(ArtistRequest::ClearCache) => self.cache.clear(),
@@ -288,6 +288,8 @@ impl<C: ArtistReader + TopItems + SavedTracks + 'static> ArtistService<C> {
                 },
                 ev = self.events.recv() => match ev {
                     Ok(Action::Session(SessionStatus::LoggedIn(p))) => self.logged_in(p.id),
+                    Ok(Action::Reload(OpenPage::Artist(id))) => self.open(id, true),
+                    Ok(Action::Reload(OpenPage::Home)) => self.load_top(),
                     Ok(Action::SignedOut) => {
                         self.stop();
                         self.page = None;
@@ -311,9 +313,15 @@ impl<C: ArtistReader + TopItems + SavedTracks + 'static> ArtistService<C> {
         let shown = saved.map(|t| t.artists.clone()).unwrap_or_default();
         let fresh = saved.is_some_and(|t| is_fresh(t.fetched_at_ms, FRESH));
         self.bus.publish(Action::TopArtists(shown));
-        if fresh {
-            return;
+        if !fresh {
+            self.load_top();
         }
+    }
+
+    fn load_top(&self) {
+        let Some(account) = self.account.clone() else {
+            return;
+        };
         let (c, tx) = (self.catalog.clone(), self.answers_tx.clone());
         tokio::spawn(async move {
             let r = c.my_top_artists(PageReq::first(TOP_ARTISTS)).await;
@@ -349,7 +357,8 @@ impl<C: ArtistReader + TopItems + SavedTracks + 'static> ArtistService<C> {
         }
     }
 
-    fn open(&mut self, id: ArtistId) {
+    /// `reload`: also when what is known is new.
+    fn open(&mut self, id: ArtistId, reload: bool) {
         // Back on the page that is still loading: let it finish.
         let loading = self.task.as_ref().is_some_and(|t| !t.is_finished());
         if loading && self.page.as_ref().is_some_and(|p| p.id == id) {
@@ -358,7 +367,7 @@ impl<C: ArtistReader + TopItems + SavedTracks + 'static> ArtistService<C> {
         }
         self.stop();
         let cached = self.cache.get(&id);
-        let fresh = cached.as_ref().is_some_and(|(_, at)| is_fresh(*at, FRESH));
+        let fresh = !reload && cached.as_ref().is_some_and(|(_, at)| is_fresh(*at, FRESH));
         let (page, at) = cached.unwrap_or_else(|| (ArtistPage::loading(id.clone()), 0));
         if let Some(songs) = page.songs.loaded() {
             let ids = songs.iter().map(|t| t.id.clone()).collect();

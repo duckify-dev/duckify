@@ -7,7 +7,7 @@ use crate::services::{
     ArtistRequest, Change, ClearHook, CollectionRequest, ConnectRequest, LibraryRequest,
     PlaylistMove, Radio, RecentRequest, SessionRequest,
 };
-use crate::store::{Action, AppState, KeptPage, RecentSearch, SleepTimer};
+use crate::store::{Action, AppState, KeptPage, OpenPage, RecentSearch, SessionStatus, SleepTimer};
 use duckify_domain::ports::Permission;
 use duckify_domain::ports::ReleaseKind;
 use duckify_domain::{
@@ -18,7 +18,7 @@ use duckify_player::{
     ShuffleMode,
 };
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, watch};
 
 /// Which songs to add to a playlist that has some of them already.
@@ -28,6 +28,38 @@ pub enum AddAnswer {
     /// Only those that are not in it.
     New,
     All,
+}
+
+/// The same page is not read again sooner than this.
+const RELOAD_PAUSE: Duration = Duration::from_secs(5);
+/// Closer together than this, the keys are still held.
+const KEYS_HELD: Duration = Duration::from_secs(1);
+
+/// The last reload of a page. Keys that are held ask for it many times a second.
+pub(crate) struct Reloaded {
+    page: OpenPage,
+    at: Instant,
+    /// When it was last asked for, also in vain.
+    asked: Instant,
+}
+
+impl Reloaded {
+    /// Whether to read `page` again now.
+    fn allows(last: &mut Option<Self>, page: &OpenPage, now: Instant) -> bool {
+        if let Some(last) = last.as_mut().filter(|l| l.page == *page) {
+            let held = now.duration_since(last.asked) < KEYS_HELD;
+            last.asked = now;
+            if held || now.duration_since(last.at) < RELOAD_PAUSE {
+                return false;
+            }
+        }
+        *last = Some(Self {
+            page: page.clone(),
+            at: now,
+            asked: now,
+        });
+        true
+    }
 }
 
 #[derive(Clone)]
@@ -48,6 +80,7 @@ pub struct AppHandle {
     pub(crate) clear_api_cache: Option<ClearHook>,
     /// Volume to unmute to: on this computer, and on the other device that plays.
     pub(crate) mute_volume: Arc<Mutex<[Option<f32>; 2]>>,
+    pub(crate) reloaded: Arc<Mutex<Option<Reloaded>>>,
 }
 
 impl AppHandle {
@@ -411,6 +444,37 @@ impl AppHandle {
         }
     }
 
+    /// Reads the page on screen and the playlists from Spotify again. Playback is left
+    /// alone. Asked for again too soon, it does nothing.
+    pub fn reload(&self, page: OpenPage) {
+        let (signed_in, query) = {
+            let s = self.state.borrow();
+            let signed_in = matches!(s.session, SessionStatus::LoggedIn(_));
+            // One that is under way brings new results anyway.
+            let query = (!s.search.loading).then(|| s.search.query.clone());
+            (signed_in, query.filter(|q| !q.is_empty()))
+        };
+        if !signed_in {
+            return;
+        }
+        let allowed = {
+            let mut last = self.reloaded.lock().unwrap_or_else(|e| e.into_inner());
+            Reloaded::allows(&mut last, &page, Instant::now())
+        };
+        if !allowed {
+            return;
+        }
+        // Before anything is asked for, or the old answers would come back.
+        if let Some(clear) = &self.clear_api_cache {
+            clear();
+        }
+        self.toast(duckify_i18n::t("notice.reloading"));
+        if let (OpenPage::Search, Some(query)) = (&page, query) {
+            self.search(query);
+        }
+        self.bus.publish(Action::Reload(page));
+    }
+
     pub fn save_tracks(&self, ids: Vec<TrackId>) {
         self.lib(LibraryRequest::Save(ids));
     }
@@ -584,5 +648,23 @@ impl AppHandle {
 
     fn lib(&self, r: LibraryRequest) {
         let _ = self.library.send(r);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_keys_reload_once_and_another_page_at_once() {
+        let (start, mut last) = (Instant::now(), None);
+        let mut at =
+            |ms, page| Reloaded::allows(&mut last, &page, start + Duration::from_millis(ms));
+        assert!(at(0, OpenPage::Home));
+        // Held for ten seconds.
+        assert!((1..100).all(|n| !at(n * 100, OpenPage::Home)));
+        assert!(at(12_000, OpenPage::Home), "pressed again");
+        assert!(!at(14_000, OpenPage::Home), "too soon");
+        assert!(at(14_100, OpenPage::Library));
     }
 }

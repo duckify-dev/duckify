@@ -6,7 +6,7 @@
 
 use super::disk::{is_fresh, now_ms, Disk};
 use crate::bus::EventBus;
-use crate::store::{Action, HomeShelves, SessionStatus};
+use crate::store::{Action, HomeShelves, OpenPage, SessionStatus};
 use duckify_domain::ports::{KeyValueStore, PersonalPlaylists, Shelf, TopItems};
 use duckify_domain::{Album, CatalogError, PageReq, Playlist, Track, UserId};
 use std::sync::Arc;
@@ -104,11 +104,12 @@ impl<C: TopItems + 'static> HomeService<C> {
         check.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                _ = check.tick() => self.refresh(),
+                _ = check.tick() => self.refresh(false),
                 Some((account, answer)) = self.answers.recv() => self.loaded(&account, answer),
                 ev = self.events.recv() => match ev {
                     Ok(Action::Session(SessionStatus::LoggedIn(p))) => self.logged_in(p.id),
                     Ok(Action::Session(SessionStatus::LoggedOut)) => self.signed_in = false,
+                    Ok(Action::Reload(OpenPage::Home)) => self.refresh(true),
                     Ok(Action::SignedOut) => {
                         self.signed_in = false;
                         self.shown = None;
@@ -128,7 +129,7 @@ impl<C: TopItems + 'static> HomeService<C> {
         self.signed_in = true;
         // Also when it is on screen: a login that ended took it away.
         self.publish();
-        self.refresh();
+        self.refresh(false);
     }
 
     fn publish(&self) {
@@ -139,12 +140,12 @@ impl<C: TopItems + 'static> HomeService<C> {
         }
     }
 
-    /// Asks for everything that is old.
-    fn refresh(&self) {
+    /// Asks for everything that is old, or for `all` of it.
+    fn refresh(&self, all: bool) {
         let Some(s) = self.shown.as_ref().filter(|_| self.signed_in) else {
             return;
         };
-        if !is_fresh(s.songs_at_ms, SONGS_FRESH) {
+        if all || !is_fresh(s.songs_at_ms, SONGS_FRESH) {
             let (c, tx, account) = (
                 self.catalog.clone(),
                 self.answers_tx.clone(),
@@ -158,7 +159,7 @@ impl<C: TopItems + 'static> HomeService<C> {
         let Some(personal) = &self.personal else {
             return;
         };
-        if !is_fresh(s.releases_at_ms, RELEASES_FRESH) {
+        if all || !is_fresh(s.releases_at_ms, RELEASES_FRESH) {
             let (p, tx, account) = (personal.clone(), self.answers_tx.clone(), s.owner.clone());
             tokio::spawn(async move {
                 let r = p.new_releases().await;
@@ -169,7 +170,7 @@ impl<C: TopItems + 'static> HomeService<C> {
             (Shelf::MadeForYou, s.made_for_you_at_ms),
             (Shelf::TopMixes, s.top_mixes_at_ms),
         ] {
-            if !is_fresh(at_ms, SHELVES_FRESH) {
+            if all || !is_fresh(at_ms, SHELVES_FRESH) {
                 let (p, tx, account) = (personal.clone(), self.answers_tx.clone(), s.owner.clone());
                 tokio::spawn(async move {
                     let r = p.shelf(shelf).await;

@@ -1,6 +1,7 @@
 //! The open list comes page by page: where it stands, and what loads the next page.
 
 use super::super::disk::now_ms;
+use super::super::support::failed;
 use super::cache::ListCache;
 use super::PAGE;
 use crate::bus::EventBus;
@@ -57,6 +58,8 @@ pub(super) struct Cursor {
     pub version: Option<String>,
     /// The list was changed since it was opened, so it is saved as out of date.
     pub stale: bool,
+    /// The user asked to load the list again, so they are told if that fails.
+    pub wanted: bool,
     pub fetch: PageFetch,
 }
 
@@ -77,6 +80,7 @@ impl Cursor {
             fails: 0,
             version: c.version.clone(),
             stale: false,
+            wanted: false,
             fetch,
         }
     }
@@ -253,6 +257,7 @@ pub(super) async fn fetch_page(ctx: &PageCtx, gen: u64, req: PageReq, fetch: &Pa
                 cur.next = p.next();
                 cur.failed_at = None;
                 cur.fails = 0;
+                cur.wanted = false;
                 if cur.rest != Rest::OnScroll {
                     cur.widen();
                 }
@@ -292,6 +297,9 @@ pub(super) async fn fetch_page(ctx: &PageCtx, gen: u64, req: PageReq, fetch: &Pa
                 tracing::warn!(error = %e, offset = req.offset, "list page failed");
                 cur.failed_at = Some(std::time::Instant::now());
                 cur.fails += 1;
+                if std::mem::take(&mut cur.wanted) {
+                    ctx.bus.publish(failed("notice.action_reload", e));
+                }
                 let asked = e.retry_after();
                 // Asking for a playlist that is gone or not allowed would never end.
                 let may_pass = e.is_retryable() || asked.is_some();

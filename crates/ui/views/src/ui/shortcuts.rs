@@ -18,13 +18,14 @@ pub fn entry(shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
 pub fn render(t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let p = t.platform.shortcut_prefix();
-    let shortcuts: [(SharedString, String); 10] = [
+    let shortcuts: [(SharedString, String); 11] = [
         (t_("shortcuts.space").into(), t_("shortcuts.play_pause")),
         ("← / →".into(), t_("shortcuts.seek")),
         (format!("{p}F").into(), t_("shortcuts.search")),
         (format!("{p}L").into(), t_("shortcuts.saved")),
         (format!("{p}→ / {p}←").into(), t_("shortcuts.next_prev")),
         (format!("{p}[ / {p}]").into(), t_("shortcuts.back_forward")),
+        (format!("{p}R").into(), t_("shortcuts.reload")),
         (
             if t.platform == Platform::MacOs {
                 "⇧⌘M".into()

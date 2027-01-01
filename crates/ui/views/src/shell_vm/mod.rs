@@ -27,8 +27,8 @@ use crate::vm::{
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
-    Access, AppHandle, AppState, KeyCheck, Loadable, PlayContext, PlaybackStatus, QueueLocation,
-    RecentSearch, Refusal, SessionStatus,
+    Access, AppHandle, AppState, KeyCheck, ListSource, Loadable, OpenPage, PlayContext,
+    PlaybackStatus, QueueLocation, RecentSearch, Refusal, SessionStatus,
 };
 use duckify_components::{TextField, TextFieldEvent};
 use duckify_domain::ports::OutputSelector;
@@ -383,6 +383,26 @@ fn came_back(old: &Access, new: &Access) -> bool {
     back && matches!(old, Access::Waiting(_))
 }
 
+/// What has to be read again for this page.
+fn open_page(route: &Route) -> OpenPage {
+    match route {
+        Route::Home => OpenPage::Home,
+        Route::Library => OpenPage::Library,
+        Route::Saved => OpenPage::List(ListSource::Saved),
+        Route::Playlist(id) => OpenPage::List(ListSource::Playlist(id.clone())),
+        Route::Album(id) => OpenPage::List(ListSource::Album(id.clone())),
+        Route::Artist(id) => OpenPage::Artist(id.clone()),
+        Route::Search => OpenPage::Search,
+        Route::Settings
+        | Route::SettingsEqualizer
+        | Route::SettingsCrossfade
+        | Route::SettingsProxy
+        | Route::SettingsHome
+        | Route::SettingsShortcuts
+        | Route::Lyrics => OpenPage::Other,
+    }
+}
+
 fn eq_not_saved(error: String) -> String {
     duckify_i18n::tf("eq.not_saved", &[("error", &error)])
 }
@@ -705,11 +725,8 @@ impl ShellVm {
         let Some(open) = self.state.library.open.as_ref() else {
             return;
         };
-        let shown = match self.route() {
-            Route::Saved => duckify_app::ListSource::Saved,
-            Route::Playlist(id) => duckify_app::ListSource::Playlist(id.clone()),
-            Route::Album(id) => duckify_app::ListSource::Album(id.clone()),
-            _ => return,
+        let OpenPage::List(shown) = open_page(self.route()) else {
+            return;
         };
         if open.source != shown || open.complete {
             return;
@@ -751,6 +768,14 @@ impl ShellVm {
             self.enter_current(cx);
             cx.notify();
         }
+    }
+
+    /// Reads the page on screen and the playlists from Spotify again.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.app.reload(open_page(self.route()));
+        self.retry_lyrics();
+        self.ensure_lyrics(cx);
+        cx.notify();
     }
 
     /// Učitava podatke za ekran na koji smo upravo stigli.

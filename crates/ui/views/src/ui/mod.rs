@@ -52,7 +52,7 @@ pub use about::REPOSITORY;
 #[cfg(any(target_os = "macos", test))]
 pub use shell::{
     in_main_window, FocusSearch, GoBack, GoForward, NextTrack, OpenSaved, OpenSettings,
-    PreviousTrack, Quit, ToggleMiniPlayer,
+    PreviousTrack, Quit, ReloadPage, ToggleMiniPlayer,
 };
 
 use duckify_components::Spinner;

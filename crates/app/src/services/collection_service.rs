@@ -10,7 +10,7 @@
 use super::disk::Disk;
 use super::support::failed;
 use crate::bus::EventBus;
-use crate::store::{Access, Action, Loadable, SessionStatus};
+use crate::store::{Access, Action, Loadable, OpenPage, SessionStatus};
 use duckify_domain::ports::{Collection, KeyValueStore, Permission};
 use duckify_domain::{Album, AlbumId, Artist, CatalogError, Page, PageReq, UserId};
 use std::sync::Arc;
@@ -264,8 +264,7 @@ impl<C: Collection + 'static> CollectionService<C> {
                     Some(CollectionRequest::Change(c)) => self.change(c),
                     Some(CollectionRequest::RefuseFollowing) => self.pending = None,
                     Some(CollectionRequest::ClearCache) => {
-                        self.shelves.iter_mut().for_each(|s| s.at = None);
-                        self.artists.at = None;
+                        self.outdated();
                         self.disk.delete(KEY);
                     }
                     None => break,
@@ -279,6 +278,12 @@ impl<C: Collection + 'static> CollectionService<C> {
                         self.logged_in = false;
                         self.lists = Lists::default();
                         self.disk.delete(KEY);
+                    }
+                    Ok(Action::Reload(
+                        OpenPage::Library | OpenPage::List(_) | OpenPage::Artist(_),
+                    )) => {
+                        self.outdated();
+                        self.load();
                     }
                     Ok(Action::Access(Permission::Following, Access::Allowed)) => self.allowed(),
                     Err(broadcast::error::RecvError::Closed) => break,
@@ -337,6 +342,12 @@ impl<C: Collection + 'static> CollectionService<C> {
     }
 
     // --- reading ---
+
+    /// The next [`Self::load`] reads the lists again, however new they are.
+    fn outdated(&mut self) {
+        self.shelves.iter_mut().for_each(|s| s.at = None);
+        self.artists.at = None;
+    }
 
     fn load(&mut self) {
         if !self.logged_in {

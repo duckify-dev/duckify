@@ -48,6 +48,7 @@ actions!(
         ToggleMiniPlayer,
         GoBack,
         GoForward,
+        ReloadPage,
         DialogConfirm,
         DialogCancel,
         Quit,
@@ -90,6 +91,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(sec!("shift-m"), ToggleMiniPlayer, Some(SHELL_CONTEXT)),
         KeyBinding::new(sec!("["), GoBack, Some(SHELL_CONTEXT)),
         KeyBinding::new(sec!("]"), GoForward, Some(SHELL_CONTEXT)),
+        KeyBinding::new(sec!("r"), ReloadPage, Some(SHELL_CONTEXT)),
     ]
 }
 
@@ -1288,6 +1290,9 @@ impl Render for Shell {
                 .on_action(cx.listener(|this, _: &GoForward, _, cx| {
                     this.vm.update(cx, |s, cx| s.forward(cx))
                 }))
+                .on_action(cx.listener(|this, _: &ReloadPage, _, cx| {
+                    this.vm.update(cx, |s, cx| s.reload(cx))
+                }))
                 .on_click(cx.listener(|this, _, window, cx| {
                     // Klik na polje za pretragu ne sme da mu vrati fokus nazad na
                     // prozor (fokus je dobilo na pritisak, klik stiže na otpuštanje).
@@ -1353,6 +1358,6 @@ mod key_tests {
     /// `KeyBinding::new` panikuje na neispravnoj prečici; ovaj test to hvata pre pokretanja.
     #[test]
     fn all_bindings_parse() {
-        assert_eq!(super::key_bindings().len(), 13);
+        assert_eq!(super::key_bindings().len(), 14);
     }
 }

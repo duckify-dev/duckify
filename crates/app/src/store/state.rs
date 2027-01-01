@@ -348,6 +348,18 @@ pub enum KeptPage {
     Search,
 }
 
+/// The page on screen when the user asks for everything on it again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OpenPage {
+    Home,
+    Library,
+    List(ListSource),
+    Artist(ArtistId),
+    Search,
+    /// Nothing on it comes from Spotify.
+    Other,
+}
+
 /// Lista pesama otvorena na ekranu (plejlista, album, omiljene). Puni se po stranicama.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackList {
