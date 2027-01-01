@@ -1,6 +1,6 @@
 //! Puts a verified package in place of the running app.
 
-use crate::UpdateError;
+use crate::{Permit, UpdateError};
 use std::path::{Path, PathBuf};
 
 /// Whether this copy of the app can be replaced.
@@ -31,12 +31,21 @@ fn writable(dir: &Path) -> bool {
     ok
 }
 
-/// Removes the program that an update replaced. On Windows it cannot be removed while
-/// it runs.
+/// Removes the program that an update replaced, which on Windows cannot be done while it
+/// runs, and what is left of an update if Duckify ended in the middle of it.
 pub(crate) fn clean_up() {
+    #[cfg(target_os = "macos")]
+    if let Some(app) = std::env::current_exe().ok().and_then(|exe| bundle(&exe)) {
+        let _ = std::fs::remove_dir_all(app.with_file_name(NEW_APP));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(app) = appimage() {
+        let _ = std::fs::remove_file(app.with_file_name(NEW_APPIMAGE));
+    }
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(exe.with_file_name(OLD_EXE));
+        let _ = std::fs::remove_file(exe.with_file_name(NEW_EXE));
     }
 }
 
@@ -74,42 +83,66 @@ fn packed(exe: &Path, unpacked: &Path, appimage: &Path) -> Option<PathBuf> {
     own.then(|| appimage.to_owned())
 }
 
+#[cfg(any(target_os = "linux", all(test, unix)))]
+const NEW_APPIMAGE: &str = ".Duckify-new.AppImage";
+
 /// The running program keeps the old file open until it ends.
 #[cfg(target_os = "linux")]
-pub(crate) fn install(package: &Path, _dir: &Path, _version: &str) -> Result<(), UpdateError> {
+pub(crate) fn install(
+    package: &Path,
+    _dir: &Path,
+    _version: &str,
+    permit: &Permit,
+) -> Result<(), UpdateError> {
     let app = appimage()
         .ok_or_else(|| UpdateError::Install("this copy of the app cannot be replaced".into()))?;
-    replace(&app, package)
+    replace(&app, package, || permit.replace())
 }
 
-/// Puts a copy of `package` in place of `app`, all at once.
+/// Puts a copy of `package` in place of `app`, all at once and only if `permitted`.
 #[cfg(any(target_os = "linux", all(test, unix)))]
-fn replace(app: &Path, package: &Path) -> Result<(), UpdateError> {
+fn replace(
+    app: &Path,
+    package: &Path,
+    permitted: impl FnOnce() -> Result<(), UpdateError>,
+) -> Result<(), UpdateError> {
     use std::os::unix::fs::PermissionsExt;
     // In the same folder, so putting it in place is only a rename.
-    let new = app.with_file_name(".Duckify-new.AppImage");
-    let result = std::fs::metadata(app).and_then(|old| {
+    let new = app.with_file_name(NEW_APPIMAGE);
+    let copied = std::fs::metadata(app).and_then(|old| {
         std::fs::copy(package, &new)?;
         let mode = old.permissions().mode() | 0o500;
         std::fs::set_permissions(&new, PermissionsExt::from_mode(mode))?;
-        std::fs::File::open(&new)?.sync_all()?;
-        std::fs::rename(&new, app)
+        std::fs::File::open(&new)?.sync_all()
     });
+    let result = copied
+        .map_err(UpdateError::from)
+        .and_then(|()| permitted())
+        .and_then(|()| Ok(std::fs::rename(&new, app)?));
     if result.is_err() {
         let _ = std::fs::remove_file(&new);
     }
-    Ok(result?)
+    result
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn install(dmg: &Path, dir: &Path, _version: &str) -> Result<(), UpdateError> {
+const NEW_APP: &str = ".Duckify-new.app";
+
+#[cfg(target_os = "macos")]
+pub(crate) fn install(
+    dmg: &Path,
+    dir: &Path,
+    _version: &str,
+    permit: &Permit,
+) -> Result<(), UpdateError> {
     let exe = std::env::current_exe()?;
     let app = bundle(&exe)
         .ok_or_else(|| UpdateError::Install("this copy of the app cannot be replaced".into()))?;
     // In the same folder, so putting it in place is only a rename.
-    let new = app.with_file_name(".Duckify-new.app");
+    let new = app.with_file_name(NEW_APP);
     let _ = std::fs::remove_dir_all(&new);
-    let result = copy_from_dmg(dmg, &dir.join("mount"), &new).and_then(|()| {
+    let result = copy_from_dmg(dmg, &dir.join("mount"), &new, permit).and_then(|()| {
+        permit.replace()?;
         let old = app.with_file_name(".Duckify-old.app");
         let _ = std::fs::remove_dir_all(&old);
         swap(&app, &new, &old)?;
@@ -122,7 +155,7 @@ pub(crate) fn install(dmg: &Path, dir: &Path, _version: &str) -> Result<(), Upda
 }
 
 #[cfg(target_os = "macos")]
-fn copy_from_dmg(dmg: &Path, mount: &Path, to: &Path) -> Result<(), UpdateError> {
+fn copy_from_dmg(dmg: &Path, mount: &Path, to: &Path, permit: &Permit) -> Result<(), UpdateError> {
     std::fs::create_dir_all(mount)?;
     let attach = [
         "attach",
@@ -132,11 +165,14 @@ fn copy_from_dmg(dmg: &Path, mount: &Path, to: &Path) -> Result<(), UpdateError>
         "-mountpoint",
     ];
     run("/usr/bin/hdiutil", &attach, &[mount, dmg])?;
-    let copied = run("/usr/bin/ditto", &[], &[&mount.join("Duckify.app"), to]);
+    let copied = permit
+        .go_on()
+        .and_then(|()| run("/usr/bin/ditto", &[], &[&mount.join("Duckify.app"), to]));
     if let Err(e) = run("/usr/bin/hdiutil", &["detach", "-force"], &[mount]) {
         tracing::warn!(error = %e, "the update's disk image stays mounted");
     }
     copied?;
+    permit.go_on()?;
     run(
         "/usr/bin/codesign",
         &["--verify", "--deep", "--strict"],
@@ -170,6 +206,8 @@ fn swap(app: &Path, new: &Path, old: &Path) -> Result<(), UpdateError> {
 
 #[cfg(windows)]
 const OLD_EXE: &str = "Duckify.old.exe";
+#[cfg(windows)]
+const NEW_EXE: &str = "Duckify.new.exe";
 
 /// Next to the program, in the package and where it is installed.
 #[cfg(windows)]
@@ -177,14 +215,18 @@ const LICENSES: [&str; 2] = ["Duckify-LICENSE.txt", "Duckify-THIRD-PARTY-NOTICES
 
 /// A running program cannot be overwritten on Windows, but it can be renamed.
 #[cfg(windows)]
-pub(crate) fn install(zip: &Path, _dir: &Path, version: &str) -> Result<(), UpdateError> {
+pub(crate) fn install(
+    zip: &Path,
+    _dir: &Path,
+    version: &str,
+    permit: &Permit,
+) -> Result<(), UpdateError> {
     let exe = std::env::current_exe()?;
-    let (new, old) = (
-        exe.with_file_name("Duckify.new.exe"),
-        exe.with_file_name(OLD_EXE),
-    );
+    let (new, old) = (exe.with_file_name(NEW_EXE), exe.with_file_name(OLD_EXE));
     let _ = std::fs::remove_file(&old);
-    let result = unzip(zip, "Duckify.exe", &new).and_then(|()| swap(&exe, &new, &old));
+    let result = unzip(zip, "Duckify.exe", &new)
+        .and_then(|()| permit.replace())
+        .and_then(|()| swap(&exe, &new, &old));
     let _ = std::fs::remove_file(&new);
     result?;
     for name in LICENSES {
@@ -210,7 +252,7 @@ fn unzip(package: &Path, name: &str, to: &Path) -> Result<(), UpdateError> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-pub(crate) fn install(_: &Path, _: &Path, _: &str) -> Result<(), UpdateError> {
+pub(crate) fn install(_: &Path, _: &Path, _: &str, _: &Permit) -> Result<(), UpdateError> {
     Err(UpdateError::Install("not supported on this system".into()))
 }
 
@@ -260,11 +302,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (app, package) = (dir.path().join("Duckify.AppImage"), dir.path().join("new"));
         std::fs::write(&package, "2").unwrap();
-        assert!(replace(&app, &package).is_err(), "there is no old one");
+        let yes = || Ok(());
+        assert!(replace(&app, &package, yes).is_err(), "there is no old one");
 
         std::fs::write(&app, "1").unwrap();
         std::fs::set_permissions(&app, PermissionsExt::from_mode(0o755)).unwrap();
-        replace(&app, &package).unwrap();
+        let cancelled = || Err(UpdateError::Cancelled);
+        assert!(replace(&app, &package, cancelled).is_err());
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "1");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        replace(&app, &package, yes).unwrap();
         assert_eq!(std::fs::read_to_string(&app).unwrap(), "2");
         let mode = std::fs::metadata(&app).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o755);

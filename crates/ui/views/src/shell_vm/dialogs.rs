@@ -319,6 +319,7 @@ impl ShellVm {
             matches!(
                 u.status(),
                 UpdateStatus::Downloading(..)
+                    | UpdateStatus::Preparing(_)
                     | UpdateStatus::Installing(_)
                     | UpdateStatus::Installed
             )
@@ -391,7 +392,7 @@ impl ShellVm {
         let status = updates.status();
         match action {
             UpdateAction::Install => updates.install(),
-            UpdateAction::CancelDownload => {
+            UpdateAction::Cancel => {
                 updates.cancel();
                 self.update.close(&updates.status());
             }

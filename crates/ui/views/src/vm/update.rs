@@ -9,7 +9,7 @@ pub enum UpdateAction {
     Install,
     /// Opens the page of the release.
     OpenPage,
-    CancelDownload,
+    Cancel,
     Close,
 }
 
@@ -61,7 +61,14 @@ impl UpdatePrompt {
                 true,
                 "update.downloading",
                 tf("update.downloading_hint", &[("percent", percent)]),
-                button("update.cancel", UpdateAction::CancelDownload),
+                button("update.cancel", UpdateAction::Cancel),
+                None,
+            ),
+            UpdateStatus::Preparing(_) => (
+                true,
+                "update.installing",
+                t("update.installing_hint"),
+                button("update.cancel", UpdateAction::Cancel),
                 None,
             ),
             UpdateStatus::Installing(_) | UpdateStatus::Installed => (
@@ -103,7 +110,9 @@ pub fn update_line(status: &UpdateStatus) -> (String, Option<(String, UpdateLine
             Some((t("update.show"), UpdateLine::Show)),
         ),
         UpdateStatus::Downloading(..) => (t("update.downloading"), None),
-        UpdateStatus::Installing(_) | UpdateStatus::Installed => (t("update.installing"), None),
+        UpdateStatus::Preparing(_) | UpdateStatus::Installing(_) | UpdateStatus::Installed => {
+            (t("update.installing"), None)
+        }
     }
 }
 
@@ -155,6 +164,18 @@ mod tests {
     }
 
     #[test]
+    fn can_be_cancelled_until_the_app_is_replaced() {
+        let p = UpdatePrompt::default();
+        let v = || new("1.1.0", true);
+        let cancel = |s| p.dialog(&s).unwrap().cancel.map(|b| b.1);
+        let yes = Some(UpdateAction::Cancel);
+        assert_eq!(cancel(UpdateStatus::Downloading(v(), 40)), yes);
+        assert_eq!(cancel(UpdateStatus::Preparing(v())), yes);
+        assert_eq!(cancel(UpdateStatus::Installing(v())), None);
+        assert_eq!(cancel(UpdateStatus::Installed), None);
+    }
+
+    #[test]
     fn everything_has_its_words() {
         let v = || new("1.1.0", true);
         let p = UpdatePrompt::default();
@@ -166,6 +187,7 @@ mod tests {
             UpdateStatus::Available(v()),
             UpdateStatus::Available(new("1.1.0", false)),
             UpdateStatus::Downloading(v(), 40),
+            UpdateStatus::Preparing(v()),
             UpdateStatus::Installing(v()),
             UpdateStatus::Installed,
             UpdateStatus::Failed(v()),
