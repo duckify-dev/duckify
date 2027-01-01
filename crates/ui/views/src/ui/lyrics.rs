@@ -64,6 +64,8 @@ pub fn render(
     body_key: String,
     position: Duration,
     full: bool,
+    // Room that the buttons of the window take at the top.
+    top_inset: Pixels,
     scroll: &ScrollHandle,
     shell: &Entity<ShellVm>,
     t: &Theme,
@@ -167,7 +169,7 @@ pub fn render(
         .items_center()
         .gap(m.space_4)
         .px(m.space_8)
-        .pt(m.space_6)
+        .pt(top_inset.max(m.space_6))
         .pb(m.space_4)
         .when_some(header, |d, h| {
             d.child(
