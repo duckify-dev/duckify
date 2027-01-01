@@ -169,6 +169,10 @@ rename = "Rename"
 delete_folder = "Delete folder"
 move_to = "Move to {name}"
 remove_from_folder = "Remove from folder"
+pin = "Pin to sidebar"
+unpin = "Unpin from sidebar"
+show_pins = "Show pinned playlists"
+hide_pins = "Hide pinned playlists"
 open = "Open"
 
 [menu]

@@ -78,6 +78,9 @@ pub struct SidebarVm {
     pub playlists: Vec<PlaylistEntry>,
     /// Liked Songs, folders, then top-level playlists.
     pub library: Vec<LibraryEntry>,
+    /// Those pinned to the rail, in the order they were pinned.
+    pub pins: Vec<PlaylistEntry>,
+    pub pins_folded: bool,
     pub loading: bool,
     pub error: Option<String>,
 }
@@ -131,6 +134,12 @@ impl SidebarVm {
             Loadable::Loading | Loadable::NotLoaded => (Vec::new(), true, None),
             Loadable::Failed(e) => (Vec::new(), false, Some(e.clone())),
         };
+        // A pinned playlist that is not in the library any more drops out.
+        let pins = layout.pins().iter();
+        let pins = pins
+            .filter_map(|id| playlists.iter().find(|p| p.id == *id))
+            .cloned()
+            .collect();
         // The library follows the user's own order.
         let mut ordered: Vec<&PlaylistEntry> = playlists.iter().collect();
         layout.sort(&mut ordered, |p| &p.id);
@@ -161,6 +170,8 @@ impl SidebarVm {
             nav,
             playlists,
             library,
+            pins,
+            pins_folded: layout.pins_folded(),
             loading,
             error,
         }
@@ -275,6 +286,23 @@ mod tests {
         assert_eq!(library, ["p3", "p1", "p2"]);
         // "For you" and the menus keep Spotify's order.
         assert_eq!(vm.playlists[0].id.as_str(), "p1");
+    }
+
+    #[test]
+    fn pins_keep_their_order_and_only_those_in_the_library_show() {
+        let mut s = AppState::default();
+        let mut layout = LibraryLayout::default();
+        for id in ["p2", "gone", "p1"] {
+            layout.pin(PlaylistId::new(id));
+        }
+        let pins = |s: &AppState| -> Vec<String> {
+            let vm = SidebarVm::from_state(s, &Route::Home, true, &layout);
+            vm.pins.iter().map(|p| p.id.to_string()).collect()
+        };
+        assert!(pins(&s).is_empty(), "nothing is loaded yet");
+        let all = ["p1", "p2", "p3"].map(|id| fake_playlist(id, id));
+        s.library.playlists = Loadable::Loaded(all.to_vec());
+        assert_eq!(pins(&s), ["p2", "p1"]);
     }
 
     #[test]

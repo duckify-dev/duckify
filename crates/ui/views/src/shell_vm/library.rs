@@ -149,6 +149,30 @@ impl ShellVm {
         }
     }
 
+    pub fn pins_scroll(&self) -> &gpui::ScrollHandle {
+        &self.pins_scroll
+    }
+
+    /// Pins the playlist to the sidebar, or takes it off.
+    pub fn toggle_pin(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        self.menu = None;
+        if self.layout.is_pinned(&id) {
+            self.edit_layout(|l| l.unpin(&id), cx);
+            return;
+        }
+        // The new one goes last, maybe out of sight.
+        let library = &self.state.library;
+        let pins = self.layout.pins().iter();
+        let last = pins.filter(|p| library.playlist(p).is_some()).count();
+        self.pins_scroll.scroll_to_item(last);
+        self.edit_layout(|l| l.pin(id), cx);
+    }
+
+    /// Folds the pinned playlists away, or shows them again.
+    pub fn toggle_pins(&mut self, cx: &mut Context<Self>) {
+        self.edit_layout(LibraryLayout::toggle_pins, cx);
+    }
+
     pub fn playlist_drag(&self) -> Option<&PlaylistDrag> {
         self.playlist_drag.as_ref()
     }
@@ -281,8 +305,14 @@ impl ShellVm {
     /// Takes the playlist out of the library; leaves its page if it is open.
     pub fn delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
         self.menu = None;
-        if self.layout.folder_of(&id).is_some() {
-            self.edit_layout(|l| l.move_playlist(&id, None), cx);
+        if self.layout.folder_of(&id).is_some() || self.layout.is_pinned(&id) {
+            self.edit_layout(
+                |l| {
+                    l.move_playlist(&id, None);
+                    l.unpin(&id);
+                },
+                cx,
+            );
         }
         if *self.route() == Route::Playlist(id.clone()) {
             self.navigate(Route::Home, cx);

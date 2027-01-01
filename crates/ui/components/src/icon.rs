@@ -73,6 +73,8 @@ icons! {
     Grip => "grip", r#"<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" fill="none" stroke="black" stroke-width="2.6" stroke-linecap="round"/>"#;
     Plus => "plus", r#"<path d="M12 5v14M5 12h14" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
     More => "more", r#"<circle cx="5" cy="12" r="1.8" fill="black"/><circle cx="12" cy="12" r="1.8" fill="black"/><circle cx="19" cy="12" r="1.8" fill="black"/>"#;
+    Pin => "pin", r#"<path d="M8.5 4h7M9.8 4v6L6.5 14.5h11L14.2 10V4M12 14.5V21" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    PinFilled => "pin-filled", r#"<path d="M8.5 4h7M9.8 4v6L6.5 14.5h11L14.2 10V4zM12 14.5V21" fill="black" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Warning => "warning", r#"<path fill-rule="evenodd" d="M10.3 4.2a2 2 0 0 1 3.4 0l8.3 14.3a2 2 0 0 1-1.7 3H3.7a2 2 0 0 1-1.7-3zM11 9h2v6h-2zM12 16.7a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z" fill="black"/>"#;
     Radio => "radio", r#"<circle cx="12" cy="12" r="2" fill="black"/><path d="M8.1 15.9a5.5 5.5 0 0 1 0-7.8M15.9 8.1a5.5 5.5 0 0 1 0 7.8M5.3 18.7a9.5 9.5 0 0 1 0-13.4M18.7 5.3a9.5 9.5 0 0 1 0 13.4" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
     Clock => "clock", r#"<circle cx="12" cy="12" r="8" fill="none" stroke="black" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
