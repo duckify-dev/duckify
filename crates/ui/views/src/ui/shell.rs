@@ -406,7 +406,7 @@ impl Shell {
                 bottom: m.bar_margin_bottom.to_f64(),
                 height: m.bar_height.to_f64(),
                 radius: m.radius_xl.to_f64(),
-                dark: t.appearance == duckify_theme::Appearance::Dark,
+                dark: t.appearance.is_dark(),
                 visible: !hidden,
                 window: (size.width.to_f64(), size.height.to_f64()),
             },

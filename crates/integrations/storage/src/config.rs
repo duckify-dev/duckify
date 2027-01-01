@@ -22,7 +22,7 @@
 //! curve = "equal_power"               # none | linear | equal_power
 //!
 //! [ui]
-//! appearance = "dark"                 # system | dark | light
+//! appearance = "dark"                 # system | dark | light | black
 //! # home_sections = ["now_playing", "top_songs"]   # their order on Home
 //! # home_hidden = ["top_mixes"]
 //! now_playing_small = false           # one row over the queue, without the large cover
@@ -84,6 +84,8 @@ pub enum Theme {
     #[default]
     Dark,
     Light,
+    /// Dark on pure black, for OLED screens.
+    Black,
 }
 
 /// UI accent family, separate from the light/dark appearance setting.
@@ -942,7 +944,7 @@ mod tests {
         let (_d, s) = store();
         std::fs::create_dir_all(s.path().parent().unwrap()).unwrap();
         std::fs::write(s.path(), "version = 1\n[ui]\ntheme = \"system\"\n").unwrap();
-        for theme in [Theme::System, Theme::Light, Theme::Dark] {
+        for theme in [Theme::System, Theme::Light, Theme::Black, Theme::Dark] {
             s.update(|c| c.ui.theme = theme).unwrap();
             s.update(|c| c.audio.eq_enabled = !c.audio.eq_enabled)
                 .unwrap();

@@ -67,6 +67,7 @@ pub fn appearance_from_config(theme: ConfigTheme) -> AppearanceMode {
         ConfigTheme::System => AppearanceMode::System,
         ConfigTheme::Dark => AppearanceMode::Dark,
         ConfigTheme::Light => AppearanceMode::Light,
+        ConfigTheme::Black => AppearanceMode::Black,
     }
 }
 
@@ -75,6 +76,7 @@ fn appearance_to_config(mode: AppearanceMode) -> ConfigTheme {
         AppearanceMode::System => ConfigTheme::System,
         AppearanceMode::Dark => ConfigTheme::Dark,
         AppearanceMode::Light => ConfigTheme::Light,
+        AppearanceMode::Black => ConfigTheme::Black,
     }
 }
 

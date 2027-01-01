@@ -271,6 +271,8 @@ pub fn banner(shell: &Entity<ShellVm>, t: &Theme) -> Div {
             .py(m.space_3)
             .rounded(m.radius_lg)
             .bg(c.card)
+            .border(t.panel_border())
+            .border_color(c.card_border)
             .text_size(m.text_small + px(1.))
             .child(
                 div()

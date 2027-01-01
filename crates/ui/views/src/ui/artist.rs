@@ -35,6 +35,8 @@ fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
         .p(m.space_6)
         .rounded(m.radius_xl)
         .bg(c.card)
+        .border(t.panel_border())
+        .border_color(c.card_border)
         // The same soft wash as behind a playlist's cover.
         .child(
             div()

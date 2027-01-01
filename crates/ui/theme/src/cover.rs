@@ -125,17 +125,21 @@ impl CoverColor {
 impl Palette {
     /// The palette in the colors of a cover.
     pub fn with_cover(mut self, cover: CoverColor, appearance: Appearance) -> Self {
-        let dark = appearance == Appearance::Dark;
+        let dark = appearance.is_dark();
         // A light surface shows much less chroma before it looks painted.
         let (base, raised, header) = if dark {
             (0.028, 0.036, 0.065)
         } else {
             (0.010, 0.018, 0.035)
         };
-        self.window_bg = cover.tint(self.window_bg, base);
-        self.sidebar = cover.tint(self.sidebar, raised);
+        // Pure black stays so under every cover.
+        if appearance != Appearance::Black {
+            self.window_bg = cover.tint(self.window_bg, base);
+            self.sidebar = cover.tint(self.sidebar, raised);
+            self.card = cover.tint(self.card, raised);
+        }
         self.bar = cover.tint(self.bar, raised);
-        self.card = cover.tint(self.card, raised);
+        self.raised = cover.tint(self.raised, raised);
         self.card_hover = cover.tint(self.card_hover, raised);
         self.header_tint = cover.tint(self.header_tint, header);
 
@@ -156,6 +160,7 @@ impl Palette {
             self.sidebar,
             self.card,
             self.card_hover,
+            self.raised,
             self.header_tint,
         ];
         let selected: Vec<_> = surfaces.iter().map(|s| over(self.selected, *s)).collect();
@@ -201,6 +206,8 @@ impl Palette {
             danger: mix(self.danger, to.danger),
             card: mix(self.card, to.card),
             card_hover: mix(self.card_hover, to.card_hover),
+            card_border: mix(self.card_border, to.card_border),
+            raised: mix(self.raised, to.raised),
         }
     }
 }
@@ -368,7 +375,7 @@ mod tests {
 
     #[test]
     fn text_is_readable_for_every_cover() {
-        for appearance in [Appearance::Dark, Appearance::Light] {
+        for appearance in [Appearance::Dark, Appearance::Light, Appearance::Black] {
             let base = Palette::new(appearance);
             for hue in (0..360).step_by(6) {
                 for chroma in [0.045, 0.1, 0.2, 0.32] {
@@ -392,6 +399,7 @@ mod tests {
             p.sidebar,
             p.card,
             p.card_hover,
+            p.raised,
             p.header_tint,
             Hsla { a: 1., ..p.bar },
         ] {
@@ -401,6 +409,11 @@ mod tests {
         }
         if appearance == Appearance::Light {
             assert!(contrast(p.card, p.window_bg) >= 1.2, "{}", at("section"));
+        }
+        if appearance == Appearance::Black {
+            for large in [p.window_bg, p.sidebar, p.card] {
+                assert_eq!(large, gpui::black(), "{}", at("black"));
+            }
         }
         let selected = over(p.selected, p.window_bg);
         assert!(contrast(p.accent_text, selected) >= 4.5, "{}", at("chosen"));

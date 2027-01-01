@@ -485,6 +485,8 @@ fn hero(
         .p(m.space_6)
         .rounded(m.radius_xl)
         .bg(c.card)
+        .border(t.panel_border())
+        .border_color(c.card_border)
         // Soft palette wash behind the playlist cover and title.
         .child(
             div()
@@ -604,7 +606,14 @@ pub fn render(
                             .px(m.space_4)
                             .pt(m.space_3)
                             .bg(t.colors.card)
-                            .when(vm.rows.is_empty(), |d| d.pb(m.space_3).rounded(m.radius_xl))
+                            .border_color(t.colors.card_border)
+                            .border_t(t.panel_border())
+                            .border_x(t.panel_border())
+                            .when(vm.rows.is_empty(), |d| {
+                                d.pb(m.space_3)
+                                    .rounded(m.radius_xl)
+                                    .border_b(t.panel_border())
+                            })
                             .when(!vm.rows.is_empty(), |d| {
                                 d.rounded_t(m.radius_xl).pb(m.space_2)
                             })
@@ -651,7 +660,13 @@ pub fn render(
                     .w_full()
                     .px(m.space_4)
                     .bg(t.colors.card)
-                    .when(last, |d| d.rounded_b(m.radius_xl).pb(m.space_4))
+                    .border_color(t.colors.card_border)
+                    .border_x(t.panel_border())
+                    .when(last, |d| {
+                        d.rounded_b(m.radius_xl)
+                            .pb(m.space_4)
+                            .border_b(t.panel_border())
+                    })
                     .child(content),
             )
             .into_any_element()

@@ -204,11 +204,13 @@ pub(super) fn card(t: &Theme) -> Div {
         .p(m.space_6)
         .rounded(m.radius_xl)
         .bg(c.card)
+        .border(t.panel_border())
+        .border_color(c.card_border)
 }
 
 /// Width of a row in the list.
 fn row_width(t: &Theme) -> Pixels {
-    t.metrics.queue_width - t.metrics.space_4 * 3.
+    t.metrics.queue_width - t.metrics.space_4 * 3. - t.panel_border() * 2.
 }
 
 fn list_label(t: &Theme, key: &str) -> Div {
@@ -255,7 +257,9 @@ pub fn render(
         .gap(m.space_2)
         .p(m.space_4)
         .rounded(m.radius_xl)
-        .bg(c.card);
+        .bg(c.card)
+        .border(t.panel_border())
+        .border_color(c.card_border);
     if !show_now_playing {
         next =
             next.child(

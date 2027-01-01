@@ -33,7 +33,7 @@ pub enum AccentPalette {
     Cover,
 }
 
-use gpui::{App, Global};
+use gpui::{px, App, Global, Pixels};
 
 /// Platforma za koju se bira varijanta izgleda.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -70,12 +70,19 @@ pub enum Appearance {
     #[default]
     Dark,
     Light,
+    /// Dark on pure black, where an OLED screen turns its pixels off.
+    Black,
 }
 
 impl Appearance {
+    /// Light text on a dark background.
+    pub const fn is_dark(self) -> bool {
+        !matches!(self, Self::Light)
+    }
+
     pub const fn toggled(self) -> Self {
         match self {
-            Self::Dark => Self::Light,
+            Self::Dark | Self::Black => Self::Light,
             Self::Light => Self::Dark,
         }
     }
@@ -88,6 +95,7 @@ pub enum AppearanceMode {
     #[default]
     Dark,
     Light,
+    Black,
 }
 
 impl AppearanceMode {
@@ -97,6 +105,7 @@ impl AppearanceMode {
             Self::System => system,
             Self::Dark => Appearance::Dark,
             Self::Light => Appearance::Light,
+            Self::Black => Appearance::Black,
         }
     }
 }
@@ -150,6 +159,14 @@ impl Theme {
 
     pub fn is_windows(&self) -> bool {
         self.platform == Platform::Windows
+    }
+
+    /// Width of the line around panels: on pure black they are as black as the page.
+    pub fn panel_border(&self) -> Pixels {
+        match self.appearance {
+            Appearance::Black => px(1.),
+            Appearance::Dark | Appearance::Light => Pixels::ZERO,
+        }
     }
 
     /// Postavlja temu kao globalnu vrednost GPUI aplikacije.
@@ -211,7 +228,7 @@ mod tests {
     fn cover_changes_only_the_cover_palette() {
         let cover = CoverColor::from_rgb(&[220, 60, 30].repeat(64), 8);
         assert!(cover.is_some());
-        for appearance in [Appearance::Dark, Appearance::Light] {
+        for appearance in [Appearance::Dark, Appearance::Light, Appearance::Black] {
             let theme = |palette| Theme::with_palette(Platform::MacOs, appearance, palette);
             let green = theme(AccentPalette::Green);
             assert_eq!(green.with_cover(cover).colors, green.colors);
@@ -235,6 +252,7 @@ mod tests {
             assert_eq!(AppearanceMode::System.resolve(system), system);
             assert_eq!(AppearanceMode::Dark.resolve(system), Appearance::Dark);
             assert_eq!(AppearanceMode::Light.resolve(system), Appearance::Light);
+            assert_eq!(AppearanceMode::Black.resolve(system), Appearance::Black);
         }
     }
 

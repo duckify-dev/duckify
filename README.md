@@ -31,7 +31,7 @@ Music plays directly on your computer, through the built-in player or Spotify So
 - **[ListenBrainz](https://listenbrainz.org):** record the songs you play on your public profile, free of charge. Off until you connect an account in Settings.
 - **Spotify Connect:** see your other devices, move the music to them and control them.
 - **In the background:** a mini player, media keys, a menu bar or tray icon and a sleep timer. On Linux the tray icon needs a desktop that has a tray: GNOME shows it only with the AppIndicator extension, which Ubuntu already has.
-- **Your look:** light and dark, with a color from the album cover or one of six palettes.
+- **Your look:** light, dark and black (for OLED), with a color from the album cover or one of six palettes.
 
 ## On Linux
 
