@@ -221,6 +221,7 @@ fn describe(status: &EngineStatus) -> (String, Option<String>) {
         EngineStatus::NeedsKey => (t_("engine.needs_key"), Some(t_("engine.key_help"))),
         EngineStatus::Downloading => (t_("engine.downloading"), None),
         EngineStatus::Starting => (t_("engine.starting"), None),
+        EngineStatus::Connecting => (t_("engine.connecting"), None),
         EngineStatus::Pairing(name) => (
             t_("engine.pairing"),
             Some(tf("engine.pairing_help", &[("name", name)])),

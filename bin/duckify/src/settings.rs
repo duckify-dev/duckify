@@ -203,6 +203,7 @@ impl duckify_views::EngineHook for Engine {
             S::NeedsKey => E::NeedsKey,
             S::Downloading => E::Downloading,
             S::Starting => E::Starting,
+            S::Connecting => E::Connecting,
             S::Pairing => E::Pairing(soloist.name()),
             S::Ready => E::Ready,
             S::Failed(e) => E::Failed(e),
