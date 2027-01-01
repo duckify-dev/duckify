@@ -3,6 +3,7 @@
 
 mod dialogs;
 mod equalizer;
+mod hover_name;
 mod library;
 mod lyrics;
 mod menus;
@@ -11,6 +12,7 @@ mod playlist_edit;
 mod settings;
 mod volume;
 
+pub use hover_name::Named;
 pub(crate) use panels::KeptNowPlayingSmall;
 pub use playlist_edit::{NewCover, PlaylistEditVm};
 pub use settings::Dropdown;
@@ -94,8 +96,8 @@ pub struct ShellVm {
     /// Scroll of the playlists pinned to the sidebar.
     pins_scroll: gpui::ScrollHandle,
     pin_drag: Option<PinDrag>,
-    /// The pointer is over the Settings button, and the glass player bar shows its name.
-    settings_hovered: bool,
+    /// The button under the pointer, and whether its name shows.
+    hover_name: hover_name::HoverName,
     /// Part of the library on screen, and how many of its cards are shown.
     library_tab: LibraryTab,
     library_shown: usize,
@@ -446,7 +448,7 @@ impl ShellVm {
             layout_path,
             pins_scroll: gpui::ScrollHandle::new(),
             pin_drag: None,
-            settings_hovered: false,
+            hover_name: Default::default(),
             library_tab: LibraryTab::default(),
             library_shown: LIBRARY_STEP,
             playlist_drag: None,
