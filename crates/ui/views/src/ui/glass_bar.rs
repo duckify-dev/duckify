@@ -3,6 +3,7 @@
 
 use super::player_bar::{self, Surface};
 use super::shell::Shell;
+use super::sidebar;
 use crate::glass::{self, Glass, Placement};
 use crate::shell_vm::ShellVm;
 use duckify_theme::ActiveTheme;
@@ -25,7 +26,8 @@ impl Render for GlassBar {
         let t = cx.theme().clone();
         let m = &t.metrics;
         let width = window.viewport_size().width;
-        let vm = self.vm.clone();
+        let (vm, left_settings) = (self.vm.clone(), self.vm.clone());
+        let names_settings = self.vm.read(cx).settings_hovered();
         div()
             .size_full()
             .text_color(t.colors.text)
@@ -38,6 +40,12 @@ impl Render for GlassBar {
                 vm.update(cx, |s, cx| s.close_menu(cx));
                 in_main_window(cx, Shell::focus_page);
             })
+            // The main window may not hear that the pointer went from its button to here.
+            .when(names_settings, |d| {
+                d.on_mouse_move(move |_, _, cx| {
+                    left_settings.update(cx, |s, cx| s.hover_settings(false, cx))
+                })
+            })
             .child(player_bar::of_shell(
                 &self.vm,
                 Surface::Glass,
@@ -45,6 +53,9 @@ impl Render for GlassBar {
                 &t,
                 cx,
             ))
+            .when(names_settings, |d| {
+                d.child(sidebar::settings_name_on_glass(&t))
+            })
     }
 }
 

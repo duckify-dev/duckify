@@ -174,6 +174,18 @@ impl ShellVm {
         self.edit_layout(LibraryLayout::toggle_pins, cx);
     }
 
+    /// Not while the lyrics fill the window: the button is not there then.
+    pub fn settings_hovered(&self) -> bool {
+        self.settings_hovered && !self.lyrics_full()
+    }
+
+    pub fn hover_settings(&mut self, over: bool, cx: &mut Context<Self>) {
+        if self.settings_hovered != over {
+            self.settings_hovered = over;
+            cx.notify();
+        }
+    }
+
     pub fn pin_drag(&self) -> Option<&PinDrag> {
         self.pin_drag.as_ref()
     }
