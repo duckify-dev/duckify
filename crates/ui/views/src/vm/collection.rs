@@ -1,7 +1,7 @@
 //! Saved albums, and followed artists and podcasts in the library.
 
 use super::{AlbumCard, ArtistCard, PartStatus, Words};
-use duckify_app::{AppState, FollowAccess, Loadable};
+use duckify_app::{Access, AppState, Loadable};
 use duckify_domain::{Album, Artist};
 use std::sync::Arc;
 
@@ -92,10 +92,7 @@ pub fn followed_artists(
     words: &Words,
     shown: usize,
 ) -> Option<CollectionVm<ArtistCard>> {
-    let allowed = matches!(
-        s.library.follow_access,
-        FollowAccess::Unknown | FollowAccess::Allowed
-    );
+    let allowed = matches!(s.library.follow_access, Access::Unknown | Access::Allowed);
     let matches = |a: &Artist| words.are_in(&[&a.name]);
     allowed.then(|| CollectionVm::new(&s.library.followed, shown, matches, |a| ArtistCard::from(a)))
 }
@@ -150,11 +147,11 @@ mod tests {
             genres: vec![],
         };
         s.library.followed = Loadable::Loaded(Arc::new(vec![artist]));
-        s.library.follow_access = FollowAccess::Allowed;
+        s.library.follow_access = Access::Allowed;
         assert_eq!(followed_artists(&s, &any, 9).unwrap().total, 1);
         let vm = followed_artists(&s, &Words::new("x"), 9).unwrap();
         assert_eq!((vm.found, vm.total), (0, 1));
-        for access in [FollowAccess::Needed, FollowAccess::Asking] {
+        for access in [Access::Needed, Access::Asking] {
             s.library.follow_access = access;
             assert!(followed_artists(&s, &any, 9).is_none());
         }

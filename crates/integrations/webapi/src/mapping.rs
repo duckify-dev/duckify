@@ -7,8 +7,9 @@
 use crate::http::HttpResponse;
 use duckify_domain::ports::{FollowedArtists, HeardTrack, PlayedFrom};
 use duckify_domain::{
-    Album, AlbumDetails, AlbumId, AlbumKind, AlbumRef, Artist, ArtistId, ArtistRef, CatalogError,
-    Image, Page, PageReq, Playlist, PlaylistId, SearchResults, Track, TrackId, UserId, UserRef,
+    plain_text, Album, AlbumDetails, AlbumId, AlbumKind, AlbumRef, Artist, ArtistId, ArtistRef,
+    CatalogError, Image, Page, PageReq, Playlist, PlaylistDetails, PlaylistId, SearchResults,
+    Track, TrackId, UserId, UserRef,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -321,6 +322,8 @@ struct PlaylistDto {
     #[serde(default)]
     collaborative: bool,
     #[serde(default)]
+    public: Option<bool>,
+    #[serde(default)]
     snapshot_id: Option<String>,
     /// Od februara 2026: `items` (sa `total`).
     #[serde(default)]
@@ -340,6 +343,30 @@ struct PagingDto<T> {
     limit: u32,
     #[serde(default)]
     total: u32,
+}
+
+/// The pictures of a playlist on their own.
+pub(crate) fn playlist_cover(body: &str) -> Result<Vec<Image>, CatalogError> {
+    Ok(images(
+        parse::<Option<Vec<ImageDto>>>(body)?.unwrap_or_default(),
+    ))
+}
+
+/// Spotify refuses an empty description, so a blank one takes its place. It is none
+/// again when the playlist is read.
+pub(crate) fn details_body(d: &PlaylistDetails) -> String {
+    let mut body = serde_json::Map::new();
+    if let Some(name) = &d.name {
+        body.insert("name".into(), name.as_str().into());
+    }
+    if let Some(text) = &d.description {
+        let text = if text.is_empty() { " " } else { text.as_str() };
+        body.insert("description".into(), text.into());
+    }
+    if let Some(public) = d.public {
+        body.insert("public".into(), public.into());
+    }
+    serde_json::Value::Object(body).to_string()
 }
 
 #[derive(Deserialize)]
@@ -601,7 +628,10 @@ fn map_playlist(p: PlaylistDto) -> Playlist {
     Playlist {
         id: PlaylistId::new(p.id),
         name: p.name,
-        description: p.description.filter(|d| !d.is_empty()),
+        description: p
+            .description
+            .map(|d| plain_text(&d).trim().to_owned())
+            .filter(|d| !d.is_empty()),
         owner: UserRef {
             id: UserId::new(p.owner.id),
             display_name: p.owner.display_name,
@@ -609,6 +639,7 @@ fn map_playlist(p: PlaylistDto) -> Playlist {
         images: images(p.images.unwrap_or_default()),
         total_tracks: total,
         collaborative: p.collaborative,
+        public: p.public,
         snapshot_id: p.snapshot_id,
     }
 }

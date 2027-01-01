@@ -1,8 +1,8 @@
 //! Biblioteka korisnika: plejliste i omiljene pesme.
 
 use crate::{
-    Album, AlbumId, Artist, ArtistId, CatalogError, Page, PageReq, Playlist, PlaylistId, Track,
-    TrackId,
+    Album, AlbumId, Artist, ArtistId, CatalogError, Image, Page, PageReq, Playlist,
+    PlaylistDetails, PlaylistId, Track, TrackId,
 };
 use std::future::Future;
 
@@ -34,7 +34,15 @@ pub trait PlaylistReader: Send + Sync {
         &self,
         id: &PlaylistId,
     ) -> impl Future<Output = Result<Option<String>, CatalogError>> + Send;
+    /// Its picture as it is on the server right now.
+    fn cover(
+        &self,
+        id: &PlaylistId,
+    ) -> impl Future<Output = Result<Vec<Image>, CatalogError>> + Send;
 }
+
+/// The most bytes [`PlaylistWriter::set_cover`] takes.
+pub const COVER_MAX_BYTES: usize = 190_000;
 
 pub trait PlaylistWriter: Send + Sync {
     /// Creates an empty private playlist owned by the user.
@@ -66,10 +74,19 @@ pub trait PlaylistWriter: Send + Sync {
         places: &[u32],
         snapshot: &str,
     ) -> impl Future<Output = Result<Option<String>, CatalogError>> + Send;
-    fn rename(
+    /// Only for the user's own playlists, like [`set_cover`](Self::set_cover).
+    fn change_details(
         &self,
         id: &PlaylistId,
-        name: &str,
+        details: &PlaylistDetails,
+    ) -> impl Future<Output = Result<(), CatalogError>> + Send;
+    /// Gives the playlist this JPEG for a picture. It may take the service a moment to
+    /// show it. `Forbidden` when the login does not allow it; see
+    /// [`Permission::Covers`](super::Permission::Covers).
+    fn set_cover(
+        &self,
+        id: &PlaylistId,
+        jpeg: &[u8],
     ) -> impl Future<Output = Result<(), CatalogError>> + Send;
     /// Moves the item at `from` in front of the one at `before` (the number of items =
     /// to the end). Both count from 0 over all items of version `snapshot`, also those
@@ -113,7 +130,7 @@ pub struct FollowedArtists {
 /// Albums in the user's library, and the podcasts and artists they follow.
 ///
 /// What concerns artists answers `Forbidden` when the login does not allow it; see
-/// [`AuthProvider::allow_following`](super::AuthProvider::allow_following).
+/// [`Permission::Following`](super::Permission::Following).
 pub trait Collection: Send + Sync {
     /// Saved last first.
     fn saved_albums(

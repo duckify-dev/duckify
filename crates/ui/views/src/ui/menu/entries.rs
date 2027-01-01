@@ -5,7 +5,7 @@ use super::{separate, t, Entry, Item};
 use crate::shell_vm::{MenuKind, ShellVm, TracksStep};
 use crate::vm::{Route, ShareLink, Sort, SortBy};
 use duckify_app::{PlayContext, QueueLocation, Radio};
-use duckify_components::{IconName, TextField};
+use duckify_components::IconName;
 use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
 use gpui::{App, Context, Entity, Window};
 use std::rc::Rc;
@@ -20,7 +20,6 @@ pub(super) fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec
     match kind {
         MenuKind::Create => create_entries(shell),
         MenuKind::Playlist(id) => playlist_entries(id, shell, cx),
-        MenuKind::RenamePlaylist(_, field) => rename_playlist_entries(field, shell),
         MenuKind::DeletePlaylist(id) => delete_playlist_entries(id, vm, shell),
         MenuKind::Album(id) => album_entries(id, shell, cx),
         MenuKind::Artist(id) => artist_entries(id, shell, cx),
@@ -425,13 +424,13 @@ fn playlist_entries(id: &PlaylistId, shell: &Entity<ShellVm>, cx: &App) -> Vec<E
     let own = vm.owns(id);
     if own {
         let id = id.clone();
-        let rename = item(
-            t("sidebar.rename"),
+        let edit = item(
+            t("menu.edit_playlist"),
             IconName::Pencil,
             shell,
-            move |s, w, cx| s.ask_playlist_name(id.clone(), w.mouse_position(), w, cx),
+            move |s, w, cx| s.edit_playlist(id.clone(), w, cx),
         );
-        out.push(rename.keep().into());
+        out.push(edit.into());
     }
     let label = t(if own {
         "menu.delete_playlist"
@@ -444,17 +443,6 @@ fn playlist_entries(id: &PlaylistId, shell: &Entity<ShellVm>, cx: &App) -> Vec<E
     });
     out.push(delete.danger().keep().into());
     out
-}
-
-fn rename_playlist_entries(field: &Entity<TextField>, shell: &Entity<ShellVm>) -> Vec<Entry> {
-    let save = item(t("menu.save"), IconName::Pencil, shell, |s, _, cx| {
-        s.finish_playlist_name(cx)
-    });
-    vec![
-        Entry::Field(field.clone()),
-        save.keep().into(),
-        cancel_item(shell),
-    ]
 }
 
 fn delete_playlist_entries(id: &PlaylistId, vm: &ShellVm, shell: &Entity<ShellVm>) -> Vec<Entry> {

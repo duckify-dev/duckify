@@ -1,7 +1,10 @@
 //! Text input field (search, settings).
 //!
+//! One row that scrolls, or with [`TextField::wrapping`] as many as the text needs.
 //! Typing, moving, selecting with the mouse and with Shift, copy, cut and paste.
 //! Escape clears it. No IME. Emits [`TextFieldEvent::Changed`] after every change.
+
+mod wrapped;
 
 use crate::text_edit::{Step, TextEdit};
 use crate::{Icon, IconName};
@@ -10,7 +13,8 @@ use gpui::{
     actions, div, fill, point, prelude::*, relative, size, App, Bounds, ClipboardItem, Context,
     ElementId, Entity, EventEmitter, FocusHandle, Focusable, GlobalElementId, InspectorElementId,
     KeyBinding, KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PaintQuad, Pixels, ShapedLine, SharedString, Style, TextAlign, TextRun, Window,
+    MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextAlign, TextRun,
+    Window,
 };
 
 actions!(duckify, [Cut, Copy, Paste, SelectAll]);
@@ -60,6 +64,10 @@ pub struct TextField {
     scroll: Pixels,
     /// The text as last drawn, to find the character under the mouse.
     drawn: Option<(ShapedLine, Bounds<Pixels>)>,
+    /// Long text goes on in the next row.
+    wraps: bool,
+    /// The same as `drawn`, for a text in rows.
+    wrapped: Option<wrapped::Drawn>,
 }
 
 impl EventEmitter<TextFieldEvent> for TextField {}
@@ -82,6 +90,8 @@ impl TextField {
             selecting: false,
             scroll: Pixels::ZERO,
             drawn: None,
+            wraps: false,
+            wrapped: None,
         }
     }
 
@@ -105,6 +115,18 @@ impl TextField {
 
     pub fn without_icon(mut self) -> Self {
         self.icon = false;
+        self
+    }
+
+    /// Long text goes on in the next row, and the field grows with it.
+    pub fn wrapping(mut self) -> Self {
+        self.wraps = true;
+        self
+    }
+
+    /// No more characters than this can be typed.
+    pub fn with_limit(mut self, characters: usize) -> Self {
+        self.edit.set_limit(characters);
         self
     }
 
@@ -178,12 +200,26 @@ impl TextField {
             cx.stop_propagation();
             return;
         }
+        if let (true, "up" | "down") = (self.wraps, k.key.as_str()) {
+            self.move_row(k.key == "down", k.modifiers.shift);
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         let (mac, masked) = (cfg!(target_os = "macos"), self.masked);
         let mut used = false;
         self.edit(cx, |edit| used = Self::apply_key(edit, k, mac, masked));
         if used {
             cx.stop_propagation();
         }
+    }
+
+    /// Up from the first row is its start, and down from the last one its end.
+    fn move_row(&mut self, down: bool, select: bool) {
+        let drawn = self.wrapped.as_ref();
+        let to = drawn.and_then(|d| d.next_row(self.edit.cursor(), down));
+        let end = if down { self.edit.text().len() } else { 0 };
+        self.edit.move_to(to.unwrap_or(end), select);
     }
 
     /// `false` = nothing to copy; a password never leaves the field.
@@ -205,6 +241,12 @@ impl TextField {
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
             return;
+        };
+        // The rows of a pasted text go on one after another.
+        let text = if self.wraps {
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        } else {
+            text
         };
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
         self.edit(cx, |edit| edit.insert(&text));
@@ -228,12 +270,15 @@ impl TextField {
         }
     }
 
-    /// Offset in the real text of the character nearest to `x` in the window.
-    fn index_at(&self, x: Pixels) -> usize {
+    /// Offset in the real text of the character nearest to `place` in the window.
+    fn index_at(&self, place: Point<Pixels>) -> usize {
+        if let Some(wrapped) = &self.wrapped {
+            return wrapped.index_at(place);
+        }
         let Some((line, bounds)) = &self.drawn else {
             return self.edit.text().len();
         };
-        let at = line.closest_index_for_x(x - bounds.left() + self.scroll);
+        let at = line.closest_index_for_x(place.x - bounds.left() + self.scroll);
         if self.masked {
             let text = self.edit.text();
             text.char_indices()
@@ -246,7 +291,7 @@ impl TextField {
 
     fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
-        let at = self.index_at(e.position.x);
+        let at = self.index_at(e.position);
         match e.click_count {
             2 if !self.masked => self.edit.select_word(at),
             0 | 1 => {
@@ -256,6 +301,33 @@ impl TextField {
             _ => self.edit.select_all(),
         }
         cx.notify();
+    }
+
+    /// Selects while the mouse is dragged. To be called when the text is painted.
+    fn follow_mouse(this: &Entity<Self>, window: &mut Window, cx: &App) {
+        if !this.read(cx).selecting {
+            return;
+        }
+        // On the window, because the mouse may leave the field during a drag.
+        let field = this.clone();
+        window.on_mouse_event(move |e: &MouseMoveEvent, _, _, cx| {
+            field.update(cx, |field, cx| {
+                if e.pressed_button == Some(MouseButton::Left) {
+                    let at = field.index_at(e.position);
+                    field.edit.move_to(at, true);
+                } else {
+                    field.selecting = false;
+                }
+                cx.notify();
+            });
+        });
+        let field = this.clone();
+        window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
+            field.update(cx, |field, cx| {
+                field.selecting = false;
+                cx.notify();
+            });
+        });
     }
 }
 
@@ -383,10 +455,7 @@ impl Element for FieldText {
         if let Some(selection) = paint.selection.take() {
             window.paint_quad(selection);
         }
-        let (scroll, selecting) = {
-            let field = self.0.read(cx);
-            (field.scroll, field.selecting)
-        };
+        let scroll = self.0.read(cx).scroll;
         let origin = point(bounds.left() - scroll, bounds.top());
         let height = window.line_height();
         // A glyph that cannot be drawn is no reason to lose the field.
@@ -399,28 +468,7 @@ impl Element for FieldText {
         let line = paint.line.clone();
         self.0
             .update(cx, |field, _| field.drawn = Some((line, bounds)));
-        if selecting {
-            // On the window, because the mouse may leave the field during a drag.
-            let field = self.0.clone();
-            window.on_mouse_event(move |e: &MouseMoveEvent, _, _, cx| {
-                field.update(cx, |field, cx| {
-                    if e.pressed_button == Some(MouseButton::Left) {
-                        let at = field.index_at(e.position.x);
-                        field.edit.move_to(at, true);
-                    } else {
-                        field.selecting = false;
-                    }
-                    cx.notify();
-                });
-            });
-            let field = self.0.clone();
-            window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
-                field.update(cx, |field, cx| {
-                    field.selecting = false;
-                    cx.notify();
-                });
-            });
-        }
+        TextField::follow_mouse(&self.0, window, cx);
     }
 }
 
@@ -438,6 +486,9 @@ impl Render for TextField {
             .text_color(c.text)
             .map(|d| {
                 if !self.edit.text().is_empty() {
+                    if self.wraps {
+                        return d.child(wrapped::WrappedText(cx.entity()));
+                    }
                     return d.child(FieldText(cx.entity()));
                 }
                 let caret = div()
@@ -470,7 +521,15 @@ impl Render for TextField {
             .items_center()
             .gap(m.space_2 + m.space_1)
             .w_full()
-            .h(m.search_height)
+            .map(|d| {
+                if self.wraps {
+                    d.min_h(window.line_height() * wrapped::ROWS as f32 + m.space_3 * 2.)
+                        .items_start()
+                        .py(m.space_3)
+                } else {
+                    d.h(m.search_height)
+                }
+            })
             .px(m.space_4 - m.space_1)
             .rounded(m.control_radius(m.search_height))
             .bg(c.fill)

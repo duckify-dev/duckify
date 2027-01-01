@@ -9,7 +9,7 @@ use super::duplicates::{already_there, remove_copies, CopiesError, There};
 use super::order::{Move, Moved, Mover};
 use super::undo::{restore, Before, Removal};
 use duckify_domain::ports::{PlaylistReader, PlaylistWriter, SavedTracks};
-use duckify_domain::{CatalogError, Playlist, PlaylistId, Track, TrackId};
+use duckify_domain::{CatalogError, Playlist, PlaylistDetails, PlaylistId, Track, TrackId};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -21,6 +21,14 @@ const PLAYLIST_AT_ONCE: usize = 100;
 const LIKED_AT_ONCE: usize = 40;
 
 type Saved = Result<(), CatalogError>;
+
+/// A picture for a playlist.
+pub(super) struct NewCover {
+    pub playlist: PlaylistId,
+    pub jpeg: Arc<Vec<u8>>,
+    /// The user has just allowed Duckify to change covers.
+    pub allowed: bool,
+}
 
 /// A change that waits its turn.
 pub(super) enum Edit {
@@ -50,10 +58,11 @@ pub(super) enum Edit {
         places: Vec<usize>,
     },
     Delete(PlaylistId),
-    Rename {
+    Change {
         playlist: PlaylistId,
-        name: String,
+        details: PlaylistDetails,
     },
+    Cover(NewCover),
     Like {
         tracks: Vec<TrackId>,
         liked: bool,
@@ -95,11 +104,12 @@ pub(super) enum Edited {
         result: Result<(), CopiesError>,
     },
     Deleted(PlaylistId, Saved),
-    Renamed {
+    Changed {
         playlist: PlaylistId,
-        name: String,
+        details: PlaylistDetails,
         result: Saved,
     },
+    CoverDone(NewCover, Saved),
     LikedPart(Vec<TrackId>, bool),
     LikeDone {
         /// Those that did not change.
@@ -253,13 +263,17 @@ impl<C: PlaylistReader + PlaylistWriter + SavedTracks> Worker<C> {
                 let result = self.catalog.unfollow(&playlist).await;
                 Edited::Deleted(playlist, result)
             }
-            Edit::Rename { playlist, name } => {
-                let result = self.catalog.rename(&playlist, &name).await;
-                Edited::Renamed {
+            Edit::Change { playlist, details } => {
+                let result = self.catalog.change_details(&playlist, &details).await;
+                Edited::Changed {
                     playlist,
-                    name,
+                    details,
                     result,
                 }
+            }
+            Edit::Cover(new) => {
+                let result = self.catalog.set_cover(&new.playlist, &new.jpeg).await;
+                Edited::CoverDone(new, result)
             }
             Edit::Like { mut tracks, liked } => {
                 let (mut done, mut result) = (0, Ok(()));

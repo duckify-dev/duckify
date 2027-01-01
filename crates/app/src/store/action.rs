@@ -1,11 +1,10 @@
 //! Akcije: jedini način da se promeni `AppState`.
 
 use super::state::{
-    AddQuestion, ArtistPage, CachedList, EpisodeProgress, FollowAccess, HomeShelves, KeptPage,
-    KeyCheck, LinkProblem, ListSource, Loadable, Played, RecentSearch, SearchFailure,
-    SessionStatus, Sleep,
+    Access, AddQuestion, ArtistPage, CachedList, EpisodeProgress, HomeShelves, KeptPage, KeyCheck,
+    LinkProblem, ListSource, Loadable, Played, RecentSearch, SearchFailure, SessionStatus, Sleep,
 };
-use duckify_domain::ports::ApiKey;
+use duckify_domain::ports::{ApiKey, Permission};
 use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track, TrackId};
 use duckify_player::PlayerEvent;
 use std::sync::Arc;
@@ -82,9 +81,14 @@ pub enum Action {
     AskToAdd(AddQuestion),
     /// The first of these questions was answered.
     AddAnswered,
-    PlaylistRenamed {
+    PlaylistChanged {
         id: duckify_domain::PlaylistId,
-        name: String,
+        details: duckify_domain::PlaylistDetails,
+    },
+    /// A playlist has another picture.
+    PlaylistCover {
+        id: duckify_domain::PlaylistId,
+        images: Vec<duckify_domain::Image>,
     },
     /// A playlist the user just created (shown at the top of the library).
     PlaylistCreated(Playlist),
@@ -114,7 +118,7 @@ pub enum Action {
     /// Podcasts the user follows.
     SavedShows(Loadable<Arc<Vec<Album>>>),
     FollowedArtists(Loadable<Arc<Vec<Artist>>>),
-    FollowAccess(FollowAccess),
+    Access(Permission, Access),
     /// The artists the user listens to the most.
     TopArtists(Arc<Vec<Artist>>),
     /// The songs the user plays the most.

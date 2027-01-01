@@ -2,8 +2,10 @@
 
 use super::action::Action;
 use super::state::*;
-use duckify_domain::ports::ConnectCommand;
-use duckify_domain::{CatalogError, Page, SearchResults, SourceError, Track, TrackId};
+use duckify_domain::ports::{ConnectCommand, Permission};
+use duckify_domain::{
+    CatalogError, Page, Playlist, PlaylistId, SearchResults, SourceError, Track, TrackId,
+};
 use duckify_player::{Elsewhere, PlaybackError, PlayerEvent, PlayerState};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -185,16 +187,16 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 state.library.add_questions.remove(0);
             }
         }
-        Action::PlaylistRenamed { id, name } => {
+        Action::PlaylistChanged { id, details } => {
             let open = state.library.open.as_mut();
-            if let Some(list) = open.filter(|l| l.source == ListSource::Playlist(id.clone())) {
+            let open = open.filter(|l| l.source == ListSource::Playlist(id.clone()));
+            if let (Some(list), Some(name)) = (open, &details.name) {
                 list.title = Some(name.clone());
             }
-            if let Loadable::Loaded(list) = &mut state.library.playlists {
-                for p in list.iter_mut().filter(|p| p.id == id) {
-                    p.name = name.clone();
-                }
-            }
+            change_playlist(state, &id, |p| p.change(&details));
+        }
+        Action::PlaylistCover { id, images } => {
+            change_playlist(state, &id, |p| p.images = images);
         }
         Action::PlaylistCreated(p) => match &mut state.library.playlists {
             Loadable::Loaded(list) => list.insert(0, p),
@@ -255,11 +257,13 @@ pub fn reduce(state: &mut AppState, action: Action) {
         Action::SavedShows(shows) => state.library.saved_shows = shows,
         Action::FollowedArtists(artists) => state.library.followed = artists,
         // Once allowed it stays so for the whole login; a late "no" changes nothing.
-        Action::FollowAccess(access) => {
-            if state.library.follow_access != FollowAccess::Allowed {
+        Action::Access(Permission::Following, access) => {
+            if state.library.follow_access != Access::Allowed {
                 state.library.follow_access = access;
             }
         }
+        // Another API key does not have it, so it may have to be asked for again.
+        Action::Access(Permission::Covers, access) => state.library.cover_access = access,
         Action::TopArtists(artists) => state.library.top_artists = artists,
         Action::TopSongs(songs) => {
             remember_tracks(state, songs.iter().cloned());
@@ -544,6 +548,13 @@ fn push_notice(state: &mut AppState, text: String) {
     });
     if state.notices.len() > MAX_NOTICES {
         state.notices.remove(0);
+    }
+}
+
+/// Changes one of the playlists in the library.
+fn change_playlist(state: &mut AppState, id: &PlaylistId, change: impl FnOnce(&mut Playlist)) {
+    if let Loadable::Loaded(list) = &mut state.library.playlists {
+        list.iter_mut().find(|p| p.id == *id).map(change);
     }
 }
 

@@ -2,18 +2,36 @@
 //! when the server saved or refused them. [`Editor`](super::edits::Editor) sends them.
 
 use super::super::support::failed_text;
-use super::edits::{Edit, Edited};
+use super::edits::{Edit, Edited, NewCover};
 use super::order::{moved, Move, MoveError, Moved};
 use super::paging::Rest;
 use super::undo::{Before, Removal};
 use super::{LibraryRequest, LibraryService, PlaylistMove};
-use crate::store::{Action, ListSource};
-use duckify_domain::ports::{AlbumReader, PlaylistReader, PlaylistWriter, SavedTracks};
-use duckify_domain::{CatalogError, PlaylistId, Track, TrackId};
+use crate::store::{Access, Action, ListSource};
+use duckify_domain::ports::{AlbumReader, Permission, PlaylistReader, PlaylistWriter, SavedTracks};
+use duckify_domain::{CatalogError, Image, Playlist, PlaylistDetails, PlaylistId, Track, TrackId};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// How many removals are kept for an undo.
 const REMOVALS_KEPT: usize = 5;
+
+/// How long to wait each time before asking for the address of a new cover.
+const COVER_CHECKS: [Duration; 5] = [
+    Duration::from_millis(700),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+];
+
+/// A playlist whose name or the like is being changed. The user sees the new one.
+pub(super) struct Changing {
+    pub waiting: usize,
+    /// As it is on the server, as far as known.
+    pub saved: Playlist,
+    pub failed: bool,
+}
 
 /// A playlist with songs on their way back.
 pub(super) struct Restoring {
@@ -98,11 +116,12 @@ where
                 }
                 self.report(result, "notice.action_delete_playlist");
             }
-            Edited::Renamed {
+            Edited::Changed {
                 playlist,
-                name,
+                details,
                 result,
-            } => self.rename_done(playlist, name, result),
+            } => self.change_done(playlist, &details, result),
+            Edited::CoverDone(new, result) => self.cover_done(new, result),
             Edited::LikedPart(tracks, liked) => {
                 // It may have been opened, or read, before this was saved.
                 self.list_changed(&ListSource::Saved);
@@ -134,50 +153,117 @@ where
         self.toast("notice.playlist_deleted", &name);
     }
 
-    pub(super) fn rename_playlist(&mut self, playlist: PlaylistId, name: String) {
-        if let Some(old) = self.playlist_names.get(&playlist).cloned() {
-            self.renaming.entry(playlist.clone()).or_insert(old);
+    /// Shown at once, and saved in the background.
+    pub(super) fn change_playlist(&mut self, playlist: PlaylistId, details: PlaylistDetails) {
+        let list = self.playlists.as_ref().map(|p| &p.list);
+        let now = list.and_then(|l| l.iter().find(|p| p.id == playlist));
+        if let Some(now) = now {
+            let changing = self.changing.entry(playlist.clone());
+            let changing = changing.or_insert_with(|| Changing {
+                waiting: 0,
+                saved: now.clone(),
+                failed: false,
+            });
+            changing.waiting += 1;
         }
-        self.renamed(&playlist, &name);
-        self.editor.send(Edit::Rename { playlist, name });
+        self.show_details(&playlist, details.clone());
+        self.editor.send(Edit::Change { playlist, details });
     }
 
-    /// The new name is on screen already; if it was refused, the one on the server comes
-    /// back, unless the user asked for another one meanwhile.
-    fn rename_done(
+    /// If something was refused, what is on the server comes back once nothing waits.
+    fn change_done(
         &mut self,
         playlist: PlaylistId,
-        name: String,
+        details: &PlaylistDetails,
         result: Result<(), CatalogError>,
     ) {
-        let last = self.playlist_names.get(&playlist) == Some(&name);
-        let on_server = if last {
-            self.renaming.remove(&playlist)
-        } else {
-            if result.is_ok() {
-                self.renaming.insert(playlist.clone(), name);
+        if let Some(changing) = self.changing.get_mut(&playlist) {
+            changing.waiting -= 1;
+            match &result {
+                Ok(()) => changing.saved.change(details),
+                Err(_) => changing.failed = true,
             }
-            None
-        };
-        if let (Err(_), Some(old)) = (&result, on_server) {
-            self.renamed(&playlist, &old);
+            if changing.waiting == 0 {
+                let done = self.changing.remove(&playlist);
+                if let Some(done) = done.filter(|c| c.failed) {
+                    self.show_details(&playlist, done.saved.details());
+                }
+            }
         }
-        self.report(result, "notice.action_rename_playlist");
+        self.playlists_at = None;
+        self.report(result, "notice.action_change_playlist");
     }
 
-    fn renamed(&mut self, playlist: &PlaylistId, name: &str) {
-        self.playlist_names
-            .insert(playlist.clone(), name.to_owned());
+    fn show_details(&mut self, playlist: &PlaylistId, details: PlaylistDetails) {
         self.edit_playlists(|l| {
             for p in l.iter_mut().filter(|p| p.id == *playlist) {
-                p.name = name.to_owned();
+                p.change(&details);
             }
         });
-        let source = ListSource::Playlist(playlist.clone());
-        self.edit_cursor(&source, |c| c.title = Some(name.to_owned()));
-        self.bus.publish(Action::PlaylistRenamed {
+        if let Some(name) = &details.name {
+            self.playlist_names.insert(playlist.clone(), name.clone());
+            let source = ListSource::Playlist(playlist.clone());
+            self.edit_cursor(&source, |c| c.title = Some(name.clone()));
+        }
+        self.bus.publish(Action::PlaylistChanged {
             id: playlist.clone(),
-            name: name.to_owned(),
+            details,
+        });
+    }
+
+    fn cover_done(&mut self, new: NewCover, result: Result<(), CatalogError>) {
+        match result {
+            Ok(()) => {
+                self.playlists_at = None;
+                self.toast("notice.cover_changed", &self.playlist_name(&new.playlist));
+                self.wait_for_cover(new.playlist);
+            }
+            Err(CatalogError::Forbidden) if !new.allowed => {
+                self.cover_waits = Some(new);
+                self.bus
+                    .publish(Action::Access(Permission::Covers, Access::Asking));
+            }
+            Err(e) => self.report(Err(e), "notice.action_change_cover"),
+        }
+    }
+
+    /// The user has allowed changing covers: the picture that waited for it goes again.
+    pub(super) fn covers_allowed(&mut self) {
+        if let Some(new) = self.cover_waits.take() {
+            self.editor.send(Edit::Cover(NewCover {
+                allowed: true,
+                ..new
+            }));
+        }
+    }
+
+    /// Spotify takes a moment to give the new picture an address.
+    fn wait_for_cover(&self, id: PlaylistId) {
+        let list = self.playlists.as_ref().map(|p| &p.list);
+        let now = list.and_then(|l| l.iter().find(|p| p.id == id));
+        let old = now.map(|p| p.images.clone()).unwrap_or_default();
+        let (catalog, bus) = (self.catalog.clone(), self.bus.clone());
+        tokio::spawn(async move {
+            for pause in COVER_CHECKS {
+                tokio::time::sleep(pause).await;
+                match catalog.cover(&id).await {
+                    Ok(images) if !images.is_empty() && images != old => {
+                        bus.publish(Action::PlaylistCover { id, images });
+                        return;
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::debug!(error = %e, "new cover not read"),
+                }
+            }
+            tracing::info!("the new cover is not there yet, the next list will have it");
+        });
+    }
+
+    pub(super) fn cover_changed(&mut self, id: &PlaylistId, images: &[Image]) {
+        self.edit_playlists(|l| {
+            for p in l.iter_mut().filter(|p| p.id == *id) {
+                p.images = images.to_vec();
+            }
         });
     }
 

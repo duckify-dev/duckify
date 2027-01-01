@@ -4,7 +4,7 @@
 mod entries;
 
 use crate::shell_vm::{Menu, ShellVm};
-use duckify_components::{Icon, IconName, TextField};
+use duckify_components::{Icon, IconName};
 use duckify_theme::Theme;
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, Anchor, Animation, AnimationExt, AnyElement,
@@ -61,7 +61,6 @@ enum Entry {
     Item(Item),
     Separator,
     Note(String),
-    Field(Entity<TextField>),
 }
 
 impl From<Item> for Entry {
@@ -112,21 +111,6 @@ pub fn render(
                 .text_color(c.text_muted)
                 .child(text)
                 .into_any_element(),
-            Entry::Field(field) => {
-                let close = shell.clone();
-                div()
-                    .w(px(300.))
-                    .p(m.space_1)
-                    // The field itself would only clear the text.
-                    .capture_key_down(move |e, _, cx| {
-                        if e.keystroke.key == "escape" {
-                            cx.stop_propagation();
-                            close.update(cx, |s, cx| s.close_menu(cx));
-                        }
-                    })
-                    .child(field)
-                    .into_any_element()
-            }
             Entry::Item(item) => {
                 let pick = item.pick.clone();
                 let keep = item.keep;

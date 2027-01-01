@@ -1,8 +1,8 @@
 //! Prijava i odjava.
 
 use crate::bus::EventBus;
-use crate::store::{Action, FollowAccess, KeyCheck, SessionStatus};
-use duckify_domain::ports::{AuthEvent, AuthProvider, AuthState, BrowserPrompt};
+use crate::store::{Access, Action, KeyCheck, SessionStatus};
+use duckify_domain::ports::{AuthEvent, AuthProvider, AuthState, BrowserPrompt, Permission};
 use duckify_domain::AuthError;
 use std::future::Future;
 use std::sync::Arc;
@@ -16,10 +16,10 @@ pub enum SessionRequest {
     /// Opens the login page again while the login waits for it.
     ReopenBrowser,
     Logout,
-    /// Asks in the browser to also allow following artists.
-    AllowFollowing,
+    /// Asks in the browser for one more permission.
+    Allow(Permission),
     /// The user does not want that; stops the question if it is in the browser.
-    RefuseFollowing,
+    Refuse(Permission),
     /// Asks in the browser to let the app behind this API key in, and then uses it.
     UseApiKey(String),
     /// Stops that; the key in use stays.
@@ -82,13 +82,11 @@ impl<A: AuthProvider + 'static> SessionService<A> {
                 req = self.inbox.recv() => match req {
                     Some(SessionRequest::Login) => self.login().await,
                     Some(SessionRequest::Logout) => self.logout().await,
-                    Some(SessionRequest::AllowFollowing) => self.allow_following().await,
+                    Some(SessionRequest::Allow(p)) => self.allow(p).await,
                     Some(SessionRequest::UseApiKey(id)) => self.use_api_key(id).await,
                     // The window with the question is closed.
                     Some(SessionRequest::CancelApiKey) => self.key_check(KeyCheck::Idle),
-                    Some(SessionRequest::RefuseFollowing) => {
-                        self.follow_access(FollowAccess::Needed)
-                    }
+                    Some(SessionRequest::Refuse(p)) => self.access(p, Access::Needed),
                     // The login ended just before the click.
                     Some(SessionRequest::CancelLogin | SessionRequest::ReopenBrowser) => {}
                     None => break,
@@ -138,8 +136,8 @@ impl<A: AuthProvider + 'static> SessionService<A> {
                 req = self.inbox.recv() => match req {
                     Some(
                         SessionRequest::Login
-                        | SessionRequest::AllowFollowing
-                        | SessionRequest::RefuseFollowing
+                        | SessionRequest::Allow(_)
+                        | SessionRequest::Refuse(_)
                         | SessionRequest::UseApiKey(_)
                         | SessionRequest::CancelApiKey,
                     ) => {}
@@ -170,8 +168,8 @@ impl<A: AuthProvider + 'static> SessionService<A> {
         }
     }
 
-    fn follow_access(&self, a: FollowAccess) {
-        self.bus.publish(Action::FollowAccess(a));
+    fn access(&self, permission: Permission, a: Access) {
+        self.bus.publish(Action::Access(permission, a));
     }
 
     fn key_check(&self, c: KeyCheck) {
@@ -200,12 +198,12 @@ impl<A: AuthProvider + 'static> SessionService<A> {
                 req = self.inbox.recv() => match req {
                     Some(
                         SessionRequest::Login
-                        | SessionRequest::AllowFollowing
+                        | SessionRequest::Allow(_)
                         | SessionRequest::UseApiKey(_),
                     ) => {}
                     Some(SessionRequest::ReopenBrowser) => self.auth.reopen_browser(),
                     Some(
-                        SessionRequest::RefuseFollowing
+                        SessionRequest::Refuse(_)
                         | SessionRequest::CancelApiKey
                         | SessionRequest::CancelLogin,
                     ) => return Asked::Stopped,
@@ -216,20 +214,20 @@ impl<A: AuthProvider + 'static> SessionService<A> {
         }
     }
 
-    async fn allow_following(&mut self) {
+    async fn allow(&mut self, permission: Permission) {
         if !self.logged_in {
             return;
         }
         let auth = self.auth.clone();
-        let waiting = |p| Action::FollowAccess(FollowAccess::Waiting(p));
-        match self.in_browser(auth.allow_following(), waiting).await {
-            Asked::Answered(Ok(())) => self.follow_access(FollowAccess::Allowed),
+        let waiting = |p| Action::Access(permission, Access::Waiting(p));
+        match self.in_browser(auth.allow(permission), waiting).await {
+            Asked::Answered(Ok(())) => self.access(permission, Access::Allowed),
             Asked::Answered(Err(AuthError::Cancelled)) | Asked::Stopped => {
-                self.follow_access(FollowAccess::Needed)
+                self.access(permission, Access::Needed)
             }
-            Asked::Answered(Err(e)) => self.follow_access(FollowAccess::Failed(e)),
+            Asked::Answered(Err(e)) => self.access(permission, Access::Failed(e)),
             Asked::Expired => {
-                self.follow_access(FollowAccess::Needed);
+                self.access(permission, Access::Needed);
                 self.outside_login(AuthEvent::Expired);
             }
             Asked::Logout => self.logout().await,
@@ -257,7 +255,7 @@ impl<A: AuthProvider + 'static> SessionService<A> {
                     redirect_uri: self.auth.redirect_uri(),
                 });
                 // The new login was asked for everything, following too.
-                self.follow_access(FollowAccess::Allowed);
+                self.access(Permission::Following, Access::Allowed);
                 // Whatever waited for the key loads now, as after a login.
                 self.status(SessionStatus::LoggedIn(profile));
             }

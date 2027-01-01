@@ -4,9 +4,10 @@
 //! The public Web API does not have them (see `pathfinder`). When Spotify stops giving
 //! them, Home goes without them.
 
-use crate::pathfinder::{self, images, plain_text, refused};
+use crate::pathfinder::{self, images, refused};
 use crate::recommendations::{metadata, session_error, songs_of_context, spotify_error};
 use crate::session::SessionManager;
+use duckify_domain::plain_text;
 use duckify_domain::ports::{PersonalFuture, PersonalPlaylists, Shelf};
 use duckify_domain::{
     Album, AlbumId, AlbumKind, ArtistId, ArtistRef, CatalogError, Playlist, PlaylistId, Track,
@@ -246,6 +247,7 @@ fn playlist(card: &Value) -> Option<Playlist> {
         images: images(data.pointer("/images/items/0/sources")),
         total_tracks: 0,
         collaborative: false,
+        public: None,
         snapshot_id: None,
     })
 }

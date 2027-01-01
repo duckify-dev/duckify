@@ -131,6 +131,13 @@ macro_rules! delegate_ports {
             ) -> Result<Option<String>, duckify_domain::CatalogError> {
                 self.run("snapshot", true, || self.inner.snapshot(id)).await
             }
+
+            async fn cover(
+                &self,
+                id: &duckify_domain::PlaylistId,
+            ) -> Result<Vec<duckify_domain::Image>, duckify_domain::CatalogError> {
+                self.run("cover", true, || self.inner.cover(id)).await
+            }
         }
 
         impl<T: duckify_domain::ports::PlaylistWriter> duckify_domain::ports::PlaylistWriter
@@ -182,12 +189,21 @@ macro_rules! delegate_ports {
                     .await
             }
 
-            async fn rename(
+            async fn change_details(
                 &self,
                 id: &duckify_domain::PlaylistId,
-                name: &str,
+                details: &duckify_domain::PlaylistDetails,
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run("rename", true, || self.inner.rename(id, name)).await
+                self.run("change_details", true, || self.inner.change_details(id, details))
+                    .await
+            }
+
+            async fn set_cover(
+                &self,
+                id: &duckify_domain::PlaylistId,
+                jpeg: &[u8],
+            ) -> Result<(), duckify_domain::CatalogError> {
+                self.run("set_cover", true, || self.inner.set_cover(id, jpeg)).await
             }
 
             /// Not idempotent: a repeated move would take the song now at that place.

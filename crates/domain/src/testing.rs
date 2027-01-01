@@ -11,8 +11,9 @@ use crate::ports::{
 };
 use crate::{
     Album, AlbumDetails, AlbumId, AlbumKind, AlbumRef, Artist, ArtistId, ArtistProfile, ArtistRef,
-    ArtistSongs, AudioFormat, AuthError, CatalogError, Page, PageReq, Playlist, PlaylistId,
-    SearchKinds, SearchResults, SourceError, Track, TrackId, UserId, UserProfile, UserRef,
+    ArtistSongs, AudioFormat, AuthError, CatalogError, Image, Page, PageReq, Playlist,
+    PlaylistDetails, PlaylistId, SearchKinds, SearchResults, SourceError, Track, TrackId, UserId,
+    UserProfile, UserRef,
 };
 use std::collections::HashMap;
 use std::time::Duration;
@@ -253,6 +254,8 @@ pub struct FakeCatalog {
     pub followed: std::sync::Mutex<Vec<ArtistId>>,
     /// The login does not allow following artists.
     pub no_following: std::sync::atomic::AtomicBool,
+    /// The login does not allow changing covers.
+    pub no_covers: std::sync::atomic::AtomicBool,
     /// Saving an album fails with this.
     pub album_fails: std::sync::Mutex<Option<CatalogError>>,
     /// How many times a page of saved albums was read.
@@ -307,6 +310,7 @@ pub fn fake_playlist(id: &str, name: &str) -> Playlist {
         images: vec![],
         total_tracks: 0,
         collaborative: false,
+        public: Some(false),
         snapshot_id: None,
     }
 }
@@ -547,6 +551,10 @@ impl PlaylistReader for FakeCatalog {
     async fn snapshot(&self, id: &PlaylistId) -> Result<Option<String>, CatalogError> {
         Ok(PlaylistReader::playlist(self, id).await?.snapshot_id)
     }
+
+    async fn cover(&self, id: &PlaylistId) -> Result<Vec<Image>, CatalogError> {
+        Ok(PlaylistReader::playlist(self, id).await?.images)
+    }
 }
 
 impl FakeCatalog {
@@ -558,13 +566,32 @@ impl FakeCatalog {
 }
 
 impl PlaylistWriter for FakeCatalog {
-    async fn rename(&self, id: &PlaylistId, name: &str) -> Result<(), CatalogError> {
+    async fn change_details(
+        &self,
+        id: &PlaylistId,
+        details: &PlaylistDetails,
+    ) -> Result<(), CatalogError> {
         if let Some(e) = self.edits_fail.lock().expect("lock").clone() {
             return Err(e);
         }
         let mut g = self.playlists.lock().expect("lock");
         let found = g.iter_mut().find(|(p, _)| &p.id == id);
-        found.ok_or(CatalogError::NotFound)?.0.name = name.into();
+        found.ok_or(CatalogError::NotFound)?.0.change(details);
+        Ok(())
+    }
+
+    /// The new address says how many bytes the picture has.
+    async fn set_cover(&self, id: &PlaylistId, jpeg: &[u8]) -> Result<(), CatalogError> {
+        if self.no_covers.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CatalogError::Forbidden);
+        }
+        let mut g = self.playlists.lock().expect("lock");
+        let found = g.iter_mut().find(|(p, _)| &p.id == id);
+        found.ok_or(CatalogError::NotFound)?.0.images = vec![Image {
+            url: format!("fake:cover/{}", jpeg.len()),
+            width: None,
+            height: None,
+        }];
         Ok(())
     }
 

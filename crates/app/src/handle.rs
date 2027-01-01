@@ -8,8 +8,11 @@ use crate::services::{
     PlaylistMove, Radio, RecentRequest, SessionRequest,
 };
 use crate::store::{Action, AppState, KeptPage, RecentSearch, SleepTimer};
+use duckify_domain::ports::Permission;
 use duckify_domain::ports::ReleaseKind;
-use duckify_domain::{Album, AlbumId, Artist, ArtistId, PlaylistId, Track, TrackId};
+use duckify_domain::{
+    Album, AlbumId, Artist, ArtistId, PlaylistDetails, PlaylistId, Track, TrackId,
+};
 use duckify_player::{
     PlayContext, PlayerCommand, QueueEdit, QueueItem, QueueLocation, QueueSlot, RepeatMode,
     ShuffleMode,
@@ -428,7 +431,7 @@ impl AppHandle {
     }
 
     /// Follows the artist or stops. If the login does not allow it yet, the user is
-    /// asked first ([`crate::FollowAccess::Asking`]).
+    /// asked first ([`crate::Access::Asking`]).
     pub fn follow_artist(&self, artist: Artist, follow: bool) {
         let change = Change::Artist(artist, follow);
         let _ = self.collection.send(CollectionRequest::Change(change));
@@ -492,8 +495,17 @@ impl AppHandle {
         self.lib(LibraryRequest::DeletePlaylist(playlist));
     }
 
-    pub fn rename_playlist(&self, playlist: PlaylistId, name: String) {
-        self.lib(LibraryRequest::RenamePlaylist { playlist, name });
+    /// Only the user's own playlists can be changed.
+    pub fn change_playlist(&self, playlist: PlaylistId, details: PlaylistDetails) {
+        self.lib(LibraryRequest::ChangePlaylist { playlist, details });
+    }
+
+    /// A new picture, a JPEG of at most [`COVER_MAX_BYTES`]. If the login does not
+    /// allow that, the user is asked first ([`crate::Access::Asking`]).
+    ///
+    /// [`COVER_MAX_BYTES`]: duckify_domain::ports::COVER_MAX_BYTES
+    pub fn change_cover(&self, playlist: PlaylistId, jpeg: Arc<Vec<u8>>) {
+        self.lib(LibraryRequest::ChangeCover { playlist, jpeg });
     }
 
     /// Moves a song of the open playlist to another place in it.
@@ -531,15 +543,20 @@ impl AppHandle {
         let _ = self.session.send(SessionRequest::CancelApiKey);
     }
 
-    /// Asks Spotify in the browser to let Duckify follow artists.
-    pub fn allow_following(&self) {
-        let _ = self.session.send(SessionRequest::AllowFollowing);
+    /// Asks Spotify in the browser for one more permission.
+    pub fn allow(&self, permission: Permission) {
+        let _ = self.session.send(SessionRequest::Allow(permission));
     }
 
     /// The user does not want that, or not now. Also stops the question in the browser.
-    pub fn refuse_following(&self) {
-        let _ = self.collection.send(CollectionRequest::RefuseFollowing);
-        let _ = self.session.send(SessionRequest::RefuseFollowing);
+    pub fn refuse(&self, permission: Permission) {
+        match permission {
+            Permission::Following => {
+                let _ = self.collection.send(CollectionRequest::RefuseFollowing);
+            }
+            Permission::Covers => self.lib(LibraryRequest::RefuseCovers),
+        }
+        let _ = self.session.send(SessionRequest::Refuse(permission));
     }
 
     /// Also stops playback and forgets the account's lists and queue.

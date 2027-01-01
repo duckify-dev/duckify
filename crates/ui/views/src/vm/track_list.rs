@@ -15,6 +15,8 @@ pub struct TrackListVm {
     pub kind: String,
     pub title: String,
     pub subtitle: String,
+    /// Of a playlist.
+    pub description: Option<String>,
     /// Whose album it is (empty for other lists).
     pub artists: Vec<ArtistRef>,
     /// Whether the album is in the library (`None` = not an album, or not known yet).
@@ -121,11 +123,16 @@ impl TrackListVm {
             .as_ref()
             .filter(|l| matches(route, &l.source));
         let current = s.playback.track.as_ref();
+        let description = match route {
+            Route::Playlist(id) => s.library.playlist(id).and_then(|p| p.description.clone()),
+            _ => None,
+        };
         let Some(list) = open else {
             return Some(Self {
                 kind,
                 title: fallback_title,
                 subtitle: String::new(),
+                description,
                 artists: Vec::new(),
                 saved: None,
                 cover_seed: seed,
@@ -169,6 +176,7 @@ impl TrackListVm {
                     .unwrap_or(fallback_title)
             },
             subtitle,
+            description,
             cover_url: match route {
                 Route::Playlist(id) => s
                     .library

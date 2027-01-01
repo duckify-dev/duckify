@@ -1,6 +1,7 @@
 //! The dialogs over the window: login, setup of Soloist, choice of the player, updates.
 
 use super::*;
+use duckify_domain::ports::Permission;
 
 impl ShellVm {
     pub(super) fn session_changed(&mut self, s: &SessionStatus, cx: &mut Context<Self>) {
@@ -24,26 +25,14 @@ impl ShellVm {
         }
     }
 
-    /// The user comes back from the browser to what they were doing.
-    pub(super) fn follow_access_changed(&mut self, access: &FollowAccess, cx: &mut Context<Self>) {
-        self.link_copied = false;
-        let waited = matches!(self.state.library.follow_access, FollowAccess::Waiting(_));
-        let back = match access {
-            FollowAccess::Allowed => true,
-            // As with the login: nobody is at the browser any more.
-            FollowAccess::Failed(e) => *e != AuthError::TimedOut,
-            _ => false,
-        };
-        if waited && back {
-            cx.activate(true);
-        }
-    }
-
     pub fn auth_dialog(&self) -> Option<AuthDialogVm> {
         match self.auth_dialog {
             Some(d) => AuthDialogVm::from_state(d, &self.state, self.link_copied),
             None => {
-                AuthDialogVm::for_following(&self.state.library.follow_access, self.link_copied)
+                let (library, copied) = (&self.state.library, self.link_copied);
+                let covers = &library.cover_access;
+                AuthDialogVm::for_access(Permission::Following, &library.follow_access, copied)
+                    .or_else(|| AuthDialogVm::for_access(Permission::Covers, covers, copied))
             }
         }
     }
@@ -63,8 +52,8 @@ impl ShellVm {
             AuthAction::Logout => self.app.logout(),
             AuthAction::CopyLink(url) => self.copy_text(url, cx),
             AuthAction::Close => self.auth_dialog = None,
-            AuthAction::AllowFollowing => self.app.allow_following(),
-            AuthAction::RefuseFollowing => self.app.refuse_following(),
+            AuthAction::Allow(permission) => self.app.allow(permission),
+            AuthAction::Refuse(permission) => self.app.refuse(permission),
         }
         cx.notify();
     }
@@ -337,7 +326,7 @@ impl ShellVm {
         (!self.busy(cx)).then(|| AddAgainVm::new(question, &self.state.tracks))
     }
 
-    fn busy(&self, cx: &gpui::App) -> bool {
+    pub(super) fn busy(&self, cx: &gpui::App) -> bool {
         self.auth_dialog().is_some()
             || self.api_key_dialog(cx).is_some()
             || self.setup_dialog(cx).is_some()

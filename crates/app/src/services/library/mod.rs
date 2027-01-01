@@ -21,16 +21,17 @@ pub use cache::ListCache;
 
 use super::support::failed;
 use crate::bus::EventBus;
-use crate::store::{Action, CachedPlaylists, ListSource, PlayedList, SessionStatus};
-use changes::{Moving, Restoring};
+use crate::store::{Access, Action, CachedPlaylists, ListSource, PlayedList, SessionStatus};
+use changes::{Changing, Moving, Restoring};
 use duckify_domain::ports::{
-    AlbumReader, PersonalPlaylists, PlaylistReader, PlaylistWriter, SavedTracks,
+    AlbumReader, Permission, PersonalPlaylists, PlaylistReader, PlaylistWriter, SavedTracks,
 };
 use duckify_domain::{
-    AlbumId, CatalogError, Page, PageReq, Playlist, PlaylistId, Track, TrackId, UserId,
+    AlbumId, CatalogError, Page, PageReq, Playlist, PlaylistDetails, PlaylistId, Track, TrackId,
+    UserId,
 };
 use duckify_player::PlayerEvent;
-use edits::{Edit, Editor};
+use edits::{Edit, Editor, NewCover};
 use paging::{Cursor, Rest};
 use std::collections::HashMap;
 use std::future::Future;
@@ -109,10 +110,16 @@ pub enum LibraryRequest {
     UndoRemoval(u64),
     /// Takes the playlist out of the library (unfollow).
     DeletePlaylist(PlaylistId),
-    RenamePlaylist {
+    ChangePlaylist {
         playlist: PlaylistId,
-        name: String,
+        details: PlaylistDetails,
     },
+    ChangeCover {
+        playlist: PlaylistId,
+        jpeg: Arc<Vec<u8>>,
+    },
+    /// The user does not allow changing covers, so the one that waits is dropped.
+    RefuseCovers,
     MoveInPlaylist {
         playlist: PlaylistId,
         song: PlaylistMove,
@@ -155,8 +162,9 @@ pub struct LibraryService<C> {
     elsewhere: Option<TrackId>,
     /// Changes of playlists and liked songs, saved in the background.
     editor: Editor,
-    /// Names on the server of playlists that are being renamed.
-    renaming: HashMap<PlaylistId, String>,
+    changing: HashMap<PlaylistId, Changing>,
+    /// To be sent once the user allows changing covers.
+    cover_waits: Option<NewCover>,
     moving: HashMap<PlaylistId, Moving>,
     /// The last removals that can still be undone, by number.
     removals: Vec<(u64, Removal)>,
@@ -199,7 +207,8 @@ where
             personal: None,
             elsewhere: None,
             editor,
-            renaming: HashMap::new(),
+            changing: HashMap::new(),
+            cover_waits: None,
             moving: HashMap::new(),
             removals: Vec::new(),
             removal_seq: 0,
@@ -251,6 +260,10 @@ where
                         self.follow_elsewhere(e.map(|e| e.track));
                     }
                     Ok(Action::HomeShelves(shelves)) => self.mixes = names(shelves.iter()),
+                    Ok(Action::PlaylistCover { id, images }) => self.cover_changed(&id, &images),
+                    Ok(Action::Access(Permission::Covers, Access::Allowed)) => {
+                        self.covers_allowed();
+                    }
                     Ok(Action::RecentlyPlayed(played)) => {
                         let lists = played.iter().filter_map(|p| match &p.list {
                             PlayedList::Playlist(p) if p.owner.id.as_str() == SPOTIFY => Some(p),
@@ -323,7 +336,8 @@ where
         self.played_mixes.clear();
         // What still waits was for the other account.
         self.editor = Editor::start(self.catalog.clone(), self.cache.clone());
-        self.renaming.clear();
+        self.changing.clear();
+        self.cover_waits = None;
         self.moving.clear();
         self.removals.clear();
         self.restoring.clear();
@@ -449,9 +463,17 @@ where
             } => self.remove_places(playlist, &seen, places),
             LibraryRequest::UndoRemoval(undo) => self.undo_removal(undo),
             LibraryRequest::DeletePlaylist(playlist) => self.editor.send(Edit::Delete(playlist)),
-            LibraryRequest::RenamePlaylist { playlist, name } => {
-                self.rename_playlist(playlist, name);
+            LibraryRequest::ChangePlaylist { playlist, details } => {
+                self.change_playlist(playlist, details);
             }
+            LibraryRequest::ChangeCover { playlist, jpeg } => {
+                self.editor.send(Edit::Cover(NewCover {
+                    playlist,
+                    jpeg,
+                    allowed: false,
+                }));
+            }
+            LibraryRequest::RefuseCovers => self.cover_waits = None,
             LibraryRequest::MoveInPlaylist { playlist, song } => {
                 self.move_in_playlist(playlist, song)
             }

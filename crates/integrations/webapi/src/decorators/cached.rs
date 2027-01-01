@@ -12,8 +12,9 @@ use duckify_domain::ports::{
     PlaylistReader, PlaylistWriter, ReleaseKind, SavedTracks, TopItems, TrackReader,
 };
 use duckify_domain::{
-    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, CatalogError, Page,
-    PageReq, Playlist, PlaylistId, SearchKinds, SearchResults, Track, TrackId,
+    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, CatalogError, Image,
+    Page, PageReq, Playlist, PlaylistDetails, PlaylistId, SearchKinds, SearchResults, Track,
+    TrackId,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -345,6 +346,13 @@ impl<T: PlaylistReader> PlaylistReader for Cached<T> {
     async fn snapshot(&self, id: &PlaylistId) -> Result<Option<String>, CatalogError> {
         self.inner.snapshot(id).await
     }
+
+    /// Lists read before it changed still have the old one.
+    async fn cover(&self, id: &PlaylistId) -> Result<Vec<Image>, CatalogError> {
+        let r = self.inner.cover(id).await;
+        self.invalidate_playlist(id);
+        r
+    }
 }
 
 impl<T> Cached<T> {
@@ -404,8 +412,18 @@ impl<T: PlaylistWriter> PlaylistWriter for Cached<T> {
         r
     }
 
-    async fn rename(&self, id: &PlaylistId, name: &str) -> Result<(), CatalogError> {
-        let r = self.inner.rename(id, name).await;
+    async fn change_details(
+        &self,
+        id: &PlaylistId,
+        details: &PlaylistDetails,
+    ) -> Result<(), CatalogError> {
+        let r = self.inner.change_details(id, details).await;
+        self.invalidate_playlist(id);
+        r
+    }
+
+    async fn set_cover(&self, id: &PlaylistId, jpeg: &[u8]) -> Result<(), CatalogError> {
+        let r = self.inner.set_cover(id, jpeg).await;
         self.invalidate_playlist(id);
         r
     }

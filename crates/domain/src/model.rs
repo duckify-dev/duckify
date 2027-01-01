@@ -215,8 +215,41 @@ pub struct Playlist {
     pub images: Vec<Image>,
     pub total_tracks: u32,
     pub collaborative: bool,
+    /// Anyone with the link can open it. `None` = not known.
+    #[serde(default)]
+    pub public: Option<bool>,
     /// Verzija plejliste na servisu (za optimistične izmene).
     pub snapshot_id: Option<String>,
+}
+
+impl Playlist {
+    pub fn change(&mut self, details: &PlaylistDetails) {
+        if let Some(name) = &details.name {
+            self.name.clone_from(name);
+        }
+        if let Some(text) = &details.description {
+            self.description = Some(text.clone()).filter(|d| !d.is_empty());
+        }
+        self.public = details.public.or(self.public);
+    }
+
+    /// Everything its owner may change, as it is now.
+    pub fn details(&self) -> PlaylistDetails {
+        PlaylistDetails {
+            name: Some(self.name.clone()),
+            description: Some(self.description.clone().unwrap_or_default()),
+            public: self.public,
+        }
+    }
+}
+
+/// What the owner of a playlist changes about it; `None` stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlaylistDetails {
+    pub name: Option<String>,
+    /// Empty = without one.
+    pub description: Option<String>,
+    pub public: Option<bool>,
 }
 
 /// A Spotify Connect device on the user's account (phone, watch, speaker...).

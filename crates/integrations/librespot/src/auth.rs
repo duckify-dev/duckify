@@ -6,7 +6,7 @@ use crate::http;
 use crate::session::SessionManager;
 use crate::token::{to_access_token, TokenManager, WEB_REFRESH_TOKEN_KEY};
 use duckify_domain::ports::{
-    AccessToken, ApiKey, AuthObserver, AuthProvider, AuthState, SecretStore,
+    AccessToken, ApiKey, AuthObserver, AuthProvider, AuthState, Permission, SecretStore,
 };
 use duckify_domain::{AuthError, UserId, UserProfile};
 use librespot_oauth::OAuthToken;
@@ -259,7 +259,7 @@ impl AuthProvider for LibrespotAuth {
         result
     }
 
-    async fn allow_following(&self) -> Result<(), AuthError> {
+    async fn allow(&self, permission: Permission) -> Result<(), AuthError> {
         let AuthState::LoggedIn(user) = self.state() else {
             return Err(AuthError::Expired);
         };
@@ -268,7 +268,7 @@ impl AuthProvider for LibrespotAuth {
         let check = |token: OAuthToken| async move {
             same_account(probe(&token.access_token, proxy).await, &user.id)
         };
-        tokens.ask_again(check).await
+        tokens.ask_again(permission, check).await
     }
 
     fn api_key(&self) -> ApiKey {

@@ -23,7 +23,7 @@ pub use error::AppError;
 pub use handle::{AddAnswer, AppHandle};
 pub use services::{PlaylistMove, Radio};
 pub use store::{
-    reduce, Action, AddQuestion, ApiKeyState, AppState, ArtistPage, EpisodeProgress, FollowAccess,
+    reduce, Access, Action, AddQuestion, ApiKeyState, AppState, ArtistPage, EpisodeProgress,
     KeptPage, KeyCheck, LinkProblem, ListSource, Loadable, Notice, PlaybackState, PlaybackStatus,
     Played, PlayedList, RecentSearch, Refusal, Releases, SearchAgain, SearchFailure, SearchState,
     SessionStatus, Sleep, SleepTimer, TrackList,

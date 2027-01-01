@@ -102,6 +102,15 @@ pub enum AuthEvent {
 
 pub type AuthObserver = Arc<dyn Fn(AuthEvent) + Send + Sync>;
 
+/// What a login may not allow yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    /// Following artists. Logins saved before Duckify could do that do not have it.
+    Following,
+    /// Giving playlists pictures. No login asks for it, only the first new picture.
+    Covers,
+}
+
 pub trait AuthProvider: Send + Sync {
     /// Trenutno stanje (bez mreže).
     fn state(&self) -> AuthState;
@@ -116,10 +125,10 @@ pub trait AuthProvider: Send + Sync {
     /// Dropping the future cancels the login.
     fn login(&self) -> impl Future<Output = Result<UserProfile, AuthError>> + Send;
 
-    /// Asks the signed-in user in the browser to also allow following artists. A login
-    /// saved before Duckify could do that does not, and goes on without it. Reports
-    /// [`AuthEvent::Browser`]. Dropping the future cancels it; the login stays either way.
-    fn allow_following(&self) -> impl Future<Output = Result<(), AuthError>> + Send {
+    /// Asks the signed-in user in the browser for one more permission. The login goes on
+    /// without it until then. Reports [`AuthEvent::Browser`]. Dropping the future cancels
+    /// it; the login stays either way.
+    fn allow(&self, _: Permission) -> impl Future<Output = Result<(), AuthError>> + Send {
         std::future::ready(Ok(()))
     }
 
@@ -165,8 +174,8 @@ impl<T: AuthProvider> AuthProvider for Arc<T> {
         (**self).login()
     }
 
-    fn allow_following(&self) -> impl Future<Output = Result<(), AuthError>> + Send {
-        (**self).allow_following()
+    fn allow(&self, permission: Permission) -> impl Future<Output = Result<(), AuthError>> + Send {
+        (**self).allow(permission)
     }
 
     fn api_key(&self) -> ApiKey {
