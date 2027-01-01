@@ -5,7 +5,7 @@ use super::greeting::DayPart;
 use super::lyrics_scroll::LyricsScroll;
 use super::side_panel::{SideKind, SideSlide};
 use super::{
-    api_key, artist, auth, devices, duplicates, home, lyrics, menu, mini_player, notices,
+    api_key, artist, auth, devices, duplicates, engine, home, lyrics, menu, mini_player, notices,
     player_bar, player_choice, playlist_edit, queue, search, settings, sidebar, soloist_setup,
     track_list, update,
 };
@@ -254,6 +254,7 @@ pub struct Shell {
     last_update: Fading<crate::vm::UpdateDialogVm>,
     last_duplicates: Fading<crate::vm::DuplicatesVm>,
     last_playlist_edit: Fading<crate::shell_vm::PlaylistEditVm>,
+    last_connect_name: Fading<Entity<TextField>>,
     last_question: Fading<crate::vm::AddAgainVm>,
     settings_scroll: gpui::ScrollHandle,
     /// The Soloist section in Settings.
@@ -354,6 +355,7 @@ impl Shell {
             last_update: Fading::default(),
             last_duplicates: Fading::default(),
             last_playlist_edit: Fading::default(),
+            last_connect_name: Fading::default(),
             last_question: Fading::default(),
             engine_anchor: gpui::ScrollAnchor::for_handle(settings_scroll.clone()),
             settings_scroll,
@@ -767,6 +769,16 @@ impl Shell {
             });
             return;
         }
+        if self.vm.read(cx).connect_name_dialog(cx).is_some() {
+            self.vm.update(cx, |s, cx| {
+                if confirm {
+                    s.finish_connect_name(cx);
+                } else {
+                    s.cancel_connect_name(cx);
+                }
+            });
+            return;
+        }
         if self.vm.read(cx).duplicates_dialog(cx).is_some() {
             self.vm.update(cx, |s, cx| {
                 if confirm {
@@ -867,7 +879,6 @@ impl Shell {
                 crossfade: crate::hook(cx, |h| h.crossfade.clone()),
                 engine: crate::hook(cx, |h| h.engine.clone()),
                 engine_mark,
-                connect_naming: vm.connect_naming().cloned(),
                 proxy: crate::hook(cx, |h| h.proxy.clone()),
                 updates: crate::hook(cx, |h| h.updates.clone()),
                 autostart: crate::hook(cx, |h| h.autostart.clone()),
@@ -917,7 +928,7 @@ impl Render for Shell {
         let name_field = self.vm.read(cx).eq_naming();
         let name_field = name_field.map(|n| n.field.read(cx).focus_handle(cx));
         let name_field = name_field.or_else(|| {
-            let field = self.vm.read(cx).connect_naming()?;
+            let field = self.vm.read(cx).connect_name_dialog(cx)?;
             Some(field.read(cx).focus_handle(cx))
         });
         let name_field = name_field.or_else(|| {
@@ -985,6 +996,7 @@ impl Render for Shell {
         self.last_update.follow(vm.update_dialog(cx));
         self.last_duplicates.follow(vm.duplicates_dialog(cx));
         self.last_playlist_edit.follow(vm.playlist_edit_dialog(cx));
+        self.last_connect_name.follow(vm.connect_name_dialog(cx));
         self.last_question.follow(vm.add_question(cx));
         let has_song = vm.has_song();
         // Glass would lie over a popup menu, so the menu stays above the bar.
@@ -1003,6 +1015,9 @@ impl Render for Shell {
             }),
             self.last_playlist_edit.render(window, cx, |d, closing| {
                 playlist_edit::render(d, closing, &shell_vm, &t, cx)
+            }),
+            self.last_connect_name.render(window, cx, |field, closing| {
+                engine::name_dialog(field, closing, &shell_vm, &t, cx)
             }),
             self.last_question.render(window, cx, |d, closing| {
                 duplicates::question(d, closing, &shell_vm, &t, cx)
@@ -1308,7 +1323,7 @@ impl Render for Shell {
                         .flex()
                         .flex_1()
                         .min_h(Pixels::ZERO)
-                        .child(sidebar::render(&sidebar_vm, &self.vm, &t))
+                        .child(sidebar::render(&sidebar_vm, &self.vm, &t, cx))
                         .child(
                             div()
                                 .flex()
@@ -1320,7 +1335,7 @@ impl Render for Shell {
                 )
         } else {
             root.when(!lyrics_full, |d| {
-                d.child(sidebar::render(&sidebar_vm, &self.vm, &t))
+                d.child(sidebar::render(&sidebar_vm, &self.vm, &t, cx))
             })
             .child(
                 div()

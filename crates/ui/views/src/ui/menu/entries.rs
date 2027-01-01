@@ -394,6 +394,21 @@ fn playlist_entries(id: &PlaylistId, shell: &Entity<ShellVm>, cx: &App) -> Vec<E
     }
 
     let layout = vm.layout();
+    // The page of a playlist has this menu also when the library does not hold it.
+    if vm.state().library.playlist(id).is_some() {
+        let (label, icon) = if layout.is_pinned(id) {
+            ("sidebar.unpin", IconName::PinFilled)
+        } else {
+            ("sidebar.pin", IconName::Pin)
+        };
+        let id = id.clone();
+        let pin = item(t(label), icon, shell, move |s, _, cx| {
+            s.toggle_pin(id.clone(), cx)
+        });
+        separate(&mut out);
+        out.push(pin.into());
+    }
+
     let current = layout.folder_of(id);
     let others: Vec<_> = layout
         .folders
