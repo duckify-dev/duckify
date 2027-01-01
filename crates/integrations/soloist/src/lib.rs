@@ -16,6 +16,7 @@
 
 mod capture;
 mod install;
+mod name;
 mod process;
 mod protocol;
 // Only captured audio needs it; tests run everywhere.
@@ -27,14 +28,16 @@ mod mend;
 mod rate;
 mod runner;
 
+pub use name::device_name;
+
 use duckify_domain::ports::{AudioCapture, RemoteCommand, RemoteEvent, RemotePlayer};
 use duckify_domain::{Normalization, SourceError};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-/// Name of the device in Spotify's device list.
-pub const DEVICE_NAME: &str = "Duckify";
+/// What the device's name in Spotify's list starts with.
+const PRODUCT: &str = "Duckify";
 
 /// Longer than Soloist may take to start: the cache is cleared after that.
 const CLEAR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -62,6 +65,8 @@ pub fn can_capture() -> bool {
 // No `Debug`: the proxy holds a password.
 #[derive(Clone)]
 pub struct SoloistConfig {
+    /// Name in Spotify's device list, as given by `device_name`.
+    pub name: String,
     /// Program, pairing and settings.
     pub dir: PathBuf,
     /// Streamed audio.
@@ -97,8 +102,9 @@ impl Status {
             Self::NeedsKey => "Soloist has no API key, add it in Settings".into(),
             Self::Downloading => "Soloist is still downloading".into(),
             Self::Starting => "Soloist is still starting".into(),
+            // Without the full name: this ends up in the log.
             Self::Pairing => {
-                format!("open Spotify on this network and pick \u{201c}{DEVICE_NAME}\u{201d} in its device list")
+                format!("open Spotify on this network and pick {PRODUCT} on this computer in its device list")
             }
             Self::Ready => "Soloist is not connected".into(),
             Self::Failed(e) => e.clone(),
@@ -111,11 +117,17 @@ type OnChange = Box<dyn Fn() + Send + Sync>;
 /// State shared by the runner thread, the player and Settings.
 #[derive(Default)]
 struct Shared {
+    /// Wanted name of the device; the runner starts Soloist again for another one.
+    name: Mutex<String>,
     status: Mutex<Option<Status>>,
     on_change: Mutex<Option<OnChange>>,
 }
 
 impl Shared {
+    fn name(&self) -> String {
+        self.name.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
     fn status(&self) -> Status {
         let status = self.status.lock().unwrap_or_else(|p| p.into_inner());
         status.clone().unwrap_or(Status::Starting)
@@ -157,6 +169,17 @@ pub struct SoloistControl {
 impl SoloistControl {
     pub fn status(&self) -> Status {
         self.shared.status()
+    }
+
+    /// The device in Spotify's list.
+    pub fn name(&self) -> String {
+        self.shared.name()
+    }
+
+    /// `name` as given by `device_name`. Soloist takes it only when it starts, so it
+    /// starts again and goes on from there.
+    pub fn set_name(&self, name: String) {
+        *self.shared.name.lock().unwrap_or_else(|p| p.into_inner()) = name;
     }
 
     /// Gives Soloist this key, which it remembers, and starts over.
@@ -241,13 +264,17 @@ pub struct Soloist {
 /// Starts the runner thread; it downloads Soloist if needed and keeps it running.
 /// `runtime` is used only for the download.
 pub fn start(config: SoloistConfig, runtime: tokio::runtime::Handle) -> std::io::Result<Soloist> {
-    let shared = Arc::new(Shared::default());
+    let shared = Arc::new(Shared {
+        name: Mutex::new(config.name.clone()),
+        ..Shared::default()
+    });
     let (tx, rx) = std::sync::mpsc::channel();
     let (event_tx, events) = std::sync::mpsc::channel();
     let pid = capture::Pid::default();
     let capture = capture::open(pid.clone());
     let runner = runner::Runner {
         started_with: config.normalization,
+        started_as: config.name.clone(),
         config,
         new_key: None,
         refused_output: None,

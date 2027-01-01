@@ -3,11 +3,11 @@
 use super::settings::{group, row, rows, Choice};
 use crate::shell_vm::{Dropdown, ShellVm};
 use crate::{EngineHook, EngineStatus};
-use duckify_components::{PillButton, PillStyle, Switch};
+use duckify_components::{PillButton, PillStyle, Switch, TextField};
 use duckify_domain::Normalization;
 use duckify_i18n::{t as t_, tf};
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, Div, Entity};
+use gpui::{div, prelude::*, px, Context, Div, Entity, Pixels, Window};
 use std::sync::Arc;
 
 const KEY_PAGE: &str = "https://developer.spotify.com/dashboard/soloist";
@@ -19,6 +19,7 @@ pub fn render(
     t: &Theme,
     mark: f32,
     open: Option<Dropdown>,
+    naming: Option<Entity<TextField>>,
 ) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let note = |s: String| {
@@ -65,6 +66,8 @@ pub fn render(
                 normalization(engine, shell, t, open),
             ))
             .child(note(t_("engine.normalization_about")))
+            .child(device_name(engine, naming, shell, t))
+            .child(note(t_("engine.device_name_about")))
         })
         .when_some(status.filter(|_| selected), |d, status| {
             let (label, help) = describe(&status);
@@ -99,6 +102,72 @@ pub fn render(
             )
         });
     group(t, t_("engine.title"), card)
+}
+
+/// The name in Spotify Connect, or the field for another one.
+fn device_name(
+    engine: &Arc<dyn EngineHook>,
+    naming: Option<Entity<TextField>>,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> Div {
+    let m = t.metrics.clone();
+    // The click ends here: the window would take the focus from the field that opens.
+    let action =
+        |id: &'static str, label: &str, f: fn(&mut ShellVm, &mut Window, &mut Context<ShellVm>)| {
+            let shell = shell.clone();
+            PillButton::new(id, t_(label))
+                .compact()
+                .on_click(move |window, cx| {
+                    cx.stop_propagation();
+                    shell.update(cx, |s, cx| f(s, window, cx))
+                })
+        };
+    let line = || {
+        div()
+            .flex()
+            .flex_1()
+            .min_w(Pixels::ZERO)
+            .items_center()
+            .justify_end()
+            .gap(m.space_2)
+    };
+    let value = match naming {
+        Some(field) => {
+            let cancel = shell.clone();
+            line()
+                // The field itself would only clear the text.
+                .capture_key_down(move |e, _, cx| {
+                    if e.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        cancel.update(cx, |s, cx| s.cancel_connect_name(cx));
+                    }
+                })
+                .child(div().w(px(280.)).min_w(Pixels::ZERO).child(field))
+                .child(
+                    action("device-name-save", "engine.device_name_save", |s, _, cx| {
+                        s.finish_connect_name(cx)
+                    })
+                    .style(PillStyle::Primary),
+                )
+                .child(action("device-name-cancel", "menu.cancel", |s, _, cx| {
+                    s.cancel_connect_name(cx)
+                }))
+        }
+        None => line()
+            .child(
+                div()
+                    .truncate()
+                    .text_color(t.colors.text_muted)
+                    .child(engine.connect_name()),
+            )
+            .child(action(
+                "device-name-change",
+                "engine.device_name_change",
+                |s, window, cx| s.start_connect_name(window, cx),
+            )),
+    };
+    row(t, &t_("engine.device_name"), value)
 }
 
 fn normalization(

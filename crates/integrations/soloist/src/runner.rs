@@ -38,6 +38,7 @@ pub(crate) struct Runner {
     pub(crate) config: SoloistConfig,
     /// What the running Soloist was started with; `config` has the wanted one.
     pub(crate) started_with: Normalization,
+    pub(crate) started_as: String,
     /// Entered by the user and not yet given to Soloist.
     pub(crate) new_key: Option<String>,
     /// Soloist ended before it was reachable when started with this output, so it is
@@ -55,7 +56,7 @@ pub(crate) struct Runner {
 enum End {
     Shutdown,
     Restart,
-    /// Another output or normalization is to be used, which Soloist takes only when it
+    /// Another output, name or normalization is to be used, which Soloist takes only when it
     /// starts, or its cache is to be deleted.
     NewOptions,
     Expired,
@@ -184,8 +185,10 @@ impl Runner {
         }
         let output = self.output();
         self.started_with = self.config.normalization;
+        self.started_as = self.shared.name();
         let mut process = Process::start(
             &program,
+            &self.started_as,
             &data,
             &self.config.cache_dir,
             output.as_deref(),
@@ -390,6 +393,10 @@ impl Runner {
                 tracing::info!("another normalization, starting Soloist again");
                 return Ok(End::NewOptions);
             }
+            if self.shared.name() != self.started_as {
+                tracing::info!("another device name, starting Soloist again");
+                return Ok(End::NewOptions);
+            }
             if !self.clearing.is_empty() {
                 tracing::info!("clearing the cache, starting Soloist again");
                 return Ok(End::NewOptions);
@@ -545,6 +552,7 @@ exec sleep 600
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         let config = SoloistConfig {
+            name: "Duckify - PC".into(),
             dir: root.clone(),
             cache_dir: dir.path().join("cache"),
             proxy: None,
@@ -636,6 +644,7 @@ exec sleep 600
         let wanted = output.clone();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let config = SoloistConfig {
+            name: "Duckify - PC".into(),
             dir: root.clone(),
             cache_dir: dir.path().join("cache"),
             proxy: None,
@@ -681,9 +690,15 @@ exec sleep 600
 
         let args = || std::fs::read_to_string(root.join("data/args")).unwrap();
         assert!(args().contains("--volume-normalization off"), "{}", args());
+        assert!(args().contains("--device-name Duckify - PC --ws"));
         control.set_normalization(Normalization::Loud);
         let _loud = accept();
         assert!(args().contains("--volume-normalization loud"), "{}", args());
+        assert_eq!(player.poll(), [RemoteEvent::Restarting]);
+
+        control.set_name("Kitchen".into());
+        let _renamed = accept();
+        assert!(args().contains("--device-name Kitchen --ws"), "{}", args());
         assert_eq!(player.poll(), [RemoteEvent::Restarting]);
 
         let song = dir.path().join("cache/cache/92/song.file");

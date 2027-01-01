@@ -71,11 +71,14 @@ pub struct AppBuilder<S, O, C, A> {
     keep_api_key: Option<KeepApiKey>,
 }
 
+/// Gives the current name of a player in Spotify Connect; the user may change it.
+pub type DeviceName = Arc<dyn Fn() -> String + Send + Sync>;
+
 /// Another program that plays instead of the `TrackSource`.
 struct Remote {
     player: Box<dyn RemotePlayer>,
     capture: Option<Box<dyn AudioCapture>>,
-    device_name: String,
+    device_name: DeviceName,
 }
 
 impl<S, O, C, A> AppBuilder<S, O, C, A>
@@ -102,18 +105,18 @@ where
     }
 
     /// Plays through another program; the source is then not used. `device_name` is
-    /// its name in Spotify Connect: it is this computer, so it is not listed as
-    /// another device.
+    /// its name in Spotify Connect, by which it is marked as this computer in the list
+    /// of devices.
     pub fn remote_player(
         mut self,
         player: Box<dyn RemotePlayer>,
         capture: Option<Box<dyn AudioCapture>>,
-        device_name: impl Into<String>,
+        device_name: DeviceName,
     ) -> Self {
         self.remote = Some(Remote {
             player,
             capture,
-            device_name: device_name.into(),
+            device_name,
         });
         self
     }

@@ -2,13 +2,14 @@
 //! controlling the one that plays.
 
 use super::support::failed;
+use crate::app::DeviceName;
 use crate::bus::EventBus;
 use crate::store::{Action, SessionStatus};
 use duckify_domain::ports::{ConnectCommand, ConnectDevices};
 use duckify_domain::{CatalogError, ConnectDevice, TrackId};
-use duckify_player::PlayerEvent;
-use std::sync::Arc;
-use std::time::Duration;
+use duckify_player::{PlayerEvent, PlayerState};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::broadcast::{error::RecvError, Receiver};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -30,12 +31,79 @@ pub enum ConnectRequest {
     },
 }
 
+/// Finds the player on this computer in the account's list. Soloist does not tell its ID
+/// there, only its name, and another computer may have the same one. Which of them is
+/// this one then shows in where the music plays.
+struct Own {
+    name: DeviceName,
+    seen: Mutex<Seen>,
+}
+
+struct Seen {
+    /// Learned while the music played here.
+    id: Option<String>,
+    /// Whether it plays here (`true`) or on another device; `None` = not certain.
+    here: Option<bool>,
+    since: Instant,
+}
+
+impl Own {
+    fn new(name: DeviceName) -> Self {
+        Self {
+            name,
+            seen: Mutex::new(Seen {
+                id: None,
+                here: None,
+                since: Instant::now(),
+            }),
+        }
+    }
+
+    fn on_event(&self, event: &PlayerEvent) {
+        let mut seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        let here = match event {
+            PlayerEvent::Elsewhere(Some(_)) => Some(false),
+            PlayerEvent::Elsewhere(None) => seen.here.filter(|here| *here),
+            PlayerEvent::StateChanged(PlayerState::Playing { .. }) => Some(true),
+            PlayerEvent::StateChanged(_) => seen.here.filter(|here| !*here),
+            _ => return,
+        };
+        if seen.here != here {
+            seen.here = here;
+            seen.since = Instant::now();
+        }
+    }
+
+    /// `asked`: when the list was requested. Right after a change it may still be old.
+    fn mark(&self, devices: &mut [ConnectDevice], asked: Instant) {
+        let mut seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        let here = seen.here.filter(|_| seen.since + DEVICES_SETTLE <= asked);
+        let name = (self.name)();
+        let named = |d: &ConnectDevice| d.name == name;
+        let only = |fits: &dyn Fn(&ConnectDevice) -> bool| {
+            let mut found = (0..devices.len()).filter(|i| fits(&devices[*i]));
+            found.next().filter(|_| found.next().is_none())
+        };
+        let playing = only(&|d| named(d) && d.active).filter(|_| here == Some(true));
+        // The list may still have it under an older name.
+        let known = || only(&|d| d.id.is_some() && d.id == seen.id);
+        let left = || only(&|d| named(d) && !(d.active && here == Some(false)));
+        let own = playing.or_else(known).or_else(left);
+        if let Some(i) = playing {
+            seen.id = devices[i].id.clone();
+        }
+        for (i, d) in devices.iter_mut().enumerate() {
+            d.own = own == Some(i);
+        }
+    }
+}
+
 /// The account's devices, as the server has them.
 struct Devices<C> {
     catalog: Arc<C>,
     bus: EventBus,
-    /// Connect name of the player on this computer.
-    own: Option<String>,
+    /// The player on this computer, if it is a Connect device.
+    own: Option<Arc<Own>>,
 }
 
 impl<C> Clone for Devices<C> {
@@ -51,9 +119,10 @@ impl<C> Clone for Devices<C> {
 impl<C: ConnectDevices> Devices<C> {
     /// With Duckify's own one marked and put first.
     async fn read(&self) -> Result<Vec<ConnectDevice>, CatalogError> {
+        let asked = Instant::now();
         let mut devices = self.catalog.devices().await?;
-        for d in &mut devices {
-            d.own = self.own.as_ref() == Some(&d.name);
+        if let Some(own) = &self.own {
+            own.mark(&mut devices, asked);
         }
         devices.sort_by_key(|d| !d.own);
         Ok(devices)
@@ -152,8 +221,9 @@ impl<C: ConnectDevices + 'static> ConnectService<C> {
         inbox: mpsc::UnboundedReceiver<ConnectRequest>,
         catalog: Arc<C>,
         bus: EventBus,
-        own: Option<String>,
+        own: Option<DeviceName>,
     ) -> Self {
+        let own = own.map(|name| Arc::new(Own::new(name)));
         Self {
             inbox,
             events: bus.subscribe(),
@@ -179,16 +249,24 @@ impl<C: ConnectDevices + 'static> ConnectService<C> {
                         self.logged_in |= !p.id.as_str().is_empty();
                     }
                     Ok(Action::SignedOut) => self.logged_in = false,
-                    Ok(Action::Player(PlayerEvent::Elsewhere(e))) => {
-                        self.follow_elsewhere(e.map(|e| e.track));
-                    }
-                    Ok(Action::Player(PlayerEvent::ControlElsewhere(c))) => {
-                        let _ = control.send(c);
-                    }
+                    Ok(Action::Player(e)) => self.on_player(e, &control),
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => break,
                 },
             }
+        }
+    }
+
+    fn on_player(&mut self, event: PlayerEvent, control: &mpsc::UnboundedSender<ConnectCommand>) {
+        if let Some(own) = &self.devices.own {
+            own.on_event(&event);
+        }
+        match event {
+            PlayerEvent::Elsewhere(e) => self.follow_elsewhere(e.map(|e| e.track)),
+            PlayerEvent::ControlElsewhere(c) => {
+                let _ = control.send(c);
+            }
+            _ => {}
         }
     }
 
@@ -224,5 +302,78 @@ impl<C: ConnectDevices + 'static> ConnectService<C> {
             tokio::time::sleep(DEVICES_SETTLE).await;
             devices.refresh().await;
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use duckify_player::Elsewhere;
+
+    fn device(id: &str, name: &str, active: bool) -> ConnectDevice {
+        ConnectDevice {
+            id: Some(id.into()),
+            ..duckify_domain::testing::fake_device(name, active, None)
+        }
+    }
+
+    /// IDs of the devices marked as this computer, in a list asked for `after` from now.
+    fn marked(own: &Own, devices: &[ConnectDevice], after: Duration) -> Vec<String> {
+        let mut devices = devices.to_vec();
+        own.mark(&mut devices, Instant::now() + after);
+        let marked = devices.into_iter().filter(|d| d.own);
+        marked.filter_map(|d| d.id).collect()
+    }
+
+    fn elsewhere() -> PlayerEvent {
+        PlayerEvent::Elsewhere(Some(Elsewhere {
+            track: "t".into(),
+            duration: None,
+            playing: true,
+            position: Duration::ZERO,
+        }))
+    }
+
+    fn playing() -> PlayerEvent {
+        PlayerEvent::StateChanged(PlayerState::Playing {
+            track: "t".into(),
+            pos: Duration::ZERO,
+        })
+    }
+
+    #[test]
+    fn own_device_is_found_by_name() {
+        let own = Own::new(Arc::new(|| "Duckify - Mac".into()));
+        let list = [
+            device("pc", "Duckify - PC", true),
+            device("mac", "Duckify - Mac", false),
+        ];
+        assert_eq!(marked(&own, &list, DEVICES_SETTLE), ["mac"]);
+        own.on_event(&elsewhere());
+        assert_eq!(marked(&own, &list, DEVICES_SETTLE), ["mac"]);
+    }
+
+    #[test]
+    fn of_two_with_the_same_name_only_this_one_is_own() {
+        let own = Own::new(Arc::new(|| "Duckify".into()));
+        let list = |a, b| [device("a", "Duckify", a), device("b", "Duckify", b)];
+        let settled = DEVICES_SETTLE;
+        assert!(marked(&own, &list(false, true), settled).is_empty());
+
+        own.on_event(&elsewhere());
+        assert!(marked(&own, &list(false, true), Duration::ZERO).is_empty());
+        assert_eq!(marked(&own, &list(false, true), settled), ["a"]);
+        let other = [device("b", "Duckify", true)];
+        assert!(marked(&own, &other, settled).is_empty());
+
+        // Once it has played here its ID is known.
+        own.on_event(&PlayerEvent::Elsewhere(None));
+        own.on_event(&playing());
+        assert_eq!(marked(&own, &list(true, false), settled), ["a"]);
+        own.on_event(&PlayerEvent::StateChanged(PlayerState::Idle));
+        assert_eq!(marked(&own, &list(false, false), settled), ["a"]);
+        own.on_event(&elsewhere());
+        // The list does not show the move yet.
+        assert_eq!(marked(&own, &list(true, false), settled), ["a"]);
     }
 }
