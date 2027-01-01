@@ -62,6 +62,10 @@ pub fn save_now_playing_small(small: bool) {
     save("size of now playing", |c| c.ui.now_playing_small = small);
 }
 
+pub fn save_liquid_glass(on: bool) {
+    save("liquid glass", |c| c.ui.liquid_glass = on);
+}
+
 pub fn appearance_from_config(theme: ConfigTheme) -> AppearanceMode {
     match theme {
         ConfigTheme::System => AppearanceMode::System,

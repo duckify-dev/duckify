@@ -111,6 +111,7 @@ fn run() -> anyhow::Result<()> {
     let home_layout =
         duckify_views::vm::HomeLayout::from_ids(&cfg.ui.home_sections, &cfg.ui.home_hidden);
     let now_playing_small = cfg.ui.now_playing_small;
+    let liquid_glass = cfg.ui.liquid_glass;
     if let Some(lang) = cfg
         .ui
         .language
@@ -160,6 +161,7 @@ fn run() -> anyhow::Result<()> {
     )?;
     hooks.home_layout = home_layout;
     hooks.now_playing_small = now_playing_small;
+    hooks.liquid_glass = liquid_glass;
     if background {
         hooks.background = Some(Arc::new(move || browser.store(true, Ordering::SeqCst)));
     }

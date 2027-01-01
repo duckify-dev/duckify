@@ -1659,6 +1659,7 @@ dependencies = [
  "anyhow",
  "duckify-theme",
  "gpui",
+ "image",
 ]
 
 [[package]]

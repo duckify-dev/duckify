@@ -7,8 +7,8 @@ use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{ListView, Sort, SortBy, TrackListVm};
 use duckify_app::PlayContext;
 use duckify_components::{
-    columns, Cover, DragPreview, DragScroll, DropSlot, IconButton, IconName, PillButton, PillStyle,
-    TextField, TrackRow, TrackRowData,
+    behind, columns, Cover, DragPreview, DragScroll, DropSlot, IconButton, IconName, PillButton,
+    PillStyle, TextField, TrackRow, TrackRowData,
 };
 use duckify_domain::Track;
 use duckify_theme::Theme;
@@ -358,6 +358,10 @@ fn hero(
                 gpui::linear_color_stop(c.accent, 0.),
                 gpui::linear_color_stop(c.accent_text, 1.),
             ))
+            .child(behind(
+                c.accent.blend(c.accent_text.opacity(0.5)),
+                cover_radius,
+            ))
             .child(
                 duckify_components::Icon::new(IconName::HeartFilled)
                     .size(px(72.))
@@ -609,6 +613,7 @@ pub fn render(
                             .border_color(t.colors.card_border)
                             .border_t(t.panel_border())
                             .border_x(t.panel_border())
+                            .child(behind(t.colors.card, Pixels::ZERO))
                             .when(vm.rows.is_empty(), |d| {
                                 d.pb(m.space_3)
                                     .rounded(m.radius_xl)
@@ -662,6 +667,7 @@ pub fn render(
                     .bg(t.colors.card)
                     .border_color(t.colors.card_border)
                     .border_x(t.panel_border())
+                    .child(behind(t.colors.card, Pixels::ZERO))
                     .when(last, |d| {
                         d.rounded_b(m.radius_xl)
                             .pb(m.space_4)

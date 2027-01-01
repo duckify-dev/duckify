@@ -60,6 +60,11 @@ pub struct Hooks {
     pub now_playing_small: bool,
     /// Saves it to config.
     pub save_now_playing_small: Option<std::sync::Arc<dyn Fn(bool) + Send + Sync>>,
+    /// The player bar is glass, where that is a choice (not on macOS); restored from
+    /// config at startup.
+    pub liquid_glass: bool,
+    /// Saves it to config.
+    pub save_liquid_glass: Option<std::sync::Arc<dyn Fn(bool) + Send + Sync>>,
     /// Izvor omota i kanal koji javlja da je nova slika stigla (prozor se tada
     /// ponovo iscrta). Bez njega se crtaju samo gradijenti.
     pub covers: Option<(Covers, mpsc::UnboundedReceiver<()>)>,
@@ -385,6 +390,7 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
         Theme::with_palette(Platform::current(), appearance, hooks.accent_palette).install(cx);
         cx.set_global(shell_vm::KeptHomeLayout(hooks.home_layout.clone()));
         cx.set_global(shell_vm::KeptNowPlayingSmall(hooks.now_playing_small));
+        cx.set_global(shell_vm::KeptLiquidGlass(hooks.liquid_glass));
         cx.set_global(hooks);
         if let Some(path) = restart_path {
             cx.set_restart_path(path);

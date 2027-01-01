@@ -26,6 +26,7 @@
 //! # home_sections = ["now_playing", "top_songs"]   # their order on Home
 //! # home_hidden = ["top_mixes"]
 //! now_playing_small = false           # one row over the queue, without the large cover
+//! liquid_glass = false                # the player bar on Windows and Linux
 //!
 //! [proxy]
 //! enabled = false
@@ -269,6 +270,8 @@ pub struct UiConfig {
     pub home_hidden: Vec<String>,
     /// "Now playing" over the queue is one row instead of a large cover.
     pub now_playing_small: bool,
+    /// The player bar is glass on Windows and Linux. macOS does not ask.
+    pub liquid_glass: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -772,6 +775,7 @@ mod tests {
                 home_sections: vec!["top_mixes".into(), "now_playing".into()],
                 home_hidden: vec!["top_mixes".into()],
                 now_playing_small: true,
+                liquid_glass: true,
             },
             backend: Backend::Librespot,
             ask_player: true,

@@ -90,6 +90,13 @@ fn to_release<K>(mut held: Vec<(K, Instant, usize)>, limit: usize) -> Vec<K> {
         .collect()
 }
 
+impl CoverImages {
+    /// The decoded cover, if it is there by now.
+    pub(crate) fn loaded(&self, resource: &Resource) -> Option<Arc<RenderImage>> {
+        self.items.get(resource)?.image.get()?.ok()
+    }
+}
+
 impl ImageCache for CoverImages {
     fn load(
         &mut self,

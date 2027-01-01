@@ -4,7 +4,7 @@ use super::section_label;
 use crate::shell_vm::{Dropdown, ShellVm};
 use crate::vm::Route;
 use crate::vm::{AccountAction, SettingsVm};
-use duckify_components::{Icon, IconName, PillButton, PillStyle, Spinner};
+use duckify_components::{behind, Icon, IconName, PillButton, PillStyle, Spinner, Switch};
 use duckify_i18n::{t as t_, Lang};
 use duckify_theme::{AccentPalette, AppearanceMode, Theme};
 use gpui::{
@@ -26,6 +26,7 @@ pub(super) fn rows(t: &Theme) -> Div {
         .bg(t.colors.card)
         .border(t.panel_border())
         .border_color(t.colors.card_border)
+        .child(behind(t.colors.card, m.radius_xl))
 }
 
 /// [`rows`] with room between them, where each row is a setting of its own.
@@ -211,6 +212,7 @@ pub(super) fn panel(t: &Theme) -> Div {
         .bg(t.colors.card)
         .border(t.panel_border())
         .border_color(t.colors.card_border)
+        .child(behind(t.colors.card, m.radius_xl))
 }
 
 /// Right side of the account row: what can be done now, one clear step at a time.
@@ -418,6 +420,8 @@ pub struct Parts {
     pub api_key: Option<String>,
     /// The cache folder and its size, once measured.
     pub cache: Option<(std::path::PathBuf, Option<u64>)>,
+    /// Whether the player bar is glass, where that is a choice.
+    pub liquid_glass: Option<bool>,
     pub equalizer: bool,
     pub crossfade: Option<Arc<dyn crate::CrossfadeHook>>,
     pub engine: Option<Arc<dyn crate::EngineHook>>,
@@ -480,6 +484,7 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
         open,
         api_key,
         cache,
+        liquid_glass,
         equalizer,
         crossfade,
         engine,
@@ -542,6 +547,12 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
     let appearance = card(t)
         .child(row(t, &t_("settings.theme"), theme_select))
         .child(row(t, &t_("settings.color_palette"), palette_select))
+        .children(liquid_glass.map(|on| {
+            let shell = shell.clone();
+            let switch = Switch::new("liquid-glass-switch", on)
+                .on_toggle(move |on, _, cx| shell.update(cx, |s, cx| s.set_liquid_glass(on, cx)));
+            row(t, &t_("settings.liquid_glass"), switch)
+        }))
         .child(super::home_layout::entry(shell, t));
     let playback = card(t)
         .child(row(
