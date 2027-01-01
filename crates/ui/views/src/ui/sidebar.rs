@@ -239,15 +239,15 @@ pub fn render(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> i
         .items_start()
         .w(m.sidebar_width)
         .h_full()
-        .pb(m.space_4)
+        .pb(m.gap)
         // macOS: room for the traffic lights; also a drag area for the window.
         .child(drags_window(
             div()
                 .w_full()
                 .h(if m.traffic_light_inset > Pixels::ZERO {
-                    m.titlebar_height
+                    m.titlebar_height + m.page_top()
                 } else {
-                    m.space_3
+                    m.page_top()
                 })
                 .flex_none(),
         ))

@@ -264,7 +264,7 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
     // Preserve enough room for the title and action buttons as the content
     // column narrows. The image shrinks smoothly until it reaches a compact size.
     let preferred_art_size = HERO - m.space_8;
-    let width_based_art_size = available_width - m.space_6 - m.space_6 - px(420.);
+    let width_based_art_size = available_width - m.gap * 2. - px(420.);
     let art_size = if width_based_art_size < preferred_art_size {
         if width_based_art_size < px(140.) {
             px(140.)
@@ -1019,9 +1019,9 @@ pub fn render(
     div()
         .flex()
         .flex_col()
-        .gap(m.space_6)
-        .px(m.space_6)
-        .pt(m.space_3)
+        .gap(m.gap)
+        .px(m.gap)
+        .pt(m.page_top())
         .child(
             div()
                 .px(m.space_2)
@@ -1126,8 +1126,8 @@ pub fn render_library(
     if tab != LibraryTab::Playlists {
         let (count, body) = collection::tab(tab, shell, t, cx);
         return div()
-            .px(m.space_6)
-            .pt(m.space_3)
+            .px(m.gap)
+            .pt(m.page_top())
             .child(section(header(count, None), body, t));
     }
     let items = library_items(vm, rename, shell, t, cx);
@@ -1152,8 +1152,8 @@ pub fn render_library(
     div()
         .flex()
         .flex_col()
-        .px(m.space_6)
-        .pt(m.space_3)
+        .px(m.gap)
+        .pt(m.page_top())
         .child(library_section(
             header(Some(vm.playlists.len() + 1), Some(create_button(shell, t))),
             body,

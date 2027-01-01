@@ -355,12 +355,8 @@ pub fn render(
         .flex_none()
         .w(m.queue_width)
         .h_full()
-        .pr(m.space_4)
-        .pt(m.space_3)
-        .pb(if under_bar {
-            m.space_4
-        } else {
-            m.bar_clearance()
-        })
+        .pr(m.gap)
+        .pt(m.page_top())
+        .pb(if under_bar { m.gap } else { m.bar_clearance() })
         .child(panel)
 }

@@ -259,7 +259,7 @@ pub fn render(
         .min_w(Pixels::ZERO)
         .h_full()
         .when(!full, |d| {
-            d.px(m.space_6).pt(m.space_3).pb(m.bar_clearance())
+            d.px(m.gap).pt(m.page_top()).pb(m.bar_clearance())
         })
         .child(panel)
         .with_animation(
