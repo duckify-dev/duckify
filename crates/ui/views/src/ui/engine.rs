@@ -1,7 +1,7 @@
 //! Settings: which player plays, and the setup of Spotify Soloist.
 
 use super::dialog;
-use super::settings::{group, row, row_with_hint, Card, Choice};
+use super::settings::{card, group, row, row_with_hint, Choice};
 use crate::shell_vm::{Dropdown, ShellVm};
 use crate::{EngineHook, EngineStatus};
 use duckify_components::{Icon, IconName, PillButton, PillStyle, Switch, TextField};
@@ -35,10 +35,10 @@ pub fn render(
     if !engine.captures_audio() {
         about = format!("{about} {}", t_("engine.no_audio_control"));
     }
-    let mut card = Card::new(t).row(row_with_hint(t, &t_("engine.use_soloist"), about, choice));
+    let mut card = card(t).child(row_with_hint(t, &t_("engine.use_soloist"), about, choice));
     if selected != status.is_some() {
         let shell = shell.clone();
-        card = card.row(row(
+        card = card.child(row(
             t,
             &t_("engine.restart_needed"),
             PillButton::new("engine-restart", t_("engine.restart"))
@@ -50,17 +50,17 @@ pub fn render(
     if selected {
         // What needs the user goes before what they may want to change.
         card = card
-            .rows(status.iter().filter_map(|s| status_row(s, engine, t)))
-            .rows(status.iter().map(|s| key_row(s, engine, shell, t)))
-            .row(row_with_hint(
+            .children(status.iter().filter_map(|s| status_row(s, engine, t)))
+            .children(status.iter().map(|s| key_row(s, engine, shell, t)))
+            .child(row_with_hint(
                 t,
                 &t_("engine.normalization"),
                 t_("engine.normalization_about"),
                 normalization(engine, shell, t, open),
             ))
-            .row(device_name(engine, shell, t));
+            .child(device_name(engine, shell, t));
     }
-    let card = card.finish().when(mark > 0., |d| {
+    let card = card.when(mark > 0., |d| {
         d.bg(c.card.blend(c.accent.opacity(0.22 * mark)))
     });
     group(t, t_("engine.title"), card)
