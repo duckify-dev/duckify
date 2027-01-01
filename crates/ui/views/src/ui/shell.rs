@@ -840,8 +840,8 @@ impl Shell {
         .into_any_element()
     }
 
-    /// With `caption` the buttons of the window lie over lyrics that fill it.
-    fn lyrics_page(&mut self, vm: &ShellVm, caption: bool, t: &Theme, cx: &App) -> AnyElement {
+    /// With `buttons_over` the buttons of the window lie over lyrics that fill it.
+    fn lyrics_page(&mut self, vm: &ShellVm, buttons_over: bool, t: &Theme, cx: &App) -> AnyElement {
         let playback = &vm.state().playback;
         let (found, full) = (vm.current_lyrics(), vm.lyrics_full());
         if let (Some(id), Some(LyricsState::Ready(l))) = (&playback.track, found) {
@@ -851,7 +851,7 @@ impl Shell {
                 .follow(id.clone(), ix, full, !cx.reduce_motion());
         }
         self.lyrics_scroll.step();
-        let top_inset = if caption && full {
+        let top_inset = if buttons_over && full {
             t.metrics.titlebar_height
         } else {
             Pixels::ZERO
@@ -1157,9 +1157,12 @@ impl Render for Shell {
         };
         // A desktop that draws its own title bar has the buttons in it.
         let caption = windows && (cfg!(not(target_os = "linux")) || draws_frame(window));
+        // macOS hides the traffic lights while the window is full screen.
+        let traffic_lights = m.traffic_light_inset > Pixels::ZERO && !window.is_fullscreen();
+        let buttons_over = caption || traffic_lights;
         let lyrics_on = vm.lyrics_visible();
         let needs_key = vm.needs_api_key();
-        let lyrics_view = lyrics_on.then(|| self.lyrics_page(vm, caption, &t, cx));
+        let lyrics_view = lyrics_on.then(|| self.lyrics_page(vm, buttons_over, &t, cx));
         if self.lyrics_scroll.is_gliding() || self.vm.read(cx).volume_animating() {
             window.request_animation_frame();
         }
