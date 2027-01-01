@@ -17,6 +17,7 @@ pub mod ids;
 pub mod link;
 pub mod model;
 pub mod ports;
+pub mod volume;
 
 #[cfg(any(test, feature = "fakes"))]
 pub mod testing;
@@ -27,3 +28,4 @@ pub use html::plain_text;
 pub use ids::{AlbumId, ArtistId, PlaylistId, TrackId, UserId};
 pub use link::SpotifyLink;
 pub use model::*;
+pub use volume::{connect_percent_from_gain, gain_from_connect_percent};

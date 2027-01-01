@@ -485,10 +485,10 @@ async fn active_device_is_controlled() {
             Some(("position_ms", "1500")),
         ),
         (
-            C::SetVolume(0.505),
+            C::SetVolume(0.25),
             Put,
             "volume",
-            Some(("volume_percent", "51")),
+            Some(("volume_percent", "63")),
         ),
         (C::PlayTracks(vec![TrackId::new("a")]), Put, "play", None),
         (

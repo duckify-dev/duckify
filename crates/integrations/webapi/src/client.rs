@@ -574,7 +574,7 @@ impl<A: AuthProvider, H: HttpTransport> duckify_domain::ports::ConnectDevices
                 Some(("position_ms", p.as_millis().to_string())),
             ),
             ConnectCommand::SetVolume(v) => {
-                let percent = (v.clamp(0.0, 1.0) * 100.0).round() as u8;
+                let percent = duckify_domain::connect_percent_from_gain(*v);
                 let query = ("volume_percent", percent.to_string());
                 (Method::Put, "me/player/volume", Some(query))
             }

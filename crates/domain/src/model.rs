@@ -278,7 +278,7 @@ pub struct ConnectDevice {
     pub active: bool,
     /// Cannot be controlled through the Web API.
     pub restricted: bool,
-    /// 0.0 ..= 1.0; `None` = not known.
+    /// Gain, 0.0 ..= 1.0; `None` = not known.
     pub volume: Option<f32>,
     /// Duckify itself, listed because its player is a Connect device too.
     pub own: bool,
