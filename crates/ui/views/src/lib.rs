@@ -257,6 +257,8 @@ pub trait UpdateHook: Send + Sync {
     fn install(&self);
     /// Stops the download or the preparation.
     fn cancel(&self);
+    /// The system asks for the password before an update, so none is installed unasked.
+    fn asks_password(&self) -> bool;
     /// Checks at startup and installs what it finds; otherwise only when asked.
     fn automatic(&self) -> bool;
     /// Remembered.
@@ -306,8 +308,18 @@ pub struct NewVersion {
     pub version: String,
     /// Where the user can download it.
     pub page: String,
-    /// `false` = Duckify cannot install it by itself.
-    pub automatic: bool,
+    pub install: UpdateInstall,
+}
+
+/// How a new version gets on this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateInstall {
+    Automatic,
+    /// By Duckify, once the system has asked the user for the password.
+    WithPassword,
+    /// The system cannot ask for the password or did not allow it.
+    NotAllowed,
+    ByHand,
 }
 
 /// Records what the user listens to on their ListenBrainz profile.

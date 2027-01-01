@@ -8,7 +8,7 @@ const LATEST: &str = "https://api.github.com/repos/duckify-dev/duckify/releases/
 const RELEASES: &str = "https://github.com/duckify-dev/duckify/releases";
 const MAX_ANSWER: usize = 2 * 1024 * 1024;
 const MAX_MANIFEST: usize = 64 * 1024;
-const MAX_PACKAGE: usize = 300 * 1024 * 1024;
+pub(crate) const MAX_PACKAGE: usize = 300 * 1024 * 1024;
 
 /// What a release has for one kind of computer. The names must not change: installed
 /// versions look for them in every newer release.
@@ -48,6 +48,16 @@ const LINUX_ARM64: Package = Package {
     later: true,
 };
 
+#[cfg(target_os = "linux")]
+const DEB: Package = Package {
+    end: if cfg!(target_arch = "aarch64") {
+        "linux-arm64.deb"
+    } else {
+        "linux-x64.deb"
+    },
+    ..PACKAGE
+};
+
 /// The same kind as this build. The x64 build stays x64 also on Windows on ARM, where it
 /// runs through emulation, for as long as the ARM64 one is an alpha.
 const PACKAGE: Package = if cfg!(all(windows, target_arch = "aarch64")) {
@@ -69,6 +79,7 @@ pub(crate) struct Release {
     files: Vec<String>,
     /// Address that the page and the files are under.
     base: String,
+    package: Package,
 }
 
 #[derive(Deserialize)]
@@ -97,7 +108,15 @@ pub(crate) async fn latest(
         .header("Accept", "application/vnd.github+json");
     let bytes = read(request, MAX_ANSWER, |_| ()).await?;
     let answer = serde_json::from_slice(&bytes).map_err(|e| UpdateError::Answer(e.to_string()))?;
-    Release::from_answer(answer, base)
+    let release = Release::from_answer(answer, base)?;
+    #[cfg(target_os = "linux")]
+    if crate::deb::program().is_some() {
+        return Ok(Release {
+            package: DEB,
+            ..release
+        });
+    }
+    Ok(release)
 }
 
 fn version(s: &str) -> Result<Version, UpdateError> {
@@ -112,7 +131,26 @@ impl Release {
             files: answer.assets.into_iter().map(|a| a.name).collect(),
             tag,
             base: base.to_owned(),
+            package: PACKAGE,
         })
+    }
+
+    /// The `.deb` of a version, known only by its tag.
+    #[cfg(target_os = "linux")]
+    pub fn deb(tag: &str) -> Result<Self, UpdateError> {
+        let answer = Answer {
+            tag_name: tag.to_owned(),
+            assets: Vec::new(),
+        };
+        Ok(Self {
+            package: DEB,
+            ..Self::from_answer(answer, RELEASES)?
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn tag(&self) -> &str {
+        &self.tag
     }
 
     pub fn newer_than(&self, current: &str) -> Result<bool, UpdateError> {
@@ -125,7 +163,7 @@ impl Release {
 
     /// The name carries the version, so a signed manifest is good for one release only.
     pub fn package_name(&self) -> String {
-        self.name_of(PACKAGE)
+        self.name_of(self.package)
     }
 
     fn name_of(&self, package: Package) -> String {
@@ -134,7 +172,7 @@ impl Release {
 
     /// Has everything that is needed to verify and install it.
     pub fn installable(&self) -> bool {
-        self.has_all(PACKAGE)
+        self.has_all(self.package)
     }
 
     fn has_all(&self, package: Package) -> bool {
@@ -149,16 +187,16 @@ impl Release {
     /// Some packages come later than the others, or not at all if their build failed.
     /// Until then there is nothing to tell a user who has that one.
     pub fn still_without_package(&self) -> bool {
-        PACKAGE.later && !self.files.contains(&self.package_name())
+        self.package.later && !self.files.contains(&self.package_name())
     }
 
     pub async fn manifest(&self, client: &reqwest::Client) -> Result<Vec<u8>, UpdateError> {
-        self.file(client, PACKAGE.manifest, MAX_MANIFEST, |_| ())
+        self.file(client, self.package.manifest, MAX_MANIFEST, |_| ())
             .await
     }
 
     pub async fn signature(&self, client: &reqwest::Client) -> Result<Vec<u8>, UpdateError> {
-        let name = format!("{}.sig", PACKAGE.manifest);
+        let name = format!("{}.sig", self.package.manifest);
         self.file(client, &name, MAX_MANIFEST, |_| ()).await
     }
 
@@ -190,6 +228,7 @@ impl Release {
             tag: tag.into(),
             files: files.iter().map(|f| f.to_string()).collect(),
             base: RELEASES.into(),
+            package: PACKAGE,
         }
     }
 }

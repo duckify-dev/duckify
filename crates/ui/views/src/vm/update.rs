@@ -1,6 +1,6 @@
 //! New version of Duckify: when the user is asked about it, and what the dialog says.
 
-use crate::{NewVersion, UpdateStatus};
+use crate::{NewVersion, UpdateInstall, UpdateStatus};
 use duckify_i18n::{t, tf};
 
 /// What a button does.
@@ -48,11 +48,12 @@ impl UpdatePrompt {
         let text = |key: &str, v: &NewVersion| tf(key, &[("version", &v.version)]);
         let (waiting, title, text, cancel, primary) = match status {
             UpdateStatus::Available(v) if asks(v) => {
-                let (hint, primary) = if v.automatic {
-                    let install = button("update.install", UpdateAction::Install);
-                    ("update.available_hint", install)
-                } else {
-                    ("update.manual_hint", page())
+                let install = || button("update.install", UpdateAction::Install);
+                let (hint, primary) = match v.install {
+                    UpdateInstall::Automatic => ("update.available_hint", install()),
+                    UpdateInstall::WithPassword => ("update.password_hint", install()),
+                    UpdateInstall::NotAllowed => ("update.not_allowed_hint", page()),
+                    UpdateInstall::ByHand => ("update.manual_hint", page()),
                 };
                 let later = button("setup.later", UpdateAction::Close);
                 (false, "update.available", text(hint, v), later, primary)
@@ -64,10 +65,14 @@ impl UpdatePrompt {
                 button("update.cancel", UpdateAction::Cancel),
                 None,
             ),
-            UpdateStatus::Preparing(_) => (
+            UpdateStatus::Preparing(v) => (
                 true,
                 "update.installing",
-                t("update.installing_hint"),
+                t(if v.install == UpdateInstall::WithPassword {
+                    "update.enter_password"
+                } else {
+                    "update.installing_hint"
+                }),
                 button("update.cancel", UpdateAction::Cancel),
                 None,
             ),
@@ -128,24 +133,27 @@ pub enum UpdateLine {
 mod tests {
     use super::*;
 
-    fn new(version: &str, automatic: bool) -> NewVersion {
+    fn new(version: &str, install: UpdateInstall) -> NewVersion {
         NewVersion {
             version: version.into(),
             page: String::new(),
-            automatic,
+            install,
         }
     }
 
     #[test]
     fn asks_once_for_each_version() {
         let mut p = UpdatePrompt::default();
-        let found = UpdateStatus::Available(new("1.1.0", true));
+        let found = UpdateStatus::Available(new("1.1.0", UpdateInstall::Automatic));
         let primary = |d: Option<UpdateDialogVm>| d.unwrap().primary.unwrap().1;
         assert_eq!(primary(p.dialog(&found)), UpdateAction::Install);
         p.close(&found);
         assert_eq!(p.dialog(&found), None);
         assert!(p
-            .dialog(&UpdateStatus::Available(new("1.2.0", true)))
+            .dialog(&UpdateStatus::Available(new(
+                "1.2.0",
+                UpdateInstall::Automatic
+            )))
             .is_some());
         p.open();
         assert!(p.dialog(&found).is_some(), "asked for in Settings");
@@ -155,8 +163,9 @@ mod tests {
     fn offers_the_page_when_it_cannot_install() {
         let p = UpdatePrompt::default();
         for status in [
-            UpdateStatus::Available(new("1.1.0", false)),
-            UpdateStatus::Failed(new("1.1.0", true)),
+            UpdateStatus::Available(new("1.1.0", UpdateInstall::ByHand)),
+            UpdateStatus::Available(new("1.1.0", UpdateInstall::NotAllowed)),
+            UpdateStatus::Failed(new("1.1.0", UpdateInstall::Automatic)),
         ] {
             let primary = p.dialog(&status).unwrap().primary.unwrap();
             assert_eq!(primary.1, UpdateAction::OpenPage);
@@ -166,7 +175,7 @@ mod tests {
     #[test]
     fn can_be_cancelled_until_the_app_is_replaced() {
         let p = UpdatePrompt::default();
-        let v = || new("1.1.0", true);
+        let v = || new("1.1.0", UpdateInstall::Automatic);
         let cancel = |s| p.dialog(&s).unwrap().cancel.map(|b| b.1);
         let yes = Some(UpdateAction::Cancel);
         assert_eq!(cancel(UpdateStatus::Downloading(v(), 40)), yes);
@@ -177,7 +186,7 @@ mod tests {
 
     #[test]
     fn everything_has_its_words() {
-        let v = || new("1.1.0", true);
+        let v = || new("1.1.0", UpdateInstall::Automatic);
         let p = UpdatePrompt::default();
         for status in [
             UpdateStatus::Unknown,
@@ -185,7 +194,10 @@ mod tests {
             UpdateStatus::UpToDate,
             UpdateStatus::CheckFailed,
             UpdateStatus::Available(v()),
-            UpdateStatus::Available(new("1.1.0", false)),
+            UpdateStatus::Available(new("1.1.0", UpdateInstall::WithPassword)),
+            UpdateStatus::Available(new("1.1.0", UpdateInstall::NotAllowed)),
+            UpdateStatus::Available(new("1.1.0", UpdateInstall::ByHand)),
+            UpdateStatus::Preparing(new("1.1.0", UpdateInstall::WithPassword)),
             UpdateStatus::Downloading(v(), 40),
             UpdateStatus::Preparing(v()),
             UpdateStatus::Installing(v()),

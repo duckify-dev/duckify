@@ -68,7 +68,11 @@ pub fn rows(updates: &Arc<dyn UpdateHook>, shell: &Entity<ShellVm>, t: &Theme) -
                 UpdateLine::Show => shell.update(cx, |s, cx| s.show_update(cx)),
             })
     });
-    let hint = t_("update.automatic_hint");
+    let hint = t_(if updates.asks_password() {
+        "update.automatic_hint_password"
+    } else {
+        "update.automatic_hint"
+    });
     [
         row_with_hint(t, &t_("update.automatic"), hint, switch),
         row(t, &news, div().children(button)),
