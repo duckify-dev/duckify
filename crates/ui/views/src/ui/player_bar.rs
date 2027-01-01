@@ -6,7 +6,7 @@ use crate::shell_vm::ShellVm;
 use crate::vm::NowPlayingVm;
 use duckify_app::{AppHandle, RepeatMode, ShuffleMode};
 use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider, SPOTIFY_ICON_PATH};
-use duckify_theme::{Appearance, Theme};
+use duckify_theme::{Appearance, PlatformChrome, Theme};
 use gpui::{
     div, point, prelude::*, px, relative, svg, App, BoxShadow, Div, Entity, FontWeight, Hsla,
     MouseButton, Pixels, Stateful,
@@ -282,6 +282,11 @@ impl BarSizes {
     }
 }
 
+/// The title bar of Windows and Linux has no queue button, so the bar has it there.
+fn queue_in_bar(t: &Theme) -> bool {
+    t.metrics.chrome == PlatformChrome::Caption
+}
+
 /// The bar with what the shell shows now. `available_width`: the bar and its side margins.
 pub fn of_shell(
     shell: &Entity<ShellVm>,
@@ -352,7 +357,7 @@ fn render(
     let sizes = BarSizes {
         fixed: f(m.space_3) + f(m.space_4 - m.space_1) + f(m.space_4) * 2. + left_min + center_min,
         gap: f(m.space_2),
-        queue: if t.is_windows() { f(m.bar_button) } else { 0. },
+        queue: if queue_in_bar(t) { f(m.bar_button) } else { 0. },
         spotify: if has_track {
             SPOTIFY_ICON_SIZE * 2.
         } else {
@@ -601,7 +606,7 @@ fn render(
         .items_center()
         .justify_end()
         .gap(m.space_2)
-        .when(t.is_windows(), |d| {
+        .when(queue_in_bar(t), |d| {
             let s3 = shell.clone();
             d.child(
                 IconButton::new("bar-queue", IconName::Queue)
@@ -717,6 +722,7 @@ fn painted(bar: Stateful<Div>, left: Pixels, right: Pixels, t: &Theme) -> Statef
 #[cfg(test)]
 mod tests {
     use super::*;
+    use duckify_theme::Platform;
 
     fn sizes() -> BarSizes {
         BarSizes {
@@ -731,6 +737,14 @@ mod tests {
             mute: 18.,
             slider: 104.,
         }
+    }
+
+    #[test]
+    fn queue_button_is_in_the_bar_without_a_mac_header() {
+        let in_bar = |p| queue_in_bar(&Theme::new(p, Appearance::Dark));
+        assert!(in_bar(Platform::Linux));
+        assert!(in_bar(Platform::Windows));
+        assert!(!in_bar(Platform::MacOs));
     }
 
     #[test]
