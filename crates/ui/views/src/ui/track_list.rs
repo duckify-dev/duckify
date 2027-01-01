@@ -2,7 +2,7 @@
 
 use super::selection::{ListId, Pick};
 use super::track_drag::{song_in_row, DraggedTrack};
-use super::{collection, links, loading_indicator, message};
+use super::{collection, links, loading_indicator, lock, message};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{ListView, Sort, SortBy, TrackListVm};
 use duckify_app::PlayContext;
@@ -429,9 +429,13 @@ fn hero(
                 .gap(m.space_2 + m.space_1)
                 .child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap(m.space_2)
                         .text_size(m.text_xs)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text_muted)
+                        .when(vm.private, |d| d.child(lock(t)))
                         .child(vm.kind.clone()),
                 )
                 .child(

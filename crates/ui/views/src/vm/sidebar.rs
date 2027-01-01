@@ -45,6 +45,8 @@ pub struct NavEntry {
 pub struct PlaylistEntry {
     pub id: PlaylistId,
     pub name: String,
+    /// Known to be private.
+    pub private: bool,
     /// "Playlist · owner".
     pub subtitle: String,
     pub selected: bool,
@@ -106,6 +108,7 @@ impl SidebarVm {
                     .map(|p| PlaylistEntry {
                         id: p.id.clone(),
                         name: p.name.clone(),
+                        private: p.is_private(),
                         subtitle: duckify_i18n::tf(
                             "sidebar.by",
                             &[(
@@ -272,6 +275,16 @@ mod tests {
         assert_eq!(library, ["p3", "p1", "p2"]);
         // "For you" and the menus keep Spotify's order.
         assert_eq!(vm.playlists[0].id.as_str(), "p1");
+    }
+
+    #[test]
+    fn private_playlists_are_marked() {
+        let mut s = AppState::default();
+        let (private, mut public) = (fake_playlist("p1", "A"), fake_playlist("p2", "B"));
+        public.public = Some(true);
+        s.library.playlists = Loadable::Loaded(vec![private, public]);
+        let vm = SidebarVm::from_state(&s, &Route::Home, false, &LibraryLayout::default());
+        assert!(vm.playlists[0].private && !vm.playlists[1].private);
     }
 
     #[test]

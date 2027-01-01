@@ -13,6 +13,8 @@ use std::time::Duration;
 pub struct TrackListVm {
     /// „Playlist“, „Album“, „Liked Songs“ (prevedeno).
     pub kind: String,
+    /// A playlist known to be private.
+    pub private: bool,
     pub title: String,
     pub subtitle: String,
     /// Of a playlist.
@@ -85,6 +87,12 @@ impl TrackListVm {
         liked: &HashSet<TrackId>,
         view: &ListView,
     ) -> Option<Self> {
+        let playlist = match route {
+            Route::Playlist(id) => s.library.playlist(id),
+            _ => None,
+        };
+        let description = playlist.and_then(|p| p.description.clone());
+        let private = playlist.is_some_and(|p| p.is_private());
         let (kind, context, fallback_title, seed) = match route {
             Route::Saved => (
                 t("list.kind_saved"),
@@ -93,13 +101,13 @@ impl TrackListVm {
                 "saved".to_string(),
             ),
             Route::Playlist(id) => {
-                let name = s
-                    .library
-                    .playlist(id)
-                    .map(|p| p.name.clone())
-                    .unwrap_or_default();
+                let name = playlist.map(|p| p.name.clone()).unwrap_or_default();
                 (
-                    t("list.kind_playlist"),
+                    t(if private {
+                        "list.kind_private"
+                    } else {
+                        "list.kind_playlist"
+                    }),
                     PlayContext::Playlist(id.clone()),
                     name,
                     id.to_string(),
@@ -123,13 +131,10 @@ impl TrackListVm {
             .as_ref()
             .filter(|l| matches(route, &l.source));
         let current = s.playback.track.as_ref();
-        let description = match route {
-            Route::Playlist(id) => s.library.playlist(id).and_then(|p| p.description.clone()),
-            _ => None,
-        };
         let Some(list) = open else {
             return Some(Self {
                 kind,
+                private,
                 title: fallback_title,
                 subtitle: String::new(),
                 description,
@@ -164,6 +169,7 @@ impl TrackListVm {
         }
         Some(Self {
             kind: album.map_or(kind, |a| super::artist::album_kind(a.kind)),
+            private,
             artists: album.map(|a| a.artists.clone()).unwrap_or_default(),
             saved: album.map(|a| s.library.has_album(&a.id)),
             // Omiljene uvek nose prevedeni naslov (keš može da čuva stari).

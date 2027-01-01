@@ -48,6 +48,7 @@ months = "jan feb mar apr maj jun jul avg sep okt nov dec"
 day = "{day}. {month} {year}."
 
 [list]
+kind_private = "Privatna plejlista"
 save = "Sačuvaj"
 saved = "Sačuvano"
 kind_saved = "Omiljene pesme"

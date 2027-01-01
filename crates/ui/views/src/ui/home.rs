@@ -7,7 +7,7 @@
 
 use super::collection::{self, album_tile, artist_tile};
 use super::track_list::page_search;
-use super::{links, load_failed, loading_indicator};
+use super::{links, load_failed, loading_indicator, lock};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{
     album_card, album_route, cover_seed, recently_played, track_cover, AlbumCard, ArtistCard,
@@ -432,6 +432,21 @@ pub(super) fn tile_title(text: impl Into<SharedString>, t: &Theme) -> AnyElement
         .into_any_element()
 }
 
+/// The name of a playlist, with a lock if it is private.
+fn playlist_title(name: &str, private: bool, t: &Theme) -> AnyElement {
+    let name = tile_title(name.to_string(), t);
+    if !private {
+        return name;
+    }
+    div()
+        .flex()
+        .items_center()
+        .gap(t.metrics.space_2)
+        .child(div().min_w(Pixels::ZERO).child(name))
+        .child(lock(t))
+        .into_any_element()
+}
+
 /// A playlist card without what the pointer does with it.
 fn playlist_card(p: &PlaylistEntry, t: &Theme) -> Stateful<Div> {
     tile(
@@ -439,7 +454,7 @@ fn playlist_card(p: &PlaylistEntry, t: &Theme) -> Stateful<Div> {
         Cover::new(p.id.to_string(), TILE)
             .url(p.cover_url_large.clone())
             .radius(t.metrics.radius_lg),
-        tile_title(p.name.clone(), t),
+        playlist_title(&p.name, p.private, t),
         p.subtitle.clone(),
         p.selected,
         t,
@@ -637,7 +652,7 @@ fn mix_tile(list: &str, p: &MixCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyE
         Cover::new(p.id.to_string(), TILE)
             .url(p.cover_url.clone())
             .radius(t.metrics.radius_lg),
-        tile_title(p.name.clone(), t),
+        playlist_title(&p.name, p.private, t),
         p.subtitle.clone(),
         false,
         t,

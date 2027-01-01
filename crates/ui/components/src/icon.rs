@@ -76,6 +76,7 @@ icons! {
     Warning => "warning", r#"<path fill-rule="evenodd" d="M10.3 4.2a2 2 0 0 1 3.4 0l8.3 14.3a2 2 0 0 1-1.7 3H3.7a2 2 0 0 1-1.7-3zM11 9h2v6h-2zM12 16.7a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z" fill="black"/>"#;
     Radio => "radio", r#"<circle cx="12" cy="12" r="2" fill="black"/><path d="M8.1 15.9a5.5 5.5 0 0 1 0-7.8M15.9 8.1a5.5 5.5 0 0 1 0 7.8M5.3 18.7a9.5 9.5 0 0 1 0-13.4M18.7 5.3a9.5 9.5 0 0 1 0 13.4" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
     Clock => "clock", r#"<circle cx="12" cy="12" r="8" fill="none" stroke="black" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
+    Lock => "lock", r#"<rect x="5" y="10.5" width="14" height="10" rx="2.2" fill="black"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
     WinMinimize => "win-minimize", r#"<path d="M6 12h12" stroke="black" stroke-width="1.2"/>"#;
     WinMaximize => "win-maximize", r#"<rect x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="none" stroke="black" stroke-width="1.2"/>"#;
     WinClose => "win-close", r#"<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="black" stroke-width="1.2"/>"#;

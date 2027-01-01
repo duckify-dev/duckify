@@ -33,6 +33,8 @@ impl From<&Artist> for ArtistCard {
 pub struct MixCard {
     pub id: PlaylistId,
     pub name: String,
+    /// Known to be private.
+    pub private: bool,
     /// Who is in it, in Spotify's words.
     pub subtitle: String,
     pub cover_url: Option<String>,
@@ -44,6 +46,7 @@ impl From<&Playlist> for MixCard {
         Self {
             id: p.id.clone(),
             name: p.name.clone(),
+            private: p.is_private(),
             subtitle: description.unwrap_or_else(|| duckify_i18n::t("sidebar.kind_playlist")),
             cover_url: image_url(&p.images, COVER_MEDIUM),
         }

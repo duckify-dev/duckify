@@ -61,9 +61,6 @@ pub struct PlaylistMove {
     pub over: TrackId,
 }
 
-/// The owner of the playlists that Spotify makes.
-const SPOTIFY: &str = "spotify";
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LibraryRequest {
     LoadPlaylists,
@@ -266,7 +263,7 @@ where
                     }
                     Ok(Action::RecentlyPlayed(played)) => {
                         let lists = played.iter().filter_map(|p| match &p.list {
-                            PlayedList::Playlist(p) if p.owner.id.as_str() == SPOTIFY => Some(p),
+                            PlayedList::Playlist(p) if p.by_spotify() => Some(p),
                             _ => None,
                         });
                         self.played_mixes = names(lists);

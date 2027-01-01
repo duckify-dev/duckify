@@ -169,8 +169,8 @@ struct ListKey {
     album: bool,
     /// The album is in the library.
     saved: bool,
-    /// Ime, opis i omot plejliste iz biblioteke.
-    playlist: Option<(String, Option<String>, Option<String>)>,
+    /// Ime, opis i omot plejliste iz biblioteke, i da li je privatna.
+    playlist: Option<(String, Option<String>, Option<String>, bool)>,
     current: Option<TrackId>,
 }
 
@@ -180,7 +180,7 @@ impl ListKey {
         let playlist = match route {
             Route::Playlist(id) => s.library.playlist(id).map(|p| {
                 let cover = crate::vm::image_url(&p.images, crate::vm::COVER_LARGE);
-                (p.name.clone(), p.description.clone(), cover)
+                (p.name.clone(), p.description.clone(), cover, p.is_private())
             }),
             _ => None,
         };
