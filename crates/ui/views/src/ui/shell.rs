@@ -677,6 +677,19 @@ impl Shell {
             .when(caption, |d| d.child(WindowCaption::new()))
     }
 
+    /// What is left of the title bar over lyrics that fill the window.
+    fn window_buttons(t: &Theme) -> Div {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .flex()
+            .h(t.metrics.titlebar_height)
+            .child(drags_window(div().flex_1().h_full()))
+            .child(WindowCaption::new())
+    }
+
     /// Keeps the folder name field in step with the folder being renamed.
     fn sync_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.vm.read(cx).renaming();
@@ -827,7 +840,8 @@ impl Shell {
         .into_any_element()
     }
 
-    fn lyrics_page(&mut self, vm: &ShellVm, t: &Theme, cx: &App) -> AnyElement {
+    /// With `caption` the buttons of the window lie over lyrics that fill it.
+    fn lyrics_page(&mut self, vm: &ShellVm, caption: bool, t: &Theme, cx: &App) -> AnyElement {
         let playback = &vm.state().playback;
         let (found, full) = (vm.current_lyrics(), vm.lyrics_full());
         if let (Some(id), Some(LyricsState::Ready(l))) = (&playback.track, found) {
@@ -837,6 +851,11 @@ impl Shell {
                 .follow(id.clone(), ix, full, !cx.reduce_motion());
         }
         self.lyrics_scroll.step();
+        let top_inset = if caption && full {
+            t.metrics.titlebar_height
+        } else {
+            Pixels::ZERO
+        };
         let song = playback.track.as_ref();
         let body_key = format!(
             "{}-{}",
@@ -853,6 +872,7 @@ impl Shell {
             body_key,
             playback.position,
             full,
+            top_inset,
             self.lyrics_scroll.handle(),
             &self.vm,
             t,
@@ -1050,12 +1070,12 @@ impl Render for Shell {
             }),
         ];
         // Traka je široka koliko kolona sadržaja (bočna traka se krije u punom prikazu teksta).
-        let sidebar_width = if windows || !vm.lyrics_full() {
-            m.sidebar_width
-        } else {
-            Pixels::ZERO
-        };
         let lyrics_full = vm.lyrics_full();
+        let sidebar_width = if lyrics_full {
+            Pixels::ZERO
+        } else {
+            m.sidebar_width
+        };
         let motion = !cx.reduce_motion();
         let current = match (&devices_panel, queue_open) {
             _ if lyrics_full => None,
@@ -1135,9 +1155,11 @@ impl Render for Shell {
                 div().into_any_element()
             }
         };
+        // A desktop that draws its own title bar has the buttons in it.
+        let caption = windows && (cfg!(not(target_os = "linux")) || draws_frame(window));
         let lyrics_on = vm.lyrics_visible();
         let needs_key = vm.needs_api_key();
-        let lyrics_view = lyrics_on.then(|| self.lyrics_page(vm, &t, cx));
+        let lyrics_view = lyrics_on.then(|| self.lyrics_page(vm, caption, &t, cx));
         if self.lyrics_scroll.is_gliding() || self.vm.read(cx).volume_animating() {
             window.request_animation_frame();
         }
@@ -1335,9 +1357,11 @@ impl Render for Shell {
                     }
                 }));
 
-        // A desktop that draws its own title bar has the buttons in it.
-        let caption = cfg!(not(target_os = "linux")) || draws_frame(window);
-        if windows {
+        if windows && lyrics_full {
+            // Lyrics fill the whole window; its buttons lie over them.
+            root.child(content_column)
+                .when(caption, |d| d.child(Self::window_buttons(&t)))
+        } else if windows {
             // The title bar on top; below it the icon rail and the page, on one background.
             root.flex_col()
                 .child(self.titlebar(&t, can_back, self.search_box(&t, window, cx), caption))
