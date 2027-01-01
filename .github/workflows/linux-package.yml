@@ -1,0 +1,72 @@
+name: Linux package
+
+# Builds the AppImage and the .deb for one kind of processor. Publishes nothing.
+on:
+  workflow_call:
+    inputs:
+      arch:
+        description: x64 or arm64
+        type: string
+        required: true
+      tag:
+        description: Release tag, for the file names and the version
+        type: string
+        required: true
+      update-key:
+        description: Public key for updates
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    # The oldest system that the packages run on: they need the glibc they are built with.
+    container: ubuntu:22.04
+
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends \
+            binutils \
+            build-essential \
+            ca-certificates \
+            cmake \
+            curl \
+            git \
+            libasound2-dev \
+            libfontconfig1-dev \
+            libxcb-xkb-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            patchelf \
+            pkg-config \
+            python3 \
+            squashfs-tools
+
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build and package
+        env:
+          DUCKIFY_UPDATE_KEY: ${{ inputs.update-key }}
+          DUCKIFY_RELEASE_TAG: ${{ inputs.tag }}
+        run: scripts/package-linux.sh
+
+      - name: Upload Linux assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ inputs.arch }}-assets
+          path: |
+            target/release/Duckify-${{ inputs.tag }}-linux-${{ inputs.arch }}.AppImage
+            target/release/Duckify-${{ inputs.tag }}-linux-${{ inputs.arch }}.deb
+          if-no-files-found: error

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.duckify.app</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>Duckify</name>
+  <summary>Spotify client that stays out of your way</summary>
+  <developer id="dev.duckify">
+    <name>Nikola Nedeljkovic</name>
+  </developer>
+  <description>
+    <p>
+      A native Spotify client. Music plays directly on your computer, through the built-in
+      player or Spotify Soloist, with your library, the queue, lyrics, an equalizer and
+      crossfade. You need Spotify Premium and your own free Spotify API key.
+    </p>
+    <p>
+      Duckify is not affiliated with, endorsed by or sponsored by Spotify.
+    </p>
+  </description>
+  <launchable type="desktop-id">duckify.desktop</launchable>
+  <url type="homepage">https://duckify.dev</url>
+  <url type="bugtracker">https://github.com/duckify-dev/duckify/issues</url>
+  <url type="vcs-browser">https://github.com/duckify-dev/duckify</url>
+  <provides>
+    <binary>duckify</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

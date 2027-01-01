@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Music that stays out of your way.</b><br>
-  A native desktop Spotify client for macOS and Windows, written in Rust with a GPUI interface.
+  A native desktop Spotify client for macOS, Windows and Linux, written in Rust with a GPUI interface.
 </p>
 
 <p align="center">
@@ -30,8 +30,17 @@ Music plays directly on your computer, through the built-in player or Spotify So
 - **Lyrics** that follow the song, from the open database [LRCLIB](https://lrclib.net). Click a line to jump to it.
 - **[ListenBrainz](https://listenbrainz.org):** record the songs you play on your public profile, free of charge. Off until you connect an account in Settings.
 - **Spotify Connect:** see your other devices, move the music to them and control them.
-- **In the background:** a mini player, media keys, a menu bar or tray icon and a sleep timer.
+- **In the background:** a mini player, media keys, a menu bar or tray icon and a sleep timer. On Linux the tray icon needs a desktop that has a tray: GNOME shows it only with the AppIndicator extension, which Ubuntu already has.
 - **Your look:** light and dark, with a color from the album cover or one of six palettes.
+
+## On Linux
+
+The Linux version is an alpha. There are two packages, each for Intel/AMD (x64) and ARM (arm64) processors:
+
+- **`.deb`** for Ubuntu 22.04, Debian 12, Linux Mint 21 and newer: `sudo apt install ./Duckify-*.deb`. Duckify tells you about a new version, and you install it the same way.
+- **`.AppImage`** for other distributions: one file that you allow to run as a program and open. It updates itself.
+
+Sound goes through PipeWire or PulseAudio. Duckify draws with Vulkan, or with OpenGL where there is no Vulkan. So that you stay logged in, it needs a keyring, such as GNOME Keyring or KWallet.
 
 ## Your own Spotify API key
 
@@ -55,11 +64,17 @@ When your music plays on another device, such as a phone:
 
 ## Build from source
 
-With a stable [Rust](https://rustup.rs) toolchain, on macOS or Windows:
+With a stable [Rust](https://rustup.rs) toolchain, on macOS, Windows or Linux:
 
 ```sh
 cargo run --release            # the app
 cargo run --release -- --demo  # made-up songs, no Spotify account needed
+```
+
+On Ubuntu or Debian, first install what it is built with. Linux packages come from `scripts/package-linux.sh`.
+
+```sh
+sudo apt install build-essential libasound2-dev libfontconfig1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) and [MODULES.md](MODULES.md) describe how the code is organized.
@@ -74,6 +89,6 @@ Duckify  Copyright (C) 2026  Nikola Nedeljkovic
 
 Duckify is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it. If you share a changed version, you have to share its source code under the same license.
 
-Every package also has the licenses of the libraries that Duckify is built from. On Windows they are next to `Duckify.exe`; on macOS, right-click Duckify, choose **Show Package Contents** and open `Contents/Resources`.
+Every package also has the licenses of the libraries that Duckify is built from. On Windows they are next to `Duckify.exe`; on macOS, right-click Duckify, choose **Show Package Contents** and open `Contents/Resources`; on Linux they are in `/usr/share/doc/duckify`, also inside the AppImage.
 
 Spotify Soloist is a separate program by Spotify and is not covered by this license. Duckify downloads it from Spotify when you turn it on. The Spotify name and logo are trademarks of Spotify AB. Duckify is not affiliated with, endorsed by or sponsored by Spotify.
