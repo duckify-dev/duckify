@@ -112,7 +112,7 @@ fn quality_icon(
         .child(
             Icon::new(IconName::Quality)
                 .size(m.icon_md)
-                .color(c.text_muted),
+                .color(t.colors.text_muted),
         )
         .child(
             div()
