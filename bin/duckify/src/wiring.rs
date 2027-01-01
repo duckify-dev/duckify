@@ -420,6 +420,8 @@ pub fn ui_hooks(
         // The caller has it, from the config.
         home_layout: Default::default(),
         save_home_layout: Some(Arc::new(settings::save_home_layout)),
+        now_playing_small: false,
+        save_now_playing_small: Some(Arc::new(settings::save_now_playing_small)),
         covers: store.map(|(s, ready)| {
             let lookup = move |url: &str| s.local(url);
             (duckify_views::Covers(Arc::new(lookup)), ready)

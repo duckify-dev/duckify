@@ -1,6 +1,13 @@
 //! The panels on the right: the queue and the devices.
 
 use super::*;
+use gpui::{App, Global};
+
+/// "Now playing" over the queue is one row. Outside [`ShellVm`], which does not outlive
+/// the window.
+pub(crate) struct KeptNowPlayingSmall(pub bool);
+
+impl Global for KeptNowPlayingSmall {}
 
 impl ShellVm {
     pub fn queue_open(&self) -> bool {
@@ -13,6 +20,26 @@ impl ShellVm {
 
     pub fn queue_drag(&self) -> &crate::ui::queue_drag::QueueDrag {
         &self.queue_drag
+    }
+
+    /// "Now playing" over the queue is one row, so that the queue gets the room.
+    pub fn now_playing_small(&self, cx: &App) -> bool {
+        cx.try_global::<KeptNowPlayingSmall>().is_some_and(|k| k.0)
+    }
+
+    pub fn now_fold(&self) -> &crate::ui::queue_now::NowFold {
+        &self.now_fold
+    }
+
+    /// Between the large cover and one row, and remembers it.
+    pub fn toggle_now_playing(&mut self, cx: &mut Context<Self>) {
+        let small = self.now_playing_small(cx);
+        self.now_fold.turn(small);
+        if let Some(save) = crate::hook(cx, |h| h.save_now_playing_small.clone()) {
+            save(!small);
+        }
+        cx.set_global(KeptNowPlayingSmall(!small));
+        cx.notify();
     }
 
     /// Toggle the queue, remembering an open devices panel underneath it. Lyrics that

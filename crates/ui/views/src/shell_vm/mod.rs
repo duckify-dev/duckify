@@ -10,6 +10,7 @@ mod panels;
 mod settings;
 mod volume;
 
+pub(crate) use panels::KeptNowPlayingSmall;
 pub use settings::Dropdown;
 pub(crate) use settings::KeptHomeLayout;
 
@@ -57,6 +58,7 @@ pub struct ShellVm {
     queue_scroll: crate::ui::queue_scroll::QueueScroll,
     /// The song that is being moved in the queue.
     queue_drag: crate::ui::queue_drag::QueueDrag,
+    now_fold: crate::ui::queue_now::NowFold,
     /// The song that is being moved in the open playlist.
     track_drag: crate::ui::track_drag::TrackDrag,
     /// Search field of the open playlist or of the library, new for every page.
@@ -414,6 +416,7 @@ impl ShellVm {
             queue_open: true,
             queue_scroll: Default::default(),
             queue_drag: Default::default(),
+            now_fold: Default::default(),
             track_drag: Default::default(),
             list_search: None,
             list_sorts: Default::default(),

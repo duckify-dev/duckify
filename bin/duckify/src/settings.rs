@@ -58,6 +58,10 @@ pub fn save_home_layout(layout: &HomeLayout) {
     });
 }
 
+pub fn save_now_playing_small(small: bool) {
+    save("size of now playing", |c| c.ui.now_playing_small = small);
+}
+
 pub fn appearance_from_config(theme: ConfigTheme) -> AppearanceMode {
     match theme {
         ConfigTheme::System => AppearanceMode::System,
