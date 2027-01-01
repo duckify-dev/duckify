@@ -21,7 +21,7 @@ pub use cache::ListCache;
 
 use super::support::failed;
 use crate::bus::EventBus;
-use crate::store::{Access, Action, CachedPlaylists, ListSource, SessionStatus};
+use crate::store::{Access, Action, CachedPlaylists, ListSource, PlayedList, SessionStatus};
 use changes::{Changing, Moving, Restoring};
 use duckify_domain::ports::{
     AlbumReader, Permission, PersonalPlaylists, PlaylistReader, PlaylistWriter, SavedTracks,
@@ -60,6 +60,9 @@ pub struct PlaylistMove {
     /// The song that stands at `to` now.
     pub over: TrackId,
 }
+
+/// The owner of the playlists that Spotify makes.
+const SPOTIFY: &str = "spotify";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LibraryRequest {
@@ -152,6 +155,8 @@ pub struct LibraryService<C> {
     playlist_names: HashMap<PlaylistId, String>,
     /// Playlists Spotify makes for the user, which the Web API does not open.
     mixes: HashMap<PlaylistId, String>,
+    /// The same, for those played lately: Spotify may have taken them off Home since.
+    played_mixes: HashMap<PlaylistId, String>,
     personal: Option<Arc<dyn PersonalPlaylists>>,
     /// Track on another device, as last reported by the player.
     elsewhere: Option<TrackId>,
@@ -198,6 +203,7 @@ where
             account: None,
             playlist_names: HashMap::new(),
             mixes: HashMap::new(),
+            played_mixes: HashMap::new(),
             personal: None,
             elsewhere: None,
             editor,
@@ -258,6 +264,13 @@ where
                     Ok(Action::Access(Permission::Covers, Access::Allowed)) => {
                         self.covers_allowed();
                     }
+                    Ok(Action::RecentlyPlayed(played)) => {
+                        let lists = played.iter().filter_map(|p| match &p.list {
+                            PlayedList::Playlist(p) if p.owner.id.as_str() == SPOTIFY => Some(p),
+                            _ => None,
+                        });
+                        self.played_mixes = names(lists);
+                    }
                     Ok(Action::PlaylistsLoaded(result)) => self.playlists_loaded(result),
                     // Odgovor za prethodni nalog ne sme da stigne posle odjave.
                     Ok(Action::Session(SessionStatus::LoggedOut)) => {
@@ -310,11 +323,17 @@ where
         self.account = Some(account);
     }
 
+    /// Of a playlist made by Spotify.
+    fn mix_name(&self, id: &PlaylistId) -> Option<&String> {
+        self.mixes.get(id).or_else(|| self.played_mixes.get(id))
+    }
+
     fn forget_library(&mut self) {
         self.cache.clear();
         self.snapshots.clear();
         self.playlist_names.clear();
         self.mixes.clear();
+        self.played_mixes.clear();
         // What still waits was for the other account.
         self.editor = Editor::start(self.catalog.clone(), self.cache.clone());
         self.changing.clear();
@@ -399,7 +418,7 @@ where
         match req {
             LibraryRequest::LoadPlaylists => self.load_playlists(),
             LibraryRequest::OpenPlaylist(id)
-                if self.personal.is_some() && self.mixes.contains_key(&id) =>
+                if self.personal.is_some() && self.mix_name(&id).is_some() =>
             {
                 self.open_mix(id);
             }

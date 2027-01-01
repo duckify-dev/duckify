@@ -8,8 +8,8 @@
 //! identičnih zahteva.
 
 use duckify_domain::ports::{
-    AlbumReader, ArtistReader, CatalogSearch, Collection, FollowedArtists, PlaylistReader,
-    PlaylistWriter, ReleaseKind, SavedTracks, TopItems, TrackReader,
+    AlbumReader, ArtistReader, CatalogSearch, Collection, FollowedArtists, HeardTrack, PlayHistory,
+    PlaylistReader, PlaylistWriter, ReleaseKind, SavedTracks, TopItems, TrackReader,
 };
 use duckify_domain::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, CatalogError, Image,
@@ -456,6 +456,13 @@ impl<T: TopItems> TopItems for Cached<T> {
 
     async fn my_top_songs(&self, page: PageReq) -> Result<Page<Track>, CatalogError> {
         self.inner.my_top_songs(page).await
+    }
+}
+
+/// Not cached here: whoever asks wants to know what is new.
+impl<T: PlayHistory> PlayHistory for Cached<T> {
+    async fn heard_lately(&self) -> Result<Vec<HeardTrack>, CatalogError> {
+        self.inner.heard_lately().await
     }
 }
 

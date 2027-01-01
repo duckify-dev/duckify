@@ -14,8 +14,8 @@ use crate::mapping;
 use base64::prelude::{Engine, BASE64_STANDARD};
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, AuthProvider, CatalogSearch, Collection, ConnectCommand,
-    FollowedArtists, PlaylistReader, PlaylistWriter, ReleaseKind, SavedTracks, TopItems,
-    TrackReader,
+    FollowedArtists, HeardTrack, PlayHistory, PlaylistReader, PlaylistWriter, ReleaseKind,
+    SavedTracks, TopItems, TrackReader,
 };
 use duckify_domain::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, AuthError, CatalogError,
@@ -597,6 +597,15 @@ impl<A: AuthProvider, H: HttpTransport> TopItems for WebApiCatalog<A, H> {
         let range = ("time_range", "short_term".to_owned());
         let body = self.get("me/top/tracks", &[range, limit, offset]).await?;
         mapping::track_page(&body, page)
+    }
+}
+
+impl<A: AuthProvider, H: HttpTransport> PlayHistory for WebApiCatalog<A, H> {
+    async fn heard_lately(&self) -> Result<Vec<HeardTrack>, CatalogError> {
+        // Spotify keeps no more than these.
+        let limit = ("limit", PAGE_MAX_LIMIT.to_string());
+        let body = self.get("me/player/recently-played", &[limit]).await?;
+        mapping::heard_tracks(&body)
     }
 }
 

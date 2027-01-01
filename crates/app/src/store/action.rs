@@ -2,7 +2,7 @@
 
 use super::state::{
     Access, AddQuestion, ArtistPage, CachedList, EpisodeProgress, HomeShelves, KeptPage, KeyCheck,
-    LinkProblem, ListSource, Loadable, RecentSearch, SearchFailure, SessionStatus, Sleep,
+    LinkProblem, ListSource, Loadable, Played, RecentSearch, SearchFailure, SessionStatus, Sleep,
 };
 use duckify_domain::ports::{ApiKey, Permission};
 use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track, TrackId};
@@ -127,6 +127,8 @@ pub enum Action {
     HomeShelves(Arc<HomeShelves>),
     /// New albums of the artists the user follows.
     NewReleases(Arc<Vec<Album>>),
+    /// What the user listened to lately, the last first.
+    RecentlyPlayed(Arc<Vec<Played>>),
     ListPage {
         source: ListSource,
         /// Starts the list over; the others go after what is there.

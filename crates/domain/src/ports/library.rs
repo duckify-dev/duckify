@@ -174,6 +174,31 @@ pub trait TopItems: Send + Sync {
     ) -> impl Future<Output = Result<Page<Track>, CatalogError>> + Send;
 }
 
+/// A list songs are played from.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PlayedFrom {
+    Album(AlbumId),
+    Playlist(PlaylistId),
+    Artist(ArtistId),
+    SavedTracks,
+}
+
+/// A song the account heard, on any of its devices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeardTrack {
+    pub track: TrackId,
+    /// `None` = by itself, or from something Duckify has no page for.
+    pub from: Option<PlayedFrom>,
+    /// As the service returns it: "2026-12-01T19:00:00.000Z".
+    pub played_at: String,
+}
+
+/// What was played lately, as the service remembers it.
+pub trait PlayHistory: Send + Sync {
+    /// The last one first, without podcasts.
+    fn heard_lately(&self) -> impl Future<Output = Result<Vec<HeardTrack>, CatalogError>> + Send;
+}
+
 /// What the account's active Connect device should do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConnectCommand {

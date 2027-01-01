@@ -115,7 +115,7 @@ where
         let Some(personal) = self.personal.clone() else {
             return;
         };
-        let name = self.mixes.get(&id).cloned();
+        let name = self.mix_name(&id).cloned();
         self.open(
             ListSource::Playlist(id.clone()),
             name,

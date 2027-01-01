@@ -7,6 +7,8 @@ pub enum HomeSection {
     TopSongs,
     /// The large card: what plays now, or Liked Songs.
     NowPlaying,
+    /// Albums, playlists and artists listened to lately.
+    RecentlyPlayed,
     NewReleases,
     MadeForYou,
     TopMixes,
@@ -15,9 +17,10 @@ pub enum HomeSection {
 
 impl HomeSection {
     /// In the order of a new user's Home.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::TopSongs,
         Self::NowPlaying,
+        Self::RecentlyPlayed,
         Self::NewReleases,
         Self::MadeForYou,
         Self::TopMixes,
@@ -29,6 +32,7 @@ impl HomeSection {
         match self {
             Self::TopSongs => "top_songs",
             Self::NowPlaying => "now_playing",
+            Self::RecentlyPlayed => "recently_played",
             Self::NewReleases => "new_releases",
             Self::MadeForYou => "made_for_you",
             Self::TopMixes => "top_mixes",
@@ -44,6 +48,7 @@ impl HomeSection {
         duckify_i18n::t(match self {
             Self::TopSongs => "home.top_songs",
             Self::NowPlaying => "home.now_playing",
+            Self::RecentlyPlayed => "home.recently_played",
             Self::NewReleases => "home.new_releases",
             Self::MadeForYou => "home.made_for_you",
             Self::TopMixes => "home.top_mixes",
@@ -177,6 +182,7 @@ mod tests {
             TopArtists,
             TopSongs,
             NowPlaying,
+            RecentlyPlayed,
             NewReleases,
             MadeForYou,
         ];
@@ -184,11 +190,28 @@ mod tests {
     }
 
     #[test]
+    fn a_new_section_goes_into_a_layout_saved_before_it() {
+        let saved = [
+            TopMixes,
+            NowPlaying,
+            TopSongs,
+            TopArtists,
+            NewReleases,
+            MadeForYou,
+        ];
+        let layout = HomeLayout::from_ids(&ids(&saved), &ids(&[NowPlaying]));
+        assert_eq!(layout.order()[..3], [TopMixes, NowPlaying, RecentlyPlayed]);
+        assert!(layout.is_shown(RecentlyPlayed));
+        let others = layout.order().iter().filter(|s| **s != RecentlyPlayed);
+        assert!(others.eq(&saved));
+    }
+
+    #[test]
     fn a_hidden_section_keeps_its_place() {
         let mut layout = HomeLayout::default();
         layout.show(NowPlaying, false);
         layout.show(NowPlaying, false);
-        assert_eq!(layout.shown().nth(1), Some(NewReleases));
+        assert_eq!(layout.shown().nth(1), Some(RecentlyPlayed));
         layout.show(NowPlaying, true);
         assert_eq!(layout, HomeLayout::default());
     }

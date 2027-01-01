@@ -5,7 +5,7 @@
 //! Kad se oblik JSON-a promeni, menja se samo ovaj fajl.
 
 use crate::http::HttpResponse;
-use duckify_domain::ports::FollowedArtists;
+use duckify_domain::ports::{FollowedArtists, HeardTrack, PlayedFrom};
 use duckify_domain::{
     plain_text, Album, AlbumDetails, AlbumId, AlbumKind, AlbumRef, Artist, ArtistId, ArtistRef,
     CatalogError, Image, Page, PageReq, Playlist, PlaylistDetails, PlaylistId, SearchResults,
@@ -395,6 +395,27 @@ struct SavedTrackDto {
     track: Option<TrackDto>,
     #[serde(default)]
     item: Option<TrackDto>,
+}
+
+#[derive(Deserialize)]
+struct HeardDto {
+    #[serde(default)]
+    items: Vec<HeardItemDto>,
+}
+
+#[derive(Deserialize)]
+struct HeardItemDto {
+    #[serde(default)]
+    track: Option<TrackDto>,
+    played_at: String,
+    #[serde(default)]
+    context: Option<ContextDto>,
+}
+
+#[derive(Deserialize)]
+struct ContextDto {
+    #[serde(default)]
+    uri: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -799,6 +820,37 @@ pub(crate) fn saved_tracks(body: &str, req: PageReq) -> Result<Page<Track>, Cata
     Ok(map_page(dto, req, |i| {
         map_added(i.item.or(i.track), i.added_at)
     }))
+}
+
+/// `GET /me/player/recently-played`.
+pub(crate) fn heard_tracks(body: &str) -> Result<Vec<HeardTrack>, CatalogError> {
+    let dto: HeardDto = parse(body)?;
+    let heard = dto.items.into_iter().filter_map(|i| {
+        let uri = i.context.and_then(|c| c.uri);
+        Some(HeardTrack {
+            track: map_track(i.track?, None)?.id,
+            from: uri.as_deref().and_then(played_from),
+            played_at: i.played_at,
+        })
+    });
+    Ok(heard.collect())
+}
+
+/// Also the older form with the owner: "spotify:user:me:playlist:id".
+fn played_from(uri: &str) -> Option<PlayedFrom> {
+    let parts: Vec<&str> = uri.split(':').collect();
+    match parts.as_slice() {
+        ["spotify", "album", id] => Some(PlayedFrom::Album(AlbumId::new(*id))),
+        ["spotify", "show", id] => Some(PlayedFrom::Album(AlbumId::show(id))),
+        ["spotify", "artist", id] => Some(PlayedFrom::Artist(ArtistId::new(*id))),
+        ["spotify", "playlist", id] | ["spotify", "user", _, "playlist", id] => {
+            Some(PlayedFrom::Playlist(PlaylistId::new(*id)))
+        }
+        ["spotify", "collection"] | ["spotify", "user", _, "collection"] => {
+            Some(PlayedFrom::SavedTracks)
+        }
+        _ => None,
+    }
 }
 
 /// `GET /me/albums`.

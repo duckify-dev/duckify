@@ -1,6 +1,6 @@
 //! Home: a greeting, and below it in the order the user chose the most played songs, a
-//! large hero card (what plays now, or Liked Songs), new releases of followed artists, the
-//! playlists Spotify makes for the user, and their top artists.
+//! large hero card (what plays now, or Liked Songs), what was listened to lately, new
+//! releases of followed artists, the playlists Spotify makes for the user, and their top artists.
 //!
 //! The library page: Liked Songs, folders and playlists as cards. Playlists drag to
 //! another place or onto folders; right click opens menus.
@@ -10,9 +10,9 @@ use super::track_list::page_search;
 use super::{links, load_failed, loading_indicator};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{
-    album_card, album_route, cover_seed, track_cover, AlbumCard, ArtistCard, DragOver, HomeLayout,
-    HomeSection, LibraryEntry, LibraryTab, MixCard, PlaylistDrag, PlaylistEntry, PlaylistPlace,
-    Route, SidebarVm, COVER_LARGE, COVER_SMALL,
+    album_card, album_route, cover_seed, recently_played, track_cover, AlbumCard, ArtistCard,
+    DragOver, HomeLayout, HomeSection, LibraryEntry, LibraryTab, MixCard, PlayedCard, PlayedItem,
+    PlaylistDrag, PlaylistEntry, PlaylistPlace, Route, SidebarVm, COVER_LARGE, COVER_SMALL,
 };
 use duckify_app::{AppState, PlayContext};
 use duckify_components::{
@@ -31,6 +31,9 @@ use std::sync::Arc;
 const HERO: Pixels = px(280.);
 /// Cover of a card.
 pub(super) const TILE: Pixels = px(148.);
+
+/// Button on the cover of something played lately.
+const PLAY_BUTTON: Pixels = px(40.);
 
 /// Cover of a most played song, the space around it in its card, and how many rows
 /// of them there are.
@@ -80,6 +83,8 @@ pub struct Picks {
     pub songs: Arc<Vec<Track>>,
     /// The song in the player.
     pub current: Option<TrackId>,
+    /// The last one first.
+    pub recently_played: Vec<PlayedCard>,
     /// Of the artists the user follows, newest first.
     pub new_releases: Vec<AlbumCard>,
     pub made_for_you: Vec<MixCard>,
@@ -93,6 +98,7 @@ impl Picks {
         Self {
             songs: l.top_songs.clone(),
             current: s.playback.track.clone(),
+            recently_played: recently_played(s),
             new_releases: l.new_releases.iter().map(album_card).collect(),
             made_for_you: l.shelves.made_for_you.iter().map(MixCard::from).collect(),
             top_mixes: l.shelves.top_mixes.iter().map(MixCard::from).collect(),
@@ -645,6 +651,47 @@ fn mix_tile(list: &str, p: &MixCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyE
     .into_any_element()
 }
 
+/// Something played lately. A click opens it; the button on its cover goes on with it.
+fn played_tile(p: &PlayedCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
+    const LIST: &str = "home-recent";
+    let (c, m) = (t.colors, t.metrics.clone());
+    let (card, id) = match &p.item {
+        PlayedItem::Album(a) => (album_tile(LIST, a, shell, t), a.id.to_string()),
+        PlayedItem::Artist(a) => (artist_tile(LIST, a, shell, t), a.id.to_string()),
+        PlayedItem::Playlist(l) => (mix_tile(LIST, l, shell, t), l.id.to_string()),
+        PlayedItem::Saved => (saved_tile(false, shell, t), "saved".into()),
+    };
+    let group = SharedString::from(format!("{LIST}-card-{id}"));
+    let (play, played) = (shell.clone(), p.clone());
+    let icon = if p.playing {
+        IconName::Pause
+    } else {
+        IconName::Play
+    };
+    let button = IconButton::new(SharedString::from(format!("{LIST}-play-{id}")), icon)
+        .size(PLAY_BUTTON)
+        .icon_size(m.icon_md)
+        .color(c.on_accent)
+        .on_click(move |_, cx| play.update(cx, |s, cx| s.continue_played(&played, cx)));
+    let button = div()
+        .absolute()
+        .top(m.space_3 + TILE - PLAY_BUTTON - m.space_2)
+        .right(m.space_3 + m.space_2)
+        .rounded(m.control_radius(PLAY_BUTTON))
+        .bg(c.accent)
+        .when(!p.playing, |d| {
+            d.invisible().group_hover(group.clone(), |s| s.visible())
+        })
+        .child(button);
+    div()
+        .group(group)
+        .relative()
+        .flex_none()
+        .child(card)
+        .child(button)
+        .into_any_element()
+}
+
 /// Two rows of the most played songs. A click plays one, and the others go on after it.
 fn top_songs(
     picks: &Picks,
@@ -931,6 +978,11 @@ pub fn render(
         HomeSection::TopSongs => (!picks.songs.is_empty())
             .then(|| top_songs(picks, shell, t, available_width).into_any_element()),
         HomeSection::NowPlaying => Some(hero(hero_vm, shell, t, available_width)),
+        HomeSection::RecentlyPlayed => {
+            let played = picks.recently_played.iter();
+            let played = played.map(|p| played_tile(p, shell, t));
+            row("home-recent", "home.recently_played", played.collect())
+        }
         HomeSection::NewReleases => {
             let releases = picks.new_releases.iter();
             let releases = releases.map(|a| album_tile("home-new", a, shell, t));

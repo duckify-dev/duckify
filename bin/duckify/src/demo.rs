@@ -1,5 +1,6 @@
 //! What `--demo` plays: tones and a catalog in memory, in place of Spotify.
 
+use duckify_domain::ports::{HeardTrack, PlayedFrom};
 use duckify_domain::testing::{
     fake_playlist, fake_track, FakeCatalog, FakePersonalPlaylists, FakeProfiles,
     FakeRecommendations, FakeTrackSource,
@@ -113,7 +114,26 @@ pub fn catalog() -> FakeCatalog {
             .collect(),
     );
     add_podcast(&mut c);
+    c.heard = Mutex::new(heard());
     c
+}
+
+/// What another device played.
+fn heard() -> Vec<HeardTrack> {
+    let lists = [
+        PlayedFrom::Album("Demo album B".into()),
+        PlayedFrom::Artist("Duck".into()),
+        PlayedFrom::Playlist("demo-mix0".into()),
+        PlayedFrom::SavedTracks,
+    ];
+    let heard = lists.into_iter().zip((10..20).rev());
+    heard
+        .map(|(from, hour)| HeardTrack {
+            track: "demo5".into(),
+            from: Some(from),
+            played_at: format!("2026-12-01T{hour}:00:00Z"),
+        })
+        .collect()
 }
 
 pub fn profiles() -> FakeProfiles {
