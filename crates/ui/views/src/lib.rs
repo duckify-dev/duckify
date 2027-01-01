@@ -74,6 +74,8 @@ pub struct Hooks {
     /// Deletes cached covers and songs; gives the error if it fails. Called off the UI
     /// thread: the player may have to stop first.
     pub clear_cache: Option<std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>>,
+    /// Gives freed memory back to the system, where that has to be asked for (Linux).
+    pub give_back_memory: Option<fn()>,
     /// Equalizer in Settings (absent = no audio output to shape).
     pub equalizer: Option<std::sync::Arc<dyn EqualizerHook>>,
     /// Crossfade in Settings (absent = the player in use cannot do it).

@@ -19,7 +19,8 @@ mod instance;
 mod listenbrainz;
 mod logging;
 mod media;
-#[cfg(target_os = "macos")]
+#[cfg_attr(target_os = "linux", path = "memory_linux.rs")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod memory;
 mod null_sink;
 mod proxy;
