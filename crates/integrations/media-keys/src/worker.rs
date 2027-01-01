@@ -1,38 +1,43 @@
-//! Nit koja drži `souvlaki::MediaControls`.
+//! Nit koja drži sistemski objekat (`souvlaki`, na Linuxu MPRIS servis).
 //!
 //! `souvlaki` objekat nije `Send` na svim platformama (Windows drži COM objekte, `hwnd`
 //! je sirovi pokazivač), a port traži `Send`. Zato objekat pravimo i koristimo samo u
 //! jednoj namenskoj niti, a adapter joj šalje zahteve kanalom i čeka odgovor.
 
-use crate::convert::{map_event, to_metadata, to_playback};
+#[cfg(target_os = "linux")]
+use crate::mpris::connect;
+#[cfg(not(target_os = "linux"))]
+use crate::souvlaki_controls::connect;
 use duckify_domain::ports::{MediaControls, MediaKey, NowPlayingInfo, PlaybackStatus};
 use duckify_domain::SystemError;
-use souvlaki::MediaControlEvent;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 
 /// Podešavanja OS integracije.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SouvlakiConfig {
+#[derive(Clone)]
+pub struct SystemConfig {
     /// Ime koje OS prikazuje (Linux).
     pub display_name: String,
     /// D-Bus ime: servis postaje `org.mpris.MediaPlayer2.<dbus_name>` (Linux).
     pub dbus_name: String,
     /// `HWND` glavnog prozora kao broj (obavezno na Windows-u, drugde se ignoriše).
     pub hwnd: Option<usize>,
+    /// Prikazuje prozor aplikacije kad korisnik to zatraži iz sistemskog plejera (Linux).
+    pub raise: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
-impl Default for SouvlakiConfig {
+impl Default for SystemConfig {
     fn default() -> Self {
         Self {
             display_name: "Duckify".into(),
             dbus_name: "duckify".into(),
             hwnd: None,
+            raise: None,
         }
     }
 }
 
-type KeyHandler = Box<dyn Fn(MediaKey) + Send + Sync>;
+pub(crate) type KeyHandler = Box<dyn Fn(MediaKey) + Send + Sync>;
 type Reply = mpsc::SyncSender<Result<(), SystemError>>;
 
 enum Request {
@@ -41,60 +46,37 @@ enum Request {
     Status(PlaybackStatus, Reply),
 }
 
-/// Ono što nit zaista poziva; u produkciji `souvlaki`, u testovima lažnjak.
+/// Ono što nit zaista poziva; u produkciji sistem, u testovima lažnjak.
 pub(crate) trait OsControls {
-    fn attach(&mut self, handler: Box<dyn Fn(MediaControlEvent) + Send>) -> Result<(), String>;
+    fn attach(&mut self, on_key: KeyHandler) -> Result<(), String>;
     fn set_metadata(&mut self, info: &NowPlayingInfo) -> Result<(), String>;
     fn set_playback(&mut self, status: PlaybackStatus) -> Result<(), String>;
 }
 
-impl OsControls for souvlaki::MediaControls {
-    fn attach(&mut self, handler: Box<dyn Fn(MediaControlEvent) + Send>) -> Result<(), String> {
-        souvlaki::MediaControls::attach(self, handler).map_err(|e| format!("{e:?}"))
-    }
-
-    fn set_metadata(&mut self, info: &NowPlayingInfo) -> Result<(), String> {
-        souvlaki::MediaControls::set_metadata(self, to_metadata(info)).map_err(|e| format!("{e:?}"))
-    }
-
-    fn set_playback(&mut self, status: PlaybackStatus) -> Result<(), String> {
-        souvlaki::MediaControls::set_playback(self, to_playback(status))
-            .map_err(|e| format!("{e:?}"))
-    }
-}
-
-/// `MediaControls` port preko `souvlaki`. Vidi dokumentaciju crate-a za obaveze Shell-a.
-pub struct SouvlakiMediaControls {
+/// `MediaControls` port preko sistema. Vidi dokumentaciju crate-a za obaveze Shell-a.
+pub struct SystemMediaControls {
     tx: Option<mpsc::Sender<Request>>,
     worker: Option<JoinHandle<()>>,
 }
 
-impl std::fmt::Debug for SouvlakiMediaControls {
+impl std::fmt::Debug for SystemMediaControls {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SouvlakiMediaControls")
+        f.debug_struct("SystemMediaControls")
             .finish_non_exhaustive()
     }
 }
 
-impl SouvlakiMediaControls {
+impl SystemMediaControls {
     /// Pokreće nit i u njoj pravi OS integraciju. Greška ako OS odbije (nema D-Bus-a,
     /// nema `hwnd` na Windows-u...).
-    pub fn new(config: SouvlakiConfig) -> Result<Self, SystemError> {
+    pub fn new(config: SystemConfig) -> Result<Self, SystemError> {
         #[cfg(target_os = "windows")]
         if config.hwnd.is_none() {
             return Err(SystemError::Backend(
                 "Windows media controls require the main window HWND".into(),
             ));
         }
-        Self::spawn(move || {
-            let hwnd = config.hwnd.map(|h| h as *mut std::ffi::c_void);
-            souvlaki::MediaControls::new(souvlaki::PlatformConfig {
-                display_name: &config.display_name,
-                dbus_name: &config.dbus_name,
-                hwnd,
-            })
-            .map_err(|e| format!("{e:?}"))
-        })
+        Self::spawn(move || connect(&config))
     }
 
     pub(crate) fn spawn<C, F>(make: F) -> Result<Self, SystemError>
@@ -150,16 +132,7 @@ fn run(controls: &mut impl OsControls, rx: mpsc::Receiver<Request>) {
     // Kanal se zatvara kad se adapter ugasi (Drop), i tada nit izlazi.
     for req in rx {
         let (result, reply) = match req {
-            Request::Attach(on_key, reply) => {
-                let handler = move |event: MediaControlEvent| {
-                    if let Some(key) = map_event(&event) {
-                        on_key(key);
-                    } else {
-                        tracing::debug!(?event, "unsupported media event");
-                    }
-                };
-                (controls.attach(Box::new(handler)), reply)
-            }
+            Request::Attach(on_key, reply) => (controls.attach(on_key), reply),
             Request::Metadata(info, reply) => (controls.set_metadata(&info), reply),
             Request::Status(status, reply) => (controls.set_playback(status), reply),
         };
@@ -167,7 +140,7 @@ fn run(controls: &mut impl OsControls, rx: mpsc::Receiver<Request>) {
     }
 }
 
-impl MediaControls for SouvlakiMediaControls {
+impl MediaControls for SystemMediaControls {
     fn attach(&mut self, on_key: Box<dyn Fn(MediaKey) + Send + Sync>) -> Result<(), SystemError> {
         self.call(|r| Request::Attach(on_key, r))
     }
@@ -182,9 +155,9 @@ impl MediaControls for SouvlakiMediaControls {
     }
 }
 
-impl Drop for SouvlakiMediaControls {
+impl Drop for SystemMediaControls {
     fn drop(&mut self) {
-        // Zatvaranje kanala gasi nit; `souvlaki` objekat se tamo oslobađa (detach).
+        // Zatvaranje kanala gasi nit; sistemski objekat se tamo oslobađa (detach).
         self.tx.take();
         if let Some(w) = self.worker.take() {
             let _ = w.join();
@@ -195,23 +168,21 @@ impl Drop for SouvlakiMediaControls {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
     use std::time::Duration;
-
-    type Handler = Box<dyn Fn(MediaControlEvent) + Send>;
 
     #[derive(Default)]
     struct Log {
         metadata: Vec<NowPlayingInfo>,
         status: Vec<PlaybackStatus>,
-        handler: Option<Handler>,
+        handler: Option<KeyHandler>,
         dropped: bool,
     }
 
     struct Fake(Arc<Mutex<Log>>);
 
     impl OsControls for Fake {
-        fn attach(&mut self, h: Handler) -> Result<(), String> {
+        fn attach(&mut self, h: KeyHandler) -> Result<(), String> {
             self.0.lock().unwrap().handler = Some(h);
             Ok(())
         }
@@ -234,10 +205,10 @@ mod tests {
         }
     }
 
-    fn fake() -> (SouvlakiMediaControls, Arc<Mutex<Log>>) {
+    fn fake() -> (SystemMediaControls, Arc<Mutex<Log>>) {
         let log = Arc::new(Mutex::new(Log::default()));
         let l = Arc::clone(&log);
-        let c = SouvlakiMediaControls::spawn(move || Ok(Fake(l))).unwrap();
+        let c = SystemMediaControls::spawn(move || Ok(Fake(l))).unwrap();
         (c, log)
     }
 
@@ -277,8 +248,7 @@ mod tests {
         {
             let l = log.lock().unwrap();
             let h = l.handler.as_ref().unwrap();
-            h(MediaControlEvent::SetVolume(1.0));
-            h(MediaControlEvent::Next);
+            h(MediaKey::Next);
         }
         assert_eq!(rx.try_recv().unwrap(), MediaKey::Next);
         assert!(rx.try_recv().is_err());
@@ -286,7 +256,7 @@ mod tests {
 
     #[test]
     fn greska_pri_pravljenju() {
-        let r = SouvlakiMediaControls::spawn(|| Err::<Fake, _>("nema D-Bus-a".into()));
+        let r = SystemMediaControls::spawn(|| Err::<Fake, _>("nema D-Bus-a".into()));
         assert_eq!(r.unwrap_err(), SystemError::Backend("nema D-Bus-a".into()));
     }
 
@@ -307,6 +277,6 @@ mod tests {
     #[test]
     fn adapter_je_send() {
         fn assert_send<T: Send>() {}
-        assert_send::<SouvlakiMediaControls>();
+        assert_send::<SystemMediaControls>();
     }
 }

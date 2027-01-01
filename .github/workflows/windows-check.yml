@@ -1,13 +1,15 @@
 name: Windows check
 
 # Builds the Windows packages, installs them and starts the app, on x64 and on ARM64.
-# Only for changes to the packaging, because it takes long. Publishes nothing.
+# Only for changes to the packaging and to installing updates, because it takes long.
+# Publishes nothing.
 on:
   push:
     branches-ignore: [main]
     paths:
       - .github/workflows/desktop-release.yml
       - .github/workflows/windows-*.yml
+      - crates/integrations/update/src/install.rs
       - packaging/windows/**
       - scripts/third-party-notices.py
 

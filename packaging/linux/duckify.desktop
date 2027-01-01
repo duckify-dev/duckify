@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Duckify
+GenericName=Music Player
+GenericName[sr@latin]=Muzički plejer
+Comment=Spotify client that stays out of your way
+Comment[sr@latin]=Spotify plejer koji ti ne smeta
+Exec=duckify
+Icon=duckify
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+Keywords=spotify;music;songs;playlist;muzika;pesme;
+StartupWMClass=duckify
+SingleMainWindow=true

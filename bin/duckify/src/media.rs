@@ -2,17 +2,26 @@
 
 use duckify_app::{AppHandle, PlaybackStatus};
 use duckify_domain::ports::{MediaControls, MediaKey, PlaybackStatus as OsStatus};
-use duckify_media_keys::{now_playing_info, system_or_noop, SouvlakiConfig};
+use duckify_media_keys::{now_playing_info, system_or_noop, SystemConfig};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// Shows the window (Linux).
+pub type Raise = Arc<dyn Fn() + Send + Sync>;
 
 /// Kači tastere na `AppHandle` i prati stanje za OS prikaz. Task živi dok radi app.
 ///
 /// macOS: tasteri stižu samo dok glavna nit vrti `NSApplication` run loop (GPUI).
 /// U terminalskom režimu radi samo "Now Playing" prikaz.
-pub fn spawn(app: AppHandle, hwnd: Option<usize>) -> tokio::task::JoinHandle<()> {
-    let mut controls = system_or_noop(SouvlakiConfig {
+pub fn spawn(
+    app: AppHandle,
+    hwnd: Option<usize>,
+    raise: Option<Raise>,
+) -> tokio::task::JoinHandle<()> {
+    let mut controls = system_or_noop(SystemConfig {
         hwnd,
-        ..SouvlakiConfig::default()
+        raise,
+        ..SystemConfig::default()
     });
     let keys = app.clone();
     if let Err(e) = controls.attach(Box::new(move |k| on_key(&keys, k))) {

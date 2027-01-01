@@ -12,7 +12,9 @@
 //!
 //! Everything also goes to `duckify.log` in the cache folder (emptied at each start),
 //! because the Windows build has no console. Without `-v`, Duckify's own crates log
-//! at `info` there, so a failed login leaves a trace a user can send.
+//! at `info` there, so a failed login leaves a trace a user can send. So does the choice
+//! of the graphics driver on Linux. GPUI's warning that it has no system font by name
+//! is left out: it then takes the system's sans-serif one.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -21,12 +23,14 @@ use tracing_subscriber::EnvFilter;
 
 const VERBOSE: &str = "warn,duckify=debug,duckify_app=debug,duckify_player=debug,\
 duckify_mixer=debug,duckify_audio_out=debug,duckify_librespot=debug,duckify_webapi=debug,\
-duckify_storage=debug,duckify_images=debug,duckify_media_keys=debug,duckify_views=debug";
+duckify_storage=debug,duckify_images=debug,duckify_media_keys=debug,duckify_views=debug,\
+gpui_renderer_wgpu::wgpu_context=info,gpui::text_system=error";
 
 const API_LEVELS: [&str; 6] = ["off", "error", "warn", "info", "debug", "trace"];
 
 const QUIET: &str = "warn,duckify=info,duckify_app=info,duckify_librespot=info,\
-duckify_webapi=info,duckify_storage=info";
+duckify_webapi=info,duckify_storage=info,\
+gpui_renderer_wgpu::wgpu_context=info,gpui::text_system=error";
 
 /// Where the log file goes: `duckify.log` in the cache folder.
 pub fn log_file() -> Option<PathBuf> {

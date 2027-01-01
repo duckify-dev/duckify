@@ -135,6 +135,9 @@ fn clear_songs(
     .and(built_in)
 }
 
+/// Of an output that plays nothing itself.
+const SILENT_BUFFER: Duration = Duration::from_millis(200);
+
 /// Izlaz zvuka po argumentima (Factory).
 fn make_output(
     args: &Args,
@@ -225,34 +228,38 @@ pub fn build(
     proxy: &ProxyControl,
     may_open_browser: &Arc<AtomicBool>,
 ) -> anyhow::Result<(App, Outputs, Engine)> {
-    // On Windows Soloist opens the chosen output by itself.
-    #[cfg(target_os = "windows")]
+    // On Windows and Linux Soloist opens the chosen output by itself.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let direct = Arc::new(crate::direct_output::DirectOutput::new(
         cfg.audio.device.clone(),
         duckify_audio_out::endpoint_id,
     ));
+    // On Linux it can choose only with PipeWire.
+    #[cfg(target_os = "linux")]
+    let can_choose = cfg.backend == Backend::Soloist && duckify_audio_out::has_pipewire();
     #[cfg(target_os = "windows")]
-    let device: Option<duckify_soloist::OutputDevice> = {
+    let can_choose = true;
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    let device: Option<duckify_soloist::OutputDevice> = can_choose.then(|| {
         let direct = direct.clone();
-        Some(Arc::new(move || direct.identifier()))
-    };
-    #[cfg(not(target_os = "windows"))]
+        Arc::new(move || direct.identifier()) as _
+    });
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     let device = None;
     let soloist = start_soloist(args, &cfg, paths.as_ref(), proxy, device)?;
     let engine = Engine::new(&cfg, soloist.as_ref());
     let own_output = soloist.as_ref().is_some_and(|s| s.capture.is_none());
     let (output, outputs): (Box<dyn AudioSink>, Outputs) = if own_output {
         let format = AudioFormat::CD;
-        #[cfg(target_os = "windows")]
-        {
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        if can_choose {
             let sink = crate::direct_output::DirectSink::new(format, direct.clone());
             (Box::new(sink), Some(Arc::new(SavedOutput(direct)) as _))
+        } else {
+            (Box::new(NullSink::new(format, SILENT_BUFFER)), None)
         }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let sink = NullSink::new(format, Duration::from_millis(200));
-            (Box::new(sink), None)
-        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        (Box::new(NullSink::new(format, SILENT_BUFFER)), None)
     } else {
         // Soloist's audio comes at the rate of the output, most often 48 kHz. It is not
         // brought to 44.1 kHz only to be converted back.
@@ -434,6 +441,11 @@ pub fn ui_hooks(
         engine,
         updates,
         autostart,
+        restart_path: duckify_update::appimage(),
+        // Linux comes with all kinds of graphics drivers, or with none.
+        no_window: cfg!(target_os = "linux").then(|| {
+            Arc::new(|e: &str| crate::trouble::not_started(&anyhow::anyhow!("{e}"), true)) as _
+        }),
         listenbrainz,
         share: duckify_share::AVAILABLE.then(|| Arc::new(open_share) as _),
         background: None,
@@ -450,7 +462,7 @@ pub fn ui_hooks(
         outputs,
         #[cfg(target_os = "windows")]
         window_handle_ready: None,
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         activation_requests: None,
     })
 }

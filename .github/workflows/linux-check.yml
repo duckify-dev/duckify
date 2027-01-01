@@ -1,0 +1,93 @@
+name: Linux check
+
+# Builds the Linux packages, installs them and starts the app, on x64 and on ARM64.
+# Only for changes to the packaging, because it takes long. Publishes nothing.
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/desktop-release.yml
+      - .github/workflows/linux-*.yml
+      - packaging/linux/**
+      - scripts/package-linux.sh
+      - scripts/third-party-notices.py
+      - scripts/try-linux.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    uses: ./.github/workflows/linux-package.yml
+    with:
+      arch: ${{ matrix.arch }}
+      tag: v0.0.0-check
+
+  # In clean systems, so a library that the packages forget is missing here too.
+  start:
+    name: Start on ${{ matrix.system }} ${{ matrix.arch }}
+    needs: package
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+        system: ["ubuntu:22.04", "ubuntu:24.04", "debian:12"]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    container: ${{ matrix.system }}
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}-assets
+          path: assets
+
+      - name: Install the package and start the app
+        run: scripts/try-linux.sh assets screenshots
+
+      - name: Upload the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ matrix.arch }}-${{ strategy.job-index }}
+          path: screenshots
+
+  tests:
+    name: Tests on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libasound2-dev pkg-config
+
+      - name: Run tests
+        run: >
+          cargo test -p duckify-audio-out -p duckify-autostart -p duckify-media-keys
+          -p duckify-update

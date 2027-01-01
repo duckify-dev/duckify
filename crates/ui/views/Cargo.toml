@@ -33,6 +33,12 @@ duckify-domain = { workspace = true, features = ["fakes"] }
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tray-icon.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Without these it opens no window and says nothing.
+gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
+# On the D-Bus library that GPUI brings too, without its own tokio.
+ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAppearance", "NSGraphics", "NSPanel", "NSResponder", "NSView", "NSWindow"] }

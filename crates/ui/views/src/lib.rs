@@ -21,7 +21,8 @@ mod glass;
 mod last_page;
 mod playlist_cover;
 mod shell_vm;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg_attr(target_os = "linux", path = "tray_linux.rs")]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod tray;
 mod ui;
 pub mod vm;
@@ -79,6 +80,8 @@ pub struct Hooks {
     pub updates: Option<std::sync::Arc<dyn UpdateHook>>,
     /// Starting with the system (absent = this copy cannot do it).
     pub autostart: Option<std::sync::Arc<dyn AutostartHook>>,
+    /// The file that starts this copy again, if it is not the running program.
+    pub restart_path: Option<std::path::PathBuf>,
     /// Recording on ListenBrainz (absent = this copy cannot do it).
     pub listenbrainz: Option<std::sync::Arc<dyn ListenBrainzHook>>,
     /// The system's window for sharing a link (absent = this system has none).
@@ -86,6 +89,9 @@ pub struct Hooks {
     /// Duckify was started with [`BACKGROUND_ARG`] and opens no window by itself. Called
     /// when the user opens the first one: from then on a sign-in may open the browser.
     pub background: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    /// Tells the user that no window can be opened, and returns once they know. Duckify
+    /// then ends if nothing else is open (absent = it goes on, and only the log has it).
+    pub no_window: Option<ShowTrouble>,
     /// The state behind `engine`, `updates` or `listenbrainz` changed; the window is then redrawn.
     pub hooks_changed: Option<mpsc::UnboundedReceiver<()>>,
     /// Network proxy in Settings (absent = nothing here uses the network).
@@ -99,12 +105,15 @@ pub struct Hooks {
     /// Dobavlja Windows HWND kada GPUI kreira glavni prozor (za Windows media controls).
     #[cfg(target_os = "windows")]
     pub window_handle_ready: Option<std::sync::Arc<dyn Fn(usize) + Send + Sync>>,
-    /// Signali iz dodatnih Windows pokretanja da prikaže postojeći prozor.
-    #[cfg(target_os = "windows")]
+    /// Signali iz dodatnih pokretanja (Windows, Linux) da prikaže postojeći prozor.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub activation_requests: Option<mpsc::UnboundedReceiver<()>>,
 }
 
 impl gpui::Global for Hooks {}
+
+/// Shows a message that is not in a window of Duckify.
+pub type ShowTrouble = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
 pub type SaveHomeLayout = std::sync::Arc<dyn Fn(&vm::HomeLayout) + Send + Sync>;
 
@@ -347,7 +356,8 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
     let hooks_changed = hooks.hooks_changed.take();
     let quiet = hooks.background.take();
     let autostart = hooks.autostart.clone();
-    #[cfg(target_os = "windows")]
+    let restart_path = hooks.restart_path.take();
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let activation_requests = hooks.activation_requests.take();
     let application = gpui_platform::application().with_assets(IconAssets);
     #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -368,6 +378,9 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
         cx.set_global(shell_vm::KeptHomeLayout(hooks.home_layout.clone()));
         cx.set_global(shell_vm::KeptNowPlayingSmall(hooks.now_playing_small));
         cx.set_global(hooks);
+        if let Some(path) = restart_path {
+            cx.set_restart_path(path);
+        }
         if let Some(autostart) = autostart {
             autostart.interface_started();
         }
@@ -406,7 +419,7 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
         background::install(app.clone(), cx);
         #[cfg(target_os = "macos")]
         app_menu::install(app.clone(), cx);
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             let tray_commands = tray::install(app.clone(), cx);
             let tray_app = app.clone();
@@ -421,12 +434,21 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
                             cx.update(|cx| cx.quit());
                             break;
                         }
+                        // Without the icon nothing would show that Duckify still runs.
+                        #[cfg(target_os = "linux")]
+                        tray::TrayCommand::Visible(visible) => cx.update(|cx| {
+                            cx.set_quit_mode(if visible {
+                                gpui::QuitMode::Explicit
+                            } else {
+                                gpui::QuitMode::LastWindowClosed
+                            });
+                        }),
                     }
                 }
             })
             .detach();
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if let Some(mut activation_requests) = activation_requests {
             let activation_app = app.clone();
             cx.spawn(async move |cx| {
@@ -436,10 +458,14 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
             })
             .detach();
         }
-        // Without the tray there would be no way to open the window.
+        // The window opens from the tray, and on Linux also when Duckify is started again.
         if let Some(allow_browser) = quiet {
             background::start(app.clone(), allow_browser, cx);
-            if cfg!(any(target_os = "macos", target_os = "windows")) {
+            if cfg!(any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "windows"
+            )) {
                 // macOS brings a program that was started directly to the front, also
                 // without a window. This gives the front back; activating undoes it.
                 #[cfg(target_os = "macos")]
@@ -447,7 +473,8 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
                 return;
             }
         }
-        open_main_window(app.clone(), cx).detach_and_log_err(cx);
+        let opening = open_main_window(app.clone(), cx);
+        watch_opening(opening, cx);
         cx.activate(true);
     });
 }
@@ -461,6 +488,20 @@ fn restart_into_update(cx: &mut App) {
         if cx.windows().is_empty() {
             cx.set_restart_arguments(vec![BACKGROUND_ARG.into()]);
         }
+        restart(cx);
+    }
+}
+
+/// Duckify is about to end and start again.
+struct Restarting;
+
+impl gpui::Global for Restarting {}
+
+/// Starts Duckify again. Only once: the path of the AppImage is used up by the first
+/// restart, and a second one before the end would start the old, unpacked program.
+pub(crate) fn restart(cx: &mut App) {
+    if !cx.has_global::<Restarting>() {
+        cx.set_global(Restarting);
         cx.restart();
     }
 }
@@ -488,8 +529,30 @@ pub(crate) fn show_or_open_main_window(app: AppHandle, cx: &mut App) {
             return;
         }
     }
-    open_main_window(app, cx).detach_and_log_err(cx);
+    let opening = open_main_window(app, cx);
+    watch_opening(opening, cx);
     cx.activate(true);
+}
+
+fn watch_opening(opening: gpui::Task<gpui::Result<gpui::WindowHandle<Shell>>>, cx: &mut App) {
+    let Some(tell) = crate::hook(cx, |h| h.no_window.clone()) else {
+        return opening.detach_and_log_err(cx);
+    };
+    cx.spawn(async move |cx| {
+        let Err(error) = opening.await else {
+            return;
+        };
+        let error = format!("could not open the window: {error:#}");
+        cx.background_executor()
+            .spawn(async move { tell(&error) })
+            .await;
+        cx.update(|cx| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        });
+    })
+    .detach();
 }
 
 /// Opens the main window without owning the player lifetime. On macOS the
@@ -539,17 +602,13 @@ pub fn window_options(platform: Platform, cx: &App) -> WindowOptions {
             // Semafor vertikalno centriran u traci od 52 px.
             traffic_light_position: Some(point(px(18.), (m.titlebar_height - px(12.)) / 2.)),
         }),
-        // Windows: sakrivamo sistemsku traku (bez nje bi bila dva reda min/max/close).
-        // Crtamo svoju u `titlebar_windows`; GPUI preko `WindowControlArea` vraća
+        // Windows i Linux: sakrivamo sistemsku traku (bez nje bi bila dva reda min/max/close).
+        // Crtamo svoju u `Shell::titlebar`; GPUI preko `WindowControlArea` vraća
         // sistemu prevlačenje, dupli klik, Snap i dugmad prozora.
-        PlatformChrome::WindowsCaption => Some(TitlebarOptions {
+        PlatformChrome::Caption => Some(TitlebarOptions {
             title: Some("Duckify".into()),
             appears_transparent: true,
             traffic_light_position: None,
-        }),
-        PlatformChrome::System => Some(TitlebarOptions {
-            title: Some("Duckify".into()),
-            ..Default::default()
         }),
     };
     WindowOptions {
@@ -558,6 +617,22 @@ pub fn window_options(platform: Platform, cx: &App) -> WindowOptions {
         window_min_size: Some(size(px(WINDOW_MIN.0), px(WINDOW_MIN.1))),
         window_background: WindowBackgroundAppearance::Opaque,
         app_id: Some("duckify".into()),
+        // Linux: we draw the frame, also where the desktop could do it.
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        icon: window_icon(),
         ..Default::default()
     }
+}
+
+/// For X11, where a window brings its own icon. Wayland, like the other systems, takes
+/// the one of the installed app.
+fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    #[cfg(target_os = "linux")]
+    {
+        let png = include_bytes!("../../../../packaging/icons/duckify-256.png");
+        let icon = image::load_from_memory(png).ok()?;
+        Some(std::sync::Arc::new(icon.into_rgba8()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
 }

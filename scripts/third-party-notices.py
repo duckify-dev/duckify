@@ -4,8 +4,8 @@
 Usage: scripts/third-party-notices.py <output.txt>
 
 The list comes from Cargo.lock and the texts from the crates themselves, so a release
-always has the notices of exactly what is in it. The file is the same for macOS and
-Windows. Fails if a crate has no license text: then add one to packaging/licenses and
+always has the notices of exactly what is in it. The file is the same for macOS,
+Windows and Linux. Fails if a crate has no license text: then add one to packaging/licenses and
 to MISSING below.
 """
 
@@ -23,6 +23,8 @@ TARGETS = [
     "x86_64-apple-darwin",
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
 ]
 LICENSE_FILE = re.compile(
     r"(un)?licen[cs]e|copying|copyright|notice|authors|patents|mpl-", re.IGNORECASE
@@ -39,6 +41,7 @@ MISSING = {
     r"block|dispatch": "block-dispatch.txt",
     r"dasp_sample": "dasp.txt",
     r"governor": "governor.txt",
+    r"harfrust": "harfrust.txt",
     r"librespot-\w+": "librespot.txt",
     r"lyon_\w+": "lyon.txt",
     r"malloc_buf": "malloc_buf.txt",
@@ -46,9 +49,11 @@ MISSING = {
     r"pathfinder_\w+": "pathfinder.txt",
     r"profiling(-procmacros)?": "profiling.txt",
     r"seahash": "seahash.txt",
+    r"spirv": "spirv.txt",
     r"svg_fmt": "svg_fmt.txt",
     r"symphonia(-[\w-]+)?": "symphonia.txt",
     r"taffy": "taffy.txt",
+    r"zed-xim-\w+": "xim.txt",
 }
 
 INTRO = """\

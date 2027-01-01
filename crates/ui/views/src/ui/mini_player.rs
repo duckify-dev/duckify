@@ -65,8 +65,16 @@ fn options(main: &Window, cx: &App) -> WindowOptions {
         // No system title bar; the whole window can be dragged.
         titlebar: None,
         app_owns_titlebar_drag: true,
-        // The only kind that stays above other apps on both macOS and Windows.
-        kind: WindowKind::PopUp,
+        // The only kind that stays above other apps on both macOS and Windows. On Linux it
+        // would get no keys or not move, and only the user can keep a window above the
+        // others: its menu, on the right button, has that.
+        kind: if cfg!(target_os = "linux") {
+            WindowKind::Normal
+        } else {
+            WindowKind::PopUp
+        },
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        icon: crate::window_icon(),
         is_resizable: false,
         is_minimizable: false,
         app_id: Some("duckify".into()),
@@ -293,9 +301,14 @@ impl Render for MiniPlayer {
             .on_action(cx.listener(|this, _: &ToggleMiniPlayer, window, cx| {
                 Self::expand(&this.vm, window, cx)
             }))
-            // Dragging: Windows asks for the area, macOS wants to be told.
+            // Dragging: Windows asks for the area, the others want to be told.
             .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            .when(cfg!(target_os = "linux"), |d| {
+                d.on_mouse_down(MouseButton::Right, |e, window, _| {
+                    window.show_window_menu(e.position)
+                })
+            })
             .size_full()
             .flex()
             .flex_col()

@@ -4,8 +4,8 @@ use crate::device::Backend;
 use crate::recovery::{self, Msg};
 use crate::resample::{Passthrough, Resampler};
 use crate::ring::{self, Flags, RenderHandle, MAX_DEVICE_RATE};
-use crate::stream::CpalBackend;
 use crate::watcher;
+use crate::SystemBackend;
 use duckify_domain::ports::{AudioSink, DeviceWatcher, SinkEvent};
 use duckify_domain::{AudioFormat, OutputError};
 use rtrb::Producer;
@@ -150,7 +150,7 @@ impl AudioOutput {
         Self::with_backend(
             input,
             config,
-            Box::new(CpalBackend),
+            Box::new(SystemBackend),
             Some(watcher::platform_watcher()),
         )
     }
@@ -369,7 +369,7 @@ impl duckify_domain::ports::OutputSelector for DeviceSwitch {
     }
 
     fn system_default(&self) -> Option<String> {
-        CpalBackend.default_device()
+        SystemBackend.default_device()
     }
 
     fn selected(&self) -> Option<String> {
@@ -388,10 +388,10 @@ impl duckify_domain::ports::OutputSelector for DeviceSwitch {
 
 /// Imena dostupnih izlaznih uređaja (za podešavanja).
 pub fn list_devices() -> Result<Vec<String>, OutputError> {
-    CpalBackend.devices()
+    SystemBackend.devices()
 }
 
 /// Name of the system default output right now.
 pub fn default_device() -> Option<String> {
-    CpalBackend.default_device()
+    SystemBackend.default_device()
 }

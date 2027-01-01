@@ -124,6 +124,25 @@ jobs:
       tag: ${{ github.ref_name }}
       update-key: ${{ needs.checks.outputs.update-key }}
 
+  # Nothing waits for these two except publish-linux, like the one above.
+  build-linux-x64:
+    name: Linux x64
+    needs: checks
+    uses: ./.github/workflows/linux-package.yml
+    with:
+      arch: x64
+      tag: ${{ github.ref_name }}
+      update-key: ${{ needs.checks.outputs.update-key }}
+
+  build-linux-arm64:
+    name: Linux ARM64
+    needs: checks
+    uses: ./.github/workflows/linux-package.yml
+    with:
+      arch: arm64
+      tag: ${{ github.ref_name }}
+      update-key: ${{ needs.checks.outputs.update-key }}
+
   publish:
     name: Publish prerelease
     needs: [build-macos, build-windows]
@@ -177,6 +196,9 @@ jobs:
     name: Add Windows ARM64 to the prerelease
     needs: [publish, build-windows-arm64]
     runs-on: ubuntu-latest
+    # One after the other, because both add to the notes.
+    concurrency:
+      group: release-notes-${{ github.ref }}
 
     steps:
       - name: Check out tag
@@ -214,5 +236,60 @@ jobs:
           gh release view "$RELEASE_TAG" --json body --jq .body > notes.md
           if ! grep -qF "$title" notes.md; then
             printf '\n\n## %s\n\n%s\n' "$title" "The Windows ARM64 version is an alpha: it was tested only on GitHub's servers, not yet on a real computer. It needs Windows 11. If it does not work for you, install the x64 version, which also runs on Windows 11 on ARM." >> notes.md
+            gh release edit "$RELEASE_TAG" --notes-file notes.md
+          fi
+
+  # The same for Linux, with a list for each kind of processor. Goes on with one of them
+  # if the other one failed.
+  publish-linux:
+    name: Add Linux to the prerelease
+    needs: [publish, build-linux-x64, build-linux-arm64]
+    if: >-
+      ${{ !cancelled() && needs.publish.result == 'success' &&
+      (needs.build-linux-x64.result == 'success' || needs.build-linux-arm64.result == 'success') }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-notes-${{ github.ref }}
+
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v5
+
+      - name: Download Linux assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*-assets
+          merge-multiple: true
+          path: release-assets
+
+      # The lists go first: an app that sees the package can then also verify it.
+      - name: Sign and add the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+        run: |
+          for arch in x64 arm64; do
+            list=SHASUMS256-linux-$arch.txt
+            package="Duckify-$RELEASE_TAG-linux-$arch"
+            [ -f "release-assets/$package.AppImage" ] || continue
+            (cd release-assets && sha256sum "$package.AppImage" "$package.deb" > "$list")
+            scripts/update-key.sh sign "release-assets/$list"
+            gh release upload "$RELEASE_TAG" --clobber "release-assets/$list"*
+            gh release upload "$RELEASE_TAG" --clobber \
+              "release-assets/$package.AppImage" "release-assets/$package.deb"
+          done
+
+      # Nobody has used it for real yet. Remove this step once somebody has.
+      - name: Say in the notes that Linux is an alpha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          title="Linux (alpha)"
+          gh release view "$RELEASE_TAG" --json body --jq .body > notes.md
+          if ! grep -qF "$title" notes.md; then
+            printf '\n\n## %s\n\n%s\n' "$title" "The Linux version is new and an alpha. On Ubuntu, Debian and Linux Mint, install the \`.deb\`. On other distributions, allow the \`.AppImage\` to run as a program and open it; it also updates itself. Both need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36)." >> notes.md
             gh release edit "$RELEASE_TAG" --notes-file notes.md
           fi

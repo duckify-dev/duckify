@@ -1,4 +1,4 @@
-//! cpal stream + callback.
+//! cpal stream + callback. On Linux only where there is no sound server (see `linux`).
 //!
 //! Stream se uvek otvara u podrazumevanom formatu uređaja (njegov trenutni sample
 //! rate), da se ne bi menjala podešavanja sistema i ometale druge aplikacije

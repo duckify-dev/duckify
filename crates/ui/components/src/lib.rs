@@ -19,6 +19,7 @@ mod spinner;
 mod text_edit;
 mod text_field;
 mod track_row;
+mod window_frame;
 
 pub use button::{IconButton, PillButton, PillStyle, Switch};
 pub use caption::WindowCaption;
@@ -35,6 +36,7 @@ pub use text_field::{
     TEXT_FIELD_CONTEXT,
 };
 pub use track_row::{columns, TrackRow, TrackRowData};
+pub use window_frame::{drags_window, draws_frame, window_edges};
 
 use gpui::{App, Window};
 use std::rc::Rc;

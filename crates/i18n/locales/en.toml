@@ -220,6 +220,7 @@ private_hint = "Only you and the people you invite can open it."
 collaborative_hint = "Others edit this playlist too, and Spotify doesn't let such a playlist be public."
 no_name = "A playlist has to have a name."
 no_picture = "This file can't be used. Choose a JPEG, PNG or WebP picture."
+no_chooser = "The window for choosing a file can't be opened. Drag a picture onto the cover instead."
 
 [duplicates]
 title = "Duplicates"
@@ -673,6 +674,7 @@ show = "Update"
 title = "Open in the background at startup"
 blocked = "It is turned off in Task Manager or in Windows settings. Turn it on here to change that."
 blocked_macos = "It is turned off in System Settings, under Login Items. Turn it on here to open them."
+blocked_linux = "It is turned off in the system's settings. Turn it on here to change that."
 not_changed = "Starting with the computer was not changed: {error}"
 
 [listenbrainz]

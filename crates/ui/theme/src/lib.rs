@@ -204,7 +204,7 @@ mod tests {
         assert_ne!(mac.metrics.font_family, win.metrics.font_family);
         assert!(win.metrics.radius_xl < mac.metrics.radius_xl);
         assert_eq!(mac.metrics.chrome, PlatformChrome::MacTrafficLights);
-        assert_eq!(win.metrics.chrome, PlatformChrome::WindowsCaption);
+        assert_eq!(win.metrics.chrome, PlatformChrome::Caption);
     }
 
     #[test]

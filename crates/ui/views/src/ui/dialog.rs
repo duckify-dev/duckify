@@ -96,8 +96,8 @@ pub fn card(
             )
             .into_any_element(),
     };
-    // On Windows the title bar stays free, so the window can be moved and closed.
-    let top = if m.chrome == PlatformChrome::WindowsCaption {
+    // On Windows and Linux the title bar stays free, so the window can be moved and closed.
+    let top = if m.chrome == PlatformChrome::Caption {
         m.titlebar_height
     } else {
         Pixels::ZERO

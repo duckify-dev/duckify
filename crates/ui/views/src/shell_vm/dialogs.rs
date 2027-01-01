@@ -218,7 +218,7 @@ impl ShellVm {
             self.setup.ask_restart();
             cx.notify();
         } else {
-            cx.restart();
+            crate::restart(cx);
         }
     }
 
@@ -229,10 +229,10 @@ impl ShellVm {
             SetupAction::UseSoloist => {
                 if let Some(engine) = Self::engine_hook(cx) {
                     engine.select(true);
-                    cx.restart();
+                    crate::restart(cx);
                 }
             }
-            SetupAction::Restart => cx.restart(),
+            SetupAction::Restart => crate::restart(cx),
             // The dialog stays with its instructions until Soloist is paired.
             SetupAction::OpenSpotify => Self::open_spotify(cx),
             SetupAction::OpenSettings => {
@@ -293,7 +293,7 @@ impl ShellVm {
         if let Some(engine) = Self::engine_hook(cx) {
             engine.select(soloist);
             if soloist {
-                cx.restart();
+                crate::restart(cx);
             }
         }
         cx.notify();
