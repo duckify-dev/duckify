@@ -3,7 +3,7 @@
 use crate::browser;
 use crate::config::LibrespotConfig;
 use crate::events::Events;
-use duckify_domain::ports::{AccessToken, AuthEvent, SecretStore};
+use duckify_domain::ports::{AccessToken, AuthEvent, Permission, SecretStore};
 use duckify_domain::AuthError;
 use librespot_oauth::OAuthToken;
 use std::future::Future;
@@ -44,6 +44,16 @@ const SCOPES: &[&str] = &[
     "user-read-recently-played",
     "user-top-read",
 ];
+
+/// Asked for only when it is needed: see [`Permission::Covers`].
+const COVERS_SCOPE: &str = "ugc-image-upload";
+
+/// What to ask for to add `permission` to a login that has `granted`.
+fn scopes_with(permission: Permission, granted: &[String]) -> Vec<&'static str> {
+    let covers = permission == Permission::Covers || granted.iter().any(|s| s == COVERS_SCOPE);
+    let extra = covers.then_some(COVERS_SCOPE);
+    SCOPES.iter().copied().chain(extra).collect()
+}
 
 pub(crate) struct TokenManager {
     client_id: String,
@@ -145,7 +155,7 @@ impl TokenManager {
             return Err(AuthError::Cancelled);
         }
         let _flight = self.flight.lock().await;
-        let token = self.ask(self.is_web_api()).await?;
+        let token = self.ask(self.is_web_api(), SCOPES).await?;
         self.store(token.clone()).await;
         Ok(token)
     }
@@ -156,7 +166,7 @@ impl TokenManager {
 
     /// The first login of a new app; nothing is saved yet.
     pub(crate) async fn first(&self) -> Result<OAuthToken, AuthError> {
-        self.ask(false).await
+        self.ask(false, SCOPES).await
     }
 
     /// Takes over from `old`, which may be refreshing its token right now.
@@ -168,7 +178,7 @@ impl TokenManager {
         self.store(token).await;
     }
 
-    async fn ask(&self, second_step: bool) -> Result<OAuthToken, AuthError> {
+    async fn ask(&self, second_step: bool, scopes: &[&str]) -> Result<OAuthToken, AuthError> {
         // With a wrong key the browser would only show an error, and never come back.
         if self.is_web_api() {
             browser::check_app(&self.client_id, &self.redirect_uri, self.proxy()).await?;
@@ -177,7 +187,7 @@ impl TokenManager {
             client_id: &self.client_id,
             port: self.port,
             redirect_uri: &self.redirect_uri,
-            scopes: SCOPES,
+            scopes,
             second_step,
             proxy: self.proxy(),
         };
@@ -186,18 +196,21 @@ impl TokenManager {
         Ok(token)
     }
 
-    /// Asks in the browser for every scope once more, for a login saved with fewer of
-    /// them. The login in use stays until `check` accepts the new one, and requests go
+    /// Asks in the browser for every scope once more, for a login without `permission`.
+    /// What the user allowed before stays allowed. The login in use stays until `check` accepts the new one, and requests go
     /// on with it meanwhile.
     pub(crate) async fn ask_again<F>(
         &self,
+        permission: Permission,
         check: impl FnOnce(OAuthToken) -> F,
     ) -> Result<(), AuthError>
     where
         F: Future<Output = Result<(), AuthError>>,
     {
         let cleared = self.cleared.load(Ordering::SeqCst);
-        let token = self.ask(false).await?;
+        let current = self.current.lock().await.clone();
+        let granted = current.map(|t| t.scopes).unwrap_or_default();
+        let token = self.ask(false, &scopes_with(permission, &granted)).await?;
         check(token.clone()).await?;
         self.replace(token, cleared).await
     }
@@ -427,6 +440,16 @@ mod tests {
             store.get(REFRESH_TOKEN_KEY).unwrap().as_deref(),
             Some("old")
         );
+    }
+
+    #[test]
+    fn covers_are_asked_for_only_when_needed_and_then_kept() {
+        use Permission::{Covers, Following};
+        let has = |p, granted: &[String]| scopes_with(p, granted).contains(&COVERS_SCOPE);
+        assert!(!has(Following, &[]));
+        assert!(has(Covers, &[]));
+        assert!(has(Following, &[COVERS_SCOPE.into()]));
+        assert_eq!(scopes_with(Following, &[]), SCOPES);
     }
 
     #[tokio::test]

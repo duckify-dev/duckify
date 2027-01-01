@@ -8,9 +8,10 @@ use duckify_domain::ports::{
     ReleaseKind, SavedTracks, TopItems, TrackReader,
 };
 use duckify_domain::{
-    AlbumId, AlbumKind, ArtistId, CatalogError, PageReq, PlaylistId, SearchKinds, TrackId,
+    AlbumId, AlbumKind, ArtistId, CatalogError, PageReq, PlaylistDetails, PlaylistId, SearchKinds,
+    TrackId,
 };
-use duckify_webapi::{Method, WebApiCatalog};
+use duckify_webapi::{Body, Method, WebApiCatalog};
 use std::time::Duration;
 
 #[tokio::test]
@@ -309,10 +310,12 @@ async fn playlist_writes_are_chunked_with_correct_bodies() {
 
     let reqs = http.requests();
     assert_eq!(reqs.len(), 3, "100 + 50 dodavanja, 1 brisanje");
-    let first: serde_json::Value = serde_json::from_str(reqs[0].body.as_ref().unwrap()).unwrap();
+    let first: serde_json::Value =
+        serde_json::from_str(reqs[0].body.as_ref().unwrap().text()).unwrap();
     assert_eq!(first["uris"].as_array().unwrap().len(), 100);
     assert_eq!(first["uris"][0], "spotify:track:t0");
-    let del: serde_json::Value = serde_json::from_str(reqs[2].body.as_ref().unwrap()).unwrap();
+    let del: serde_json::Value =
+        serde_json::from_str(reqs[2].body.as_ref().unwrap().text()).unwrap();
     assert_eq!(
         del,
         serde_json::json!({"items": [{"uri": "spotify:track:t0"}, {"uri": "spotify:track:t1"}]})
@@ -321,12 +324,66 @@ async fn playlist_writes_are_chunked_with_correct_bodies() {
     api.insert(&PlaylistId::new(id), 7, &ids).await.unwrap();
     let reqs = http.requests();
     let body = |i: usize| -> serde_json::Value {
-        serde_json::from_str(reqs[i].body.as_ref().unwrap()).unwrap()
+        serde_json::from_str(reqs[i].body.as_ref().unwrap().text()).unwrap()
     };
     assert_eq!(body(3)["position"], 7);
     assert_eq!(body(3)["uris"][0], "spotify:track:t0");
     assert_eq!(body(4)["position"], 107);
     assert_eq!(body(4)["uris"][0], "spotify:track:t100");
+}
+
+#[tokio::test]
+async fn details_and_cover_of_a_playlist_are_changed() {
+    let id = PlaylistId::new("3cEYpjA9oz9GiPac4AsH4n");
+    let path = format!("playlists/{id}");
+    let images = format!("{path}/images");
+    let http = FakeHttp::default()
+        .route(Method::Put, &path, ok(""))
+        .route(Method::Put, &images, ok(""))
+        .route(Method::Get, &images, ok(r#"[{"url":"u","width":null}]"#));
+    let api = catalog(&http);
+    let mut details = PlaylistDetails {
+        name: Some("Ime".into()),
+        description: Some("R&B".into()),
+        public: Some(false),
+    };
+    api.change_details(&id, &details).await.unwrap();
+    details.description = Some(String::new());
+    api.change_details(&id, &details).await.unwrap();
+    api.set_cover(&id, &[0xff, 0xd8, 0xff]).await.unwrap();
+    assert_eq!(api.cover(&id).await.unwrap()[0].url, "u");
+
+    let reqs = http.requests();
+    let body = |i: usize| -> serde_json::Value {
+        serde_json::from_str(reqs[i].body.as_ref().unwrap().text()).unwrap()
+    };
+    let all = serde_json::json!({ "name": "Ime", "description": "R&B", "public": false });
+    assert_eq!(body(0), all);
+    assert_eq!(
+        body(1),
+        serde_json::json!({ "name": "Ime", "public": false })
+    );
+    assert_eq!(body(2), serde_json::json!({ "description": " " }));
+    assert_eq!(reqs[3].body, Some(Body::Jpeg("/9j/".into())));
+}
+
+#[tokio::test]
+async fn a_description_is_read_as_plain_text() {
+    let id = PlaylistId::new("3cEYpjA9oz9GiPac4AsH4n");
+    let path = format!("playlists/{id}");
+    let read = |description: &str| {
+        let body = serde_json::json!({
+            "id": id.as_str(), "name": "n", "owner": { "id": "me" },
+            "public": true, "description": description
+        });
+        let http = FakeHttp::default().route(Method::Get, &path, ok(body.to_string()));
+        let id = id.clone();
+        async move { catalog(&http).playlist(&id).await.unwrap() }
+    };
+    let p = read("R&amp;B &#x27;90").await;
+    assert_eq!(p.description.as_deref(), Some("R&B '90"));
+    assert_eq!(p.public, Some(true));
+    assert_eq!(read(" ").await.description, None);
 }
 
 #[tokio::test]
@@ -341,7 +398,11 @@ async fn playlist_is_renamed_and_reordered() {
         .route(Method::Put, &items, ok(r#"{"snapshot_id":"s2"}"#));
     let api = catalog(&http);
 
-    api.rename(&id, "Novo \"ime\"").await.unwrap();
+    let name = PlaylistDetails {
+        name: Some("Novo \"ime\"".into()),
+        ..Default::default()
+    };
+    api.change_details(&id, &name).await.unwrap();
     assert_eq!(api.snapshot(&id).await.unwrap().as_deref(), Some("s1"));
     let places = api.places(&id, 40, 5).await.unwrap();
     let new = api.reorder(&id, 7, 3, Some("s1")).await.unwrap();
@@ -349,7 +410,7 @@ async fn playlist_is_renamed_and_reordered() {
 
     let reqs = http.requests();
     let body = |i: usize| -> serde_json::Value {
-        serde_json::from_str(reqs[i].body.as_ref().unwrap()).unwrap()
+        serde_json::from_str(reqs[i].body.as_ref().unwrap().text()).unwrap()
     };
     assert_eq!(body(0), serde_json::json!({ "name": "Novo \"ime\"" }));
     assert_eq!(query_of(&reqs[1])["fields"], "snapshot_id");
@@ -447,7 +508,7 @@ async fn active_device_is_controlled() {
         }
         if matches!(command, C::PlayTracks(_)) {
             assert_eq!(
-                reqs[0].body.as_deref(),
+                reqs[0].body.as_ref().map(Body::text),
                 Some(r#"{"uris":["spotify:track:a"]}"#)
             );
         }
@@ -463,7 +524,8 @@ async fn queue_goes_along_to_another_device() {
     catalog(&http).play_on("phone", &tracks, at).await.unwrap();
     let reqs = http.requests();
     assert_eq!(query_of(&reqs[0])["device_id"], "phone");
-    let body: serde_json::Value = serde_json::from_str(reqs[0].body.as_ref().unwrap()).unwrap();
+    let body: serde_json::Value =
+        serde_json::from_str(reqs[0].body.as_ref().unwrap().text()).unwrap();
     assert_eq!(
         body,
         serde_json::json!({"uris": ["spotify:track:a", "spotify:track:b"], "position_ms": 2000})
@@ -677,7 +739,7 @@ async fn one_copy_is_removed_by_its_place() {
     let http = FakeHttp::default().route(Method::Delete, &items, ok(r#"{"snapshot_id":"s2"}"#));
     let new = catalog(&http).remove_places(&id, &[4, 9], "s1").await;
     assert_eq!(new.unwrap().as_deref(), Some("s2"));
-    let body = http.requests()[0].body.clone().unwrap();
+    let body = http.requests()[0].body.clone().unwrap().text().to_owned();
     let body: serde_json::Value = serde_json::from_str(&body).unwrap();
     // No URI: with one Spotify would remove every copy.
     let expected = serde_json::json!({ "positions": [4, 9], "snapshot_id": "s1" });

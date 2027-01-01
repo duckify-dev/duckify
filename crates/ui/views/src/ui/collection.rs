@@ -220,7 +220,12 @@ fn permission_note(shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
         .child(
             PillButton::new("allow-following", duckify_i18n::t("follow.allow"))
                 .style(PillStyle::Primary)
-                .on_click(move |_, cx| shell.read(cx).app().allow_following()),
+                .on_click(move |_, cx| {
+                    shell
+                        .read(cx)
+                        .app()
+                        .allow(duckify_domain::ports::Permission::Following)
+                }),
         )
         .into_any_element()
 }

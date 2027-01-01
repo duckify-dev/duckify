@@ -19,7 +19,7 @@ duckify-lyrics.workspace = true
 gpui = "=0.3.0"
 # runtime_shaders: Metal šejderi se kompajliraju pri pokretanju, pa za build ne treba Xcode.
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
-image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 raw-window-handle = "0.6.2"
 tokio.workspace = true
 serde.workspace = true

@@ -17,6 +17,8 @@ pub(crate) struct TextEdit {
     /// Where the selection began; the same as `cursor` when nothing is selected.
     anchor: usize,
     cursor: usize,
+    /// The most characters there may be.
+    limit: Option<usize>,
 }
 
 impl TextEdit {
@@ -42,9 +44,18 @@ impl TextEdit {
         self.move_to(self.text.len(), false);
     }
 
-    /// Puts `new` in place of the selection, or at the cursor.
+    pub fn set_limit(&mut self, limit: usize) {
+        self.limit = Some(limit);
+    }
+
+    /// Puts `new` in place of the selection, or at the cursor; over the limit, only as
+    /// much of it as fits.
     pub fn insert(&mut self, new: &str) {
         let range = self.selection();
+        let stays = self.text.chars().count() - self.selected().chars().count();
+        let room = self.limit.map(|limit| limit.saturating_sub(stays));
+        let end = room.and_then(|room| new.char_indices().nth(room));
+        let new = end.map_or(new, |(end, _)| &new[..end]);
         self.text.replace_range(range.clone(), new);
         self.move_to(range.start + new.len(), false);
     }
@@ -169,6 +180,24 @@ mod tests {
         assert_eq!(e.selected(), "daft š");
         e.delete(Step::Char, false);
         assert_eq!(e.text(), "");
+    }
+
+    #[test]
+    fn nothing_goes_over_the_limit() {
+        let mut e = edit("šuma");
+        e.set_limit(6);
+        e.insert("žžž");
+        assert_eq!((e.text(), e.cursor()), ("šumažž", e.text().len()));
+        e.insert("x");
+        assert_eq!(e.text(), "šumažž");
+        e.select_all();
+        e.insert("nova reč");
+        assert_eq!(e.text(), "nova r");
+        // A longer text that was there already can still get shorter.
+        e.set("predugačko".into());
+        e.insert("x");
+        e.delete(Step::Char, false);
+        assert_eq!(e.text(), "predugačk");
     }
 
     #[test]

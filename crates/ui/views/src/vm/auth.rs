@@ -1,6 +1,7 @@
 //! Login and logout dialogs: which one is due and what it says.
 
-use duckify_app::{AppState, FollowAccess, SessionStatus};
+use duckify_app::{Access, AppState, SessionStatus};
+use duckify_domain::ports::Permission;
 use duckify_domain::AuthError;
 use duckify_i18n::{t, tf};
 
@@ -38,9 +39,9 @@ pub enum AuthAction {
     CopyLink(String),
     Logout,
     Close,
-    /// Opens the browser, so that the user can allow following artists.
-    AllowFollowing,
-    RefuseFollowing,
+    /// Opens the browser, so that the user can allow it.
+    Allow(Permission),
+    Refuse(Permission),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,22 +64,36 @@ pub struct AuthDialogVm {
 }
 
 impl AuthDialogVm {
-    /// The question about following artists, for a login that does not allow it yet.
-    pub fn for_following(access: &FollowAccess, link_copied: bool) -> Option<Self> {
-        let refuse = |label| (t(label), AuthAction::RefuseFollowing);
+    /// The question about something that the login does not allow yet.
+    pub fn for_access(permission: Permission, access: &Access, link_copied: bool) -> Option<Self> {
+        let refuse = |label| (t(label), AuthAction::Refuse(permission));
+        let (ask, ask_hint, failed, denied_hint) = match permission {
+            Permission::Following => (
+                "follow.ask",
+                "follow.ask_hint",
+                "follow.failed",
+                "follow.denied_hint",
+            ),
+            Permission::Covers => (
+                "covers.ask",
+                "covers.ask_hint",
+                "covers.failed",
+                "covers.denied_hint",
+            ),
+        };
         Some(match access {
-            FollowAccess::Unknown | FollowAccess::Allowed | FollowAccess::Needed => return None,
-            FollowAccess::Asking => Self {
+            Access::Unknown | Access::Allowed | Access::Needed => return None,
+            Access::Asking => Self {
                 tone: AuthTone::Question,
-                title: t("follow.ask"),
-                text: t("follow.ask_hint"),
+                title: t(ask),
+                text: t(ask_hint),
                 cancel: refuse("follow.not_now"),
                 extra: None,
-                primary: (t("follow.allow"), AuthAction::AllowFollowing),
+                primary: (t("follow.allow"), AuthAction::Allow(permission)),
             },
-            FollowAccess::Waiting(prompt) => {
-                let failed = prompt.as_ref().is_some_and(|p| p.open_failed);
-                let (tone, title, text) = if failed {
+            Access::Waiting(prompt) => {
+                let not_open = prompt.as_ref().is_some_and(|p| p.open_failed);
+                let (tone, title, text) = if not_open {
                     (AuthTone::Warning, "auth.no_browser", "auth.no_browser_hint")
                 } else {
                     (AuthTone::Waiting, "follow.browser", "follow.browser_hint")
@@ -90,7 +105,7 @@ impl AuthDialogVm {
                     cancel: refuse("auth.cancel"),
                     extra: prompt.as_ref().map(|p| copy_link(&p.url, link_copied)),
                     primary: (
-                        t(if failed {
+                        t(if not_open {
                             "auth.retry"
                         } else {
                             "auth.open_again"
@@ -99,16 +114,16 @@ impl AuthDialogVm {
                     ),
                 }
             }
-            FollowAccess::Failed(e) => Self {
+            Access::Failed(e) => Self {
                 tone: AuthTone::Warning,
-                title: t("follow.failed"),
+                title: t(failed),
                 text: match e {
-                    AuthError::Denied => t("follow.denied_hint"),
+                    AuthError::Denied => t(denied_hint),
                     e => failure_text(e),
                 },
                 cancel: refuse("auth.close"),
                 extra: None,
-                primary: (t("auth.retry"), AuthAction::AllowFollowing),
+                primary: (t("auth.retry"), AuthAction::Allow(permission)),
             },
         })
     }
@@ -289,28 +304,34 @@ mod tests {
     }
 
     #[test]
-    fn following_is_asked_for_and_can_be_refused_at_any_step() {
+    fn permissions_are_asked_for_and_can_be_refused_at_any_step() {
         let prompt = BrowserPrompt {
             url: "http://x".into(),
             open_failed: false,
             second_step: false,
         };
         let steps = [
-            FollowAccess::Asking,
-            FollowAccess::Waiting(None),
-            FollowAccess::Waiting(Some(prompt)),
-            FollowAccess::Failed(AuthError::Denied),
-            FollowAccess::Failed(AuthError::OtherAccount),
+            Access::Asking,
+            Access::Waiting(None),
+            Access::Waiting(Some(prompt)),
+            Access::Failed(AuthError::Denied),
+            Access::Failed(AuthError::OtherAccount),
         ];
-        for step in steps {
-            let v = AuthDialogVm::for_following(&step, false).expect("has a dialog");
-            assert_eq!(v.cancel.1, AuthAction::RefuseFollowing);
+        let both = [Permission::Following, Permission::Covers];
+        for (step, permission) in steps.iter().flat_map(|s| both.map(|p| (s, p))) {
+            let v = AuthDialogVm::for_access(permission, step, false).expect("has a dialog");
+            assert_eq!(v.cancel.1, AuthAction::Refuse(permission));
             for s in [&v.title, &v.text, &v.primary.0, &v.cancel.0] {
-                assert!(!s.starts_with("auth.") && !s.starts_with("follow."), "{s}");
+                assert!(
+                    !["auth.", "follow.", "covers."]
+                        .iter()
+                        .any(|k| s.starts_with(k)),
+                    "{s}"
+                );
             }
         }
-        for quiet in [FollowAccess::Unknown, FollowAccess::Needed] {
-            assert!(AuthDialogVm::for_following(&quiet, false).is_none());
+        for quiet in [Access::Unknown, Access::Needed] {
+            assert!(AuthDialogVm::for_access(Permission::Covers, &quiet, false).is_none());
         }
     }
 

@@ -336,7 +336,14 @@ fn hero(
         _ => None,
     };
     let own = playlist.filter(|id| shell.read(cx).owns(id));
-    let s_name = shell.clone();
+    let edit = own.map(|id| {
+        let shell = shell.clone();
+        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            // The window would take the focus from the name field.
+            cx.stop_propagation();
+            shell.update(cx, |s, cx| s.edit_playlist(id.clone(), window, cx));
+        }
+    });
     let cover_radius = m.radius_inner;
     let cover: gpui::AnyElement = if vm.context == PlayContext::SavedTracks {
         div()
@@ -405,7 +412,13 @@ fn hero(
         .flex()
         .items_end()
         .gap(m.space_6 + m.space_3)
-        .child(div().relative().child(cover))
+        .child(
+            div()
+                .id("list-cover")
+                .relative()
+                .child(cover)
+                .when_some(edit.clone(), |d, edit| d.cursor_pointer().on_click(edit)),
+        )
         .child(
             div()
                 .relative()
@@ -428,14 +441,7 @@ fn hero(
                         .font_weight(FontWeight::BOLD)
                         .text_color(c.text)
                         .truncate()
-                        .when_some(own, |d, id| {
-                            d.cursor_pointer().on_click(move |e, w, cx| {
-                                // The window would take the focus from the name field.
-                                cx.stop_propagation();
-                                let (id, at) = (id.clone(), e.position());
-                                s_name.update(cx, |s, cx| s.ask_playlist_name(id, at, w, cx));
-                            })
-                        })
+                        .when_some(edit.clone(), |d, edit| d.cursor_pointer().on_click(edit))
                         .child(vm.title.clone()),
                 )
                 .when(!vm.artists.is_empty(), |d| {
@@ -446,6 +452,13 @@ fn hero(
                             .text_color(c.text_muted),
                     )
                 })
+                .children(vm.description.clone().map(|text| {
+                    div()
+                        .text_size(m.text_base)
+                        .text_color(c.text_muted)
+                        .line_clamp(2)
+                        .child(text)
+                }))
                 .child(
                     div()
                         .text_size(m.text_base)

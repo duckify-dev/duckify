@@ -7,10 +7,12 @@ mod library;
 mod lyrics;
 mod menus;
 mod panels;
+mod playlist_edit;
 mod settings;
 mod volume;
 
 pub(crate) use panels::KeptNowPlayingSmall;
+pub use playlist_edit::{NewCover, PlaylistEditVm};
 pub use settings::Dropdown;
 pub(crate) use settings::KeptHomeLayout;
 
@@ -25,7 +27,7 @@ use crate::vm::{
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
-    AppHandle, AppState, FollowAccess, KeyCheck, PlayContext, PlaybackStatus, QueueLocation,
+    Access, AppHandle, AppState, KeyCheck, PlayContext, PlaybackStatus, QueueLocation,
     RecentSearch, Refusal, SessionStatus,
 };
 use duckify_components::{TextField, TextFieldEvent};
@@ -89,6 +91,8 @@ pub struct ShellVm {
     renaming: Option<u64>,
     /// The user looks for duplicates in the open playlist.
     duplicates: Option<DuplicateSearch>,
+    /// The user changes one of their playlists.
+    playlist_edit: Option<playlist_edit::PlaylistEdit>,
     /// Open context or create menu.
     menu: Option<Menu>,
     /// Lyrics fetched this run, per song.
@@ -172,8 +176,6 @@ pub enum MenuKind {
     /// "+" in the library: new playlist or folder.
     Create,
     Playlist(PlaylistId),
-    /// The playlist gets another name, typed in place of its menu.
-    RenamePlaylist(PlaylistId, Entity<TextField>),
     /// "Delete playlist?" asked in place of the playlist menu.
     DeletePlaylist(PlaylistId),
     Album(AlbumId),
@@ -359,6 +361,17 @@ fn page_of(found: &RecentSearch) -> Option<Route> {
     }
 }
 
+/// The user comes back from the browser to what they were doing.
+fn came_back(old: &Access, new: &Access) -> bool {
+    let back = match new {
+        Access::Allowed => true,
+        // As with the login: nobody is at the browser any more.
+        Access::Failed(e) => *e != AuthError::TimedOut,
+        _ => false,
+    };
+    back && matches!(old, Access::Waiting(_))
+}
+
 fn eq_not_saved(error: String) -> String {
     duckify_i18n::tf("eq.not_saved", &[("error", &error)])
 }
@@ -399,6 +412,7 @@ impl ShellVm {
             section_drag: None,
             renaming: None,
             duplicates: None,
+            playlist_edit: None,
             menu: None,
             lyrics: std::collections::HashMap::new(),
             lyrics_full: false,
@@ -472,8 +486,17 @@ impl ShellVm {
         if self.state.session != state.session {
             self.session_changed(&state.session, cx);
         }
-        if self.state.library.follow_access != state.library.follow_access {
-            self.follow_access_changed(&state.library.follow_access, cx);
+        let (old, new) = (&self.state.library, &state.library);
+        for (old, new) in [
+            (&old.follow_access, &new.follow_access),
+            (&old.cover_access, &new.cover_access),
+        ] {
+            if old != new {
+                self.link_copied = false;
+                if came_back(old, new) {
+                    cx.activate(true);
+                }
+            }
         }
         let check =
             (self.state.api_key.check != state.api_key.check).then(|| state.api_key.check.clone());
@@ -673,6 +696,7 @@ impl ShellVm {
         self.lyrics_full = false;
         self.eq_naming = None;
         self.duplicates = None;
+        self.playlist_edit = None;
         self.selection.forget();
         self.retry_lyrics();
         self.ensure_lyrics(cx);

@@ -3,9 +3,10 @@
 //! The Web API has no biography, and gives similar artists only to apps older than
 //! November 2024 (see `pathfinder`). Without this the page shows only the music.
 
-use crate::pathfinder::{self, images, plain_text, refused};
+use crate::pathfinder::{self, images, refused};
 use crate::recommendations::session_error;
 use crate::session::SessionManager;
+use duckify_domain::plain_text;
 use duckify_domain::ports::{ArtistProfiles, ProfileFuture};
 use duckify_domain::{Artist, ArtistId, ArtistProfile, CatalogError};
 use serde_json::Value;

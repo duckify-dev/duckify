@@ -19,8 +19,44 @@ pub struct HttpRequest {
     pub method: Method,
     pub url: String,
     pub bearer: String,
-    /// JSON telo, ako postoji.
-    pub body: Option<String>,
+    pub body: Option<Body>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Body {
+    Json(String),
+    /// A picture in Base64, which is how Spotify takes them.
+    Jpeg(String),
+}
+
+impl Body {
+    fn content_type(&self) -> &'static str {
+        match self {
+            Self::Json(_) => "application/json",
+            Self::Jpeg(_) => "image/jpeg",
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Json(text) | Self::Jpeg(text) => text,
+        }
+    }
+}
+
+impl From<String> for Body {
+    fn from(json: String) -> Self {
+        Self::Json(json)
+    }
+}
+
+impl std::fmt::Debug for Body {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Json(json) => f.write_str(json),
+            Self::Jpeg(base64) => write!(f, "JPEG, {} characters", base64.len()),
+        }
+    }
 }
 
 impl std::fmt::Debug for HttpRequest {
@@ -99,8 +135,8 @@ impl HttpTransport for ReqwestTransport {
             .bearer_auth(&req.bearer);
         if let Some(body) = req.body {
             builder = builder
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(body);
+                .header(reqwest::header::CONTENT_TYPE, body.content_type())
+                .body(body.text().to_owned());
         } else if matches!(req.method, Method::Put | Method::Post | Method::Delete) {
             // Spotify traži Content-Length i za prazna tela.
             builder = builder.header(reqwest::header::CONTENT_LENGTH, "0");

@@ -6,7 +6,8 @@ use super::lyrics_scroll::LyricsScroll;
 use super::side_panel::{SideKind, SideSlide};
 use super::{
     api_key, artist, auth, devices, duplicates, home, lyrics, menu, mini_player, notices,
-    player_bar, player_choice, queue, search, settings, sidebar, soloist_setup, track_list, update,
+    player_bar, player_choice, playlist_edit, queue, search, settings, sidebar, soloist_setup,
+    track_list, update,
 };
 use crate::last_page::{LastPage, PageScroll};
 use crate::shell_vm::{LinkOpened, LyricsState, ShellVm, SEEK_STEP};
@@ -168,8 +169,8 @@ struct ListKey {
     album: bool,
     /// The album is in the library.
     saved: bool,
-    /// Ime i omot plejliste iz biblioteke.
-    playlist: Option<(String, Option<String>)>,
+    /// Ime, opis i omot plejliste iz biblioteke.
+    playlist: Option<(String, Option<String>, Option<String>)>,
     current: Option<TrackId>,
 }
 
@@ -179,7 +180,7 @@ impl ListKey {
         let playlist = match route {
             Route::Playlist(id) => s.library.playlist(id).map(|p| {
                 let cover = crate::vm::image_url(&p.images, crate::vm::COVER_LARGE);
-                (p.name.clone(), cover)
+                (p.name.clone(), p.description.clone(), cover)
             }),
             _ => None,
         };
@@ -250,6 +251,7 @@ pub struct Shell {
     /// The same for the dialog about a new version.
     last_update: Fading<crate::vm::UpdateDialogVm>,
     last_duplicates: Fading<crate::vm::DuplicatesVm>,
+    last_playlist_edit: Fading<crate::shell_vm::PlaylistEditVm>,
     last_question: Fading<crate::vm::AddAgainVm>,
     settings_scroll: gpui::ScrollHandle,
     /// The Soloist section in Settings.
@@ -349,6 +351,7 @@ impl Shell {
             last_choice: Fading::default(),
             last_update: Fading::default(),
             last_duplicates: Fading::default(),
+            last_playlist_edit: Fading::default(),
             last_question: Fading::default(),
             engine_anchor: gpui::ScrollAnchor::for_handle(settings_scroll.clone()),
             settings_scroll,
@@ -762,6 +765,16 @@ impl Shell {
             self.vm.read(cx).app().answer_add(answer);
             return;
         }
+        if self.vm.read(cx).playlist_edit_dialog(cx).is_some() {
+            self.vm.update(cx, |s, cx| {
+                if confirm {
+                    s.save_playlist_edit(cx);
+                } else {
+                    s.close_playlist_edit(cx);
+                }
+            });
+            return;
+        }
         if self.vm.read(cx).duplicates_dialog(cx).is_some() {
             self.vm.update(cx, |s, cx| {
                 if confirm {
@@ -910,11 +923,15 @@ impl Render for Shell {
         }
         let name_field = self.vm.read(cx).eq_naming();
         let name_field = name_field.map(|n| n.field.read(cx).focus_handle(cx));
-        let name_field = name_field.or_else(|| match &self.vm.read(cx).menu()?.kind {
-            crate::shell_vm::MenuKind::RenamePlaylist(_, field) => {
-                Some(field.read(cx).focus_handle(cx))
-            }
-            _ => None,
+        let name_field = name_field.or_else(|| {
+            let edit = self.vm.read(cx).playlist_edit_dialog(cx)?;
+            let fields = [edit.description, edit.name].map(|f| f.read(cx).focus_handle(cx));
+            let [description, name] = fields;
+            Some(if description.is_focused(window) {
+                description
+            } else {
+                name
+            })
         });
         let name_field = name_field.or_else(|| {
             let vm = self.vm.read(cx);
@@ -970,6 +987,7 @@ impl Render for Shell {
         self.last_choice.follow(vm.player_choice(cx));
         self.last_update.follow(vm.update_dialog(cx));
         self.last_duplicates.follow(vm.duplicates_dialog(cx));
+        self.last_playlist_edit.follow(vm.playlist_edit_dialog(cx));
         self.last_question.follow(vm.add_question(cx));
         let has_song = vm.has_song();
         // Glass would lie over a popup menu, so the menu stays above the bar.
@@ -985,6 +1003,9 @@ impl Render for Shell {
             self.last_duplicates.render(window, cx, |d, closing| {
                 let height = window.viewport_size().height;
                 duplicates::render(d, closing, height, &shell_vm, &t, cx)
+            }),
+            self.last_playlist_edit.render(window, cx, |d, closing| {
+                playlist_edit::render(d, closing, &shell_vm, &t, cx)
             }),
             self.last_question.render(window, cx, |d, closing| {
                 duplicates::question(d, closing, &shell_vm, &t, cx)

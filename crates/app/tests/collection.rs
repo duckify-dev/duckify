@@ -1,8 +1,9 @@
 //! Saved albums and followed artists, with fake adapters.
 
-use duckify_app::{App, AppHandle, AppState, FollowAccess, SessionStatus};
+use duckify_app::{Access, App, AppHandle, AppState, SessionStatus};
 use duckify_domain::ports::{
     AccessToken, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt, KeyValueStore,
+    Permission,
 };
 use duckify_domain::testing::{fake_track, FakeAuth, FakeCatalog, FakeSink, FakeTrackSource};
 use duckify_domain::{
@@ -89,7 +90,7 @@ impl AuthProvider for Auth {
     async fn login(&self) -> Result<UserProfile, AuthError> {
         self.inner.login().await
     }
-    async fn allow_following(&self) -> Result<(), AuthError> {
+    async fn allow(&self, _: Permission) -> Result<(), AuthError> {
         self.observer.lock().unwrap().as_ref().unwrap()(AuthEvent::Browser(BrowserPrompt {
             url: "http://allow".into(),
             open_failed: false,
@@ -174,7 +175,7 @@ async fn lists_load_whole_when_asked_also_before_the_login() {
     let s = until(&h, |s| albums(s) > 0 && !names(s).is_empty()).await;
     assert_eq!(albums(&s), 119);
     assert_eq!(names(&s), ["B", "c"]);
-    assert_eq!(s.library.follow_access, FollowAccess::Allowed);
+    assert_eq!(s.library.follow_access, Access::Allowed);
     assert_eq!(c.album_reads.load(SeqCst), 3);
 }
 
@@ -197,7 +198,7 @@ async fn a_login_alone_asks_for_nothing_and_the_saved_lists_show() {
     assert_eq!(c.album_reads.load(SeqCst), 0);
     // Nothing changed on the server: the first page is enough.
     h.load_collection();
-    until(&h, |s| s.library.follow_access == FollowAccess::Allowed).await;
+    until(&h, |s| s.library.follow_access == Access::Allowed).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(c.album_reads.load(SeqCst), 1);
     assert_eq!(albums(&h.state()), 119);
@@ -256,14 +257,14 @@ async fn following_waits_for_the_permission_of_an_old_login() {
     log_in(&h).await;
     h.load_collection();
     // Opening pages does not ask for anything, and albums work.
-    let s = until(&h, |s| s.library.follow_access == FollowAccess::Needed).await;
+    let s = until(&h, |s| s.library.follow_access == Access::Needed).await;
     assert!(s.notices.is_empty());
     until(&h, |s| albums(s) == 119).await;
 
     h.follow_artist(artist("a"), true);
-    until(&h, |s| s.library.follow_access == FollowAccess::Asking).await;
-    h.allow_following();
-    let waiting = |s: &AppState| matches!(s.library.follow_access, FollowAccess::Waiting(Some(_)));
+    until(&h, |s| s.library.follow_access == Access::Asking).await;
+    h.allow(Permission::Following);
+    let waiting = |s: &AppState| matches!(s.library.follow_access, Access::Waiting(Some(_)));
     until(&h, waiting).await;
     auth.answer(Ok(()));
     let s = until(&h, |s| names(s).len() == 3).await;
@@ -281,19 +282,19 @@ async fn a_refused_permission_changes_nothing() {
     log_in(&h).await;
     // Not known yet that it is needed: Spotify says so.
     h.follow_artist(artist("a"), true);
-    until(&h, |s| s.library.follow_access == FollowAccess::Asking).await;
-    h.allow_following();
-    let waiting = |s: &AppState| matches!(s.library.follow_access, FollowAccess::Waiting(Some(_)));
+    until(&h, |s| s.library.follow_access == Access::Asking).await;
+    h.allow(Permission::Following);
+    let waiting = |s: &AppState| matches!(s.library.follow_access, Access::Waiting(Some(_)));
     until(&h, waiting).await;
     auth.answer(Err(AuthError::Denied));
-    let failed = FollowAccess::Failed(AuthError::Denied);
+    let failed = Access::Failed(AuthError::Denied);
     until(&h, |s| s.library.follow_access == failed).await;
 
     // Again, and closed while the browser waits.
-    h.allow_following();
+    h.allow(Permission::Following);
     until(&h, waiting).await;
-    h.refuse_following();
-    let s = until(&h, |s| s.library.follow_access == FollowAccess::Needed).await;
+    h.refuse(Permission::Following);
+    let s = until(&h, |s| s.library.follow_access == Access::Needed).await;
     assert!(matches!(s.session, SessionStatus::LoggedIn(_)));
     assert!(!s.library.follows(&"a".into()));
     // The session still listens.
@@ -310,7 +311,7 @@ async fn logout_forgets_the_lists_also_during_the_question() {
     h.load_collection();
     until(&h, |s| albums(s) > 0 && !names(s).is_empty()).await;
     assert!(store.get("collection").unwrap().is_some());
-    h.allow_following();
+    h.allow(Permission::Following);
     h.logout();
     let s = until(&h, |s| s.session == SessionStatus::LoggedOut).await;
     assert_eq!((albums(&s), names(&s).len()), (0, 0));

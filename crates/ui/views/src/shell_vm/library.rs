@@ -249,13 +249,13 @@ impl ShellVm {
         playlist.is_some_and(|p| p.collaborative || self.is_owner(p))
     }
 
-    /// Whether the playlist is the user's own, so they may rename it.
+    /// Whether the playlist is the user's own, so they may edit it.
     pub fn owns(&self, id: &PlaylistId) -> bool {
         let playlist = self.state.library.playlist(id);
         playlist.is_some_and(|p| self.is_owner(p))
     }
 
-    fn is_owner(&self, playlist: &Playlist) -> bool {
+    pub(super) fn is_owner(&self, playlist: &Playlist) -> bool {
         matches!(&self.state.session, SessionStatus::LoggedIn(me) if me.id == playlist.owner.id)
     }
 
@@ -268,54 +268,6 @@ impl ShellVm {
             .filter(|p| p.collaborative || self.is_owner(p))
             .map(|p| (p.id.clone(), p.name.clone()))
             .collect()
-    }
-
-    /// Asks for another name of the playlist, in place of its menu or at `at`.
-    pub fn ask_playlist_name(
-        &mut self,
-        id: PlaylistId,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(name) = self.state.library.playlist(&id).map(|p| p.name.clone()) else {
-            return;
-        };
-        let field = cx.new(|cx| {
-            TextField::new(cx, duckify_i18n::t("menu.playlist_name"))
-                .without_icon()
-                .with_text(name)
-                .selected()
-        });
-        cx.subscribe(&field, |vm, _, e: &TextFieldEvent, cx| {
-            if let TextFieldEvent::Submitted(_) = e {
-                vm.finish_playlist_name(cx);
-            }
-        })
-        .detach();
-        field.read(cx).focus_handle(cx).focus(window, cx);
-        let position = self.menu.as_ref().map_or(at, |m| m.position);
-        self.open_menu(MenuKind::RenamePlaylist(id, field), position, cx);
-    }
-
-    /// Saves the typed name; an empty one is no name, so the field stays then.
-    pub fn finish_playlist_name(&mut self, cx: &mut Context<Self>) {
-        let Some(MenuKind::RenamePlaylist(id, field)) = self.menu.as_ref().map(|m| &m.kind) else {
-            return;
-        };
-        let name = field.read(cx).text().trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        if self
-            .state
-            .library
-            .playlist(id)
-            .is_some_and(|p| p.name != name)
-        {
-            self.app.rename_playlist(id.clone(), name);
-        }
-        self.close_menu(cx);
     }
 
     /// Turns the open playlist menu into the "Delete playlist?" question.

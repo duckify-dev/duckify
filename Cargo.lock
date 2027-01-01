@@ -1733,6 +1733,7 @@ dependencies = [
 name = "duckify-webapi"
 version = "0.14.2"
 dependencies = [
+ "base64 0.22.1",
  "duckify-domain",
  "reqwest 0.13.5",
  "serde",

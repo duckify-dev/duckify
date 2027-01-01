@@ -499,15 +499,15 @@ impl HomeShelves {
     }
 }
 
-/// Whether the login allows following artists. Logins saved before Duckify could do
-/// that do not, until the user allows it in the browser.
+/// Whether the login allows something that not every login does
+/// ([`Permission`](duckify_domain::ports::Permission)).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum FollowAccess {
+pub enum Access {
     #[default]
     Unknown,
     Allowed,
     Needed,
-    /// The user wants to follow someone: ask whether to open the browser.
+    /// The user wants to do something that needs it: ask whether to open the browser.
     Asking,
     /// Waiting for the user in the browser, once its page is known.
     Waiting(Option<BrowserPrompt>),
@@ -547,7 +547,9 @@ pub struct LibraryState {
     pub saved_shows: Loadable<Arc<Vec<Album>>>,
     /// Artists the user follows, by name.
     pub followed: Loadable<Arc<Vec<Artist>>>,
-    pub follow_access: FollowAccess,
+    pub follow_access: Access,
+    /// The same for changing the covers of playlists.
+    pub cover_access: Access,
     /// Omiljene pesme za koje znamo (iz liste omiljenih, provere ili izmene).
     pub liked: Arc<HashSet<TrackId>>,
     /// Songs wait for the answer whether to add them again, the oldest first.

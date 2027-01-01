@@ -12,6 +12,7 @@
 
 pub mod audio;
 pub mod error;
+pub mod html;
 pub mod ids;
 pub mod link;
 pub mod model;
@@ -22,6 +23,7 @@ pub mod testing;
 
 pub use audio::{AudioFormat, AudioQuality, Channels, Normalization, QualityTier, SampleRate};
 pub use error::{AuthError, CatalogError, OutputError, SourceError, StorageError, SystemError};
+pub use html::plain_text;
 pub use ids::{AlbumId, ArtistId, PlaylistId, TrackId, UserId};
 pub use link::SpotifyLink;
 pub use model::*;

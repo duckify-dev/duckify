@@ -12,7 +12,9 @@ use duckify_domain::testing::{
     fake_device, fake_playlist, fake_track, FakeAuth, FakeCatalog, FakePersonalPlaylists,
     FakeRecommendations, FakeSink, FakeTrackSource,
 };
-use duckify_domain::{AudioFormat, AuthError, CatalogError, SourceError, TrackId, UserProfile};
+use duckify_domain::{
+    AudioFormat, AuthError, CatalogError, PlaylistDetails, SourceError, TrackId, UserProfile,
+};
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::Arc;
 use std::time::Duration;
@@ -2003,15 +2005,84 @@ async fn a_playlist_is_renamed_everywhere_or_nowhere() {
         let listed = s.library.playlist(&"p".into()).unwrap();
         open.title.as_deref() == Some(name) && listed.name == name
     };
-    h.rename_playlist("p".into(), "Letnja".into());
+    let change = |details| h.change_playlist("p".into(), details);
+    let rename = |name: &str| {
+        change(PlaylistDetails {
+            name: Some(name.into()),
+            ..Default::default()
+        })
+    };
+    rename("Letnja");
     until(h, |s| named(s, "Letnja")).await;
     // The next one is refused only after the first is on the server.
-    h.rename_playlist("p".into(), "Zimska".into());
+    rename("Zimska");
     until(h, |s| named(s, "Zimska")).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     *c.edits_fail.lock().unwrap() = Some(CatalogError::Forbidden);
-    h.rename_playlist("p".into(), "Jesenja".into());
+    rename("Jesenja");
     until(h, |s| !s.notices.is_empty() && named(s, "Zimska")).await;
+}
+
+#[tokio::test]
+async fn a_refused_change_takes_back_only_what_is_not_on_the_server() {
+    let (c, app) = open_editable(&["a"]).await;
+    let h = &app.handle();
+    let change = |description: &str, public| {
+        h.change_playlist(
+            "p".into(),
+            PlaylistDetails {
+                description: Some(description.into()),
+                public: Some(public),
+                ..Default::default()
+            },
+        )
+    };
+    let is = |s: &AppState, description: Option<&str>, public| {
+        let p = s.library.playlist(&"p".into()).unwrap();
+        p.description.as_deref() == description && p.public == Some(public)
+    };
+    change("Za more", true);
+    until(h, |s| is(s, Some("Za more"), true)).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    *c.edits_fail.lock().unwrap() = Some(CatalogError::Forbidden);
+    change("", false);
+    until(h, |s| !s.notices.is_empty() && is(s, Some("Za more"), true)).await;
+    *c.edits_fail.lock().unwrap() = None;
+    change("", false);
+    until(h, |s| is(s, None, false)).await;
+}
+
+#[tokio::test]
+async fn a_new_cover_waits_for_the_permission() {
+    use duckify_app::Access;
+    use duckify_domain::ports::Permission::Covers;
+    use std::sync::atomic::Ordering::SeqCst;
+    let (c, app) = open_editable(&["a"]).await;
+    let h = &app.handle();
+    let cover = |s: &AppState| {
+        let images = &s.library.playlist(&"p".into()).unwrap().images;
+        images.first().map(|i| i.url.clone())
+    };
+    c.no_covers.store(true, SeqCst);
+    h.change_cover("p".into(), Arc::new(vec![0; 3]));
+    until(h, |s| s.library.cover_access == Access::Asking).await;
+    // Refused: this picture is not sent any more.
+    h.refuse(Covers);
+    until(h, |s| s.library.cover_access == Access::Needed).await;
+    h.change_cover("p".into(), Arc::new(vec![0; 5]));
+    until(h, |s| s.library.cover_access == Access::Asking).await;
+    c.no_covers.store(false, SeqCst);
+    h.allow(Covers);
+    let s = until(h, |s| cover(s).is_some()).await;
+    assert_eq!(cover(&s).as_deref(), Some("fake:cover/5"));
+    // Allowed, and refused all the same: that is an error, not one more question.
+    c.no_covers.store(true, SeqCst);
+    h.change_cover("p".into(), Arc::new(vec![0; 7]));
+    until(h, |s| s.library.cover_access == Access::Asking).await;
+    h.allow(Covers);
+    let s = until(h, |s| s.notices.iter().any(|n| !n.brief)).await;
+    assert_eq!(s.library.cover_access, Access::Allowed);
+    assert_eq!(cover(&s).as_deref(), Some("fake:cover/5"));
 }
 
 fn songs(ids: &[&str]) -> Vec<duckify_domain::Track> {

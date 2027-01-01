@@ -9,8 +9,9 @@
 //! - `GET /artists/{id}/top-tracks` više ne postoji, pa `top_tracks` koristi
 //!   pretragu po imenu izvođača (vidi [`ArtistReader::top_tracks`]).
 
-use crate::http::{HttpRequest, HttpResponse, HttpTransport, Method, ReqwestTransport};
+use crate::http::{Body, HttpRequest, HttpResponse, HttpTransport, Method, ReqwestTransport};
 use crate::mapping;
+use base64::prelude::{Engine, BASE64_STANDARD};
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, AuthProvider, CatalogSearch, Collection, ConnectCommand,
     FollowedArtists, PlaylistReader, PlaylistWriter, ReleaseKind, SavedTracks, TopItems,
@@ -18,7 +19,8 @@ use duckify_domain::ports::{
 };
 use duckify_domain::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, AuthError, CatalogError,
-    Page, PageReq, Playlist, PlaylistId, SearchKinds, SearchResults, Track, TrackId,
+    Image, Page, PageReq, Playlist, PlaylistDetails, PlaylistId, SearchKinds, SearchResults, Track,
+    TrackId,
 };
 use url::Url;
 
@@ -35,6 +37,8 @@ const PLAYLIST_ITEMS_MAX_LIMIT: u32 = 100;
 const SEVERAL_MAX: usize = 50;
 const PLAYLIST_WRITE_MAX: usize = 100;
 const LIBRARY_URIS_MAX: usize = 40;
+
+const NO_BODY: Option<Body> = None;
 
 /// Adapter Web API-ja, generički nad izvorom tokena i HTTP prenosom.
 pub struct WebApiCatalog<A, H = ReqwestTransport> {
@@ -83,14 +87,14 @@ impl<A: AuthProvider, H: HttpTransport> WebApiCatalog<A, H> {
         method: Method,
         path: &str,
         query: &[(&str, String)],
-        body: Option<String>,
+        body: Option<impl Into<Body>>,
     ) -> Result<HttpResponse, CatalogError> {
         let token = self.auth.access_token().await.map_err(auth_error)?;
         let req = HttpRequest {
             method,
             url: self.url(path, query)?,
             bearer: token.value,
-            body,
+            body: body.map(Into::into),
         };
         // Every call is one line on the `api` log target (`DUCKIFY_API_LOG`).
         let method = format!("{:?}", req.method).to_uppercase();
@@ -103,12 +107,12 @@ impl<A: AuthProvider, H: HttpTransport> WebApiCatalog<A, H> {
     }
 
     async fn get(&self, path: &str, query: &[(&str, String)]) -> Result<String, CatalogError> {
-        Ok(self.call(Method::Get, path, query, None).await?.body)
+        Ok(self.call(Method::Get, path, query, NO_BODY).await?.body)
     }
 
     async fn library_write(&self, method: Method, ids: &[TrackId]) -> Result<(), CatalogError> {
         for chunk in ids.chunks(LIBRARY_URIS_MAX) {
-            self.call(method, "me/library", &[uris(chunk)], None)
+            self.call(method, "me/library", &[uris(chunk)], NO_BODY)
                 .await?;
         }
         Ok(())
@@ -117,7 +121,7 @@ impl<A: AuthProvider, H: HttpTransport> WebApiCatalog<A, H> {
     /// Puts one item (album, artist, playlist) into the user's library or takes it out.
     async fn set_in_library(&self, uri: String, on: bool) -> Result<(), CatalogError> {
         let method = if on { Method::Put } else { Method::Delete };
-        self.call(method, "me/library", &[("uris", uri)], None)
+        self.call(method, "me/library", &[("uris", uri)], NO_BODY)
             .await?;
         Ok(())
     }
@@ -369,6 +373,11 @@ impl<A: AuthProvider, H: HttpTransport> PlaylistReader for WebApiCatalog<A, H> {
         let fields = ("fields", "snapshot_id".to_owned());
         mapping::snapshot(&self.get(&path, &[fields]).await?)
     }
+
+    async fn cover(&self, id: &PlaylistId) -> Result<Vec<Image>, CatalogError> {
+        let path = format!("playlists/{}/images", seg(id.as_str())?);
+        mapping::playlist_cover(&self.get(&path, &[]).await?)
+    }
 }
 
 impl<A: AuthProvider, H: HttpTransport> PlaylistWriter for WebApiCatalog<A, H> {
@@ -441,9 +450,40 @@ impl<A: AuthProvider, H: HttpTransport> PlaylistWriter for WebApiCatalog<A, H> {
         Ok(mapping::snapshot(&r.body).unwrap_or_default())
     }
 
-    async fn rename(&self, id: &PlaylistId, name: &str) -> Result<(), CatalogError> {
+    async fn change_details(
+        &self,
+        id: &PlaylistId,
+        details: &PlaylistDetails,
+    ) -> Result<(), CatalogError> {
         let path = format!("playlists/{}", seg(id.as_str())?);
-        let body = serde_json::json!({ "name": name }).to_string();
+        let none = |d: &&PlaylistDetails| d.description.as_deref() == Some("");
+        let (rest, clear) = match Some(details).filter(none) {
+            // On its own, so that the rest is saved even if Spotify refuses it.
+            Some(_) => {
+                let only = PlaylistDetails {
+                    description: Some(String::new()),
+                    ..Default::default()
+                };
+                let rest = PlaylistDetails {
+                    description: None,
+                    ..details.clone()
+                };
+                (rest, Some(only))
+            }
+            None => (details.clone(), None),
+        };
+        for part in Some(rest).into_iter().chain(clear) {
+            if part != PlaylistDetails::default() {
+                let body = mapping::details_body(&part);
+                self.call(Method::Put, &path, &[], Some(body)).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn set_cover(&self, id: &PlaylistId, jpeg: &[u8]) -> Result<(), CatalogError> {
+        let path = format!("playlists/{}/images", seg(id.as_str())?);
+        let body = Body::Jpeg(BASE64_STANDARD.encode(jpeg));
         self.call(Method::Put, &path, &[], Some(body)).await?;
         Ok(())
     }
@@ -539,7 +579,7 @@ impl<A: AuthProvider, H: HttpTransport> duckify_domain::ports::ConnectDevices
                 (Method::Put, "me/player/volume", Some(query))
             }
         };
-        self.call(method, path, query.as_slice(), None).await?;
+        self.call(method, path, query.as_slice(), NO_BODY).await?;
         Ok(())
     }
 }

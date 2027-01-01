@@ -10,8 +10,8 @@
 use super::disk::Disk;
 use super::support::failed;
 use crate::bus::EventBus;
-use crate::store::{Action, FollowAccess, Loadable, SessionStatus};
-use duckify_domain::ports::{Collection, KeyValueStore};
+use crate::store::{Access, Action, Loadable, SessionStatus};
+use duckify_domain::ports::{Collection, KeyValueStore, Permission};
 use duckify_domain::{Album, AlbumId, Artist, CatalogError, Page, PageReq, UserId};
 use std::sync::Arc;
 use std::time::Duration;
@@ -280,7 +280,7 @@ impl<C: Collection + 'static> CollectionService<C> {
                         self.lists = Lists::default();
                         self.disk.delete(KEY);
                     }
-                    Ok(Action::FollowAccess(FollowAccess::Allowed)) => self.allowed(),
+                    Ok(Action::Access(Permission::Following, Access::Allowed)) => self.allowed(),
                     Err(broadcast::error::RecvError::Closed) => break,
                     _ => {}
                 },
@@ -415,7 +415,8 @@ impl<C: Collection + 'static> CollectionService<C> {
     /// The change waits until the user allows following.
     fn ask(&mut self, change: Change) {
         self.pending = Some(change);
-        self.bus.publish(Action::FollowAccess(FollowAccess::Asking));
+        self.bus
+            .publish(Action::Access(Permission::Following, Access::Asking));
     }
 
     fn allowed(&mut self) {
@@ -468,14 +469,15 @@ impl<C: Collection + 'static> CollectionService<C> {
                         self.show_artists();
                         self.may_follow = Some(true);
                         self.bus
-                            .publish(Action::FollowAccess(FollowAccess::Allowed));
+                            .publish(Action::Access(Permission::Following, Access::Allowed));
                     }
                     Err(CatalogError::Forbidden) if self.may_follow != Some(true) => {
                         self.show_artists();
                         // The user may have been asked already, after a change.
                         if self.may_follow.is_none() {
                             self.may_follow = Some(false);
-                            self.bus.publish(Action::FollowAccess(FollowAccess::Needed));
+                            self.bus
+                                .publish(Action::Access(Permission::Following, Access::Needed));
                         }
                     }
                     Err(e) => {
