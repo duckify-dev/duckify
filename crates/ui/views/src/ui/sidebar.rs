@@ -3,7 +3,7 @@
 
 use crate::shell_vm::ShellVm;
 use crate::vm::{NavSection, SidebarVm};
-use duckify_components::{Icon, IconName};
+use duckify_components::{drags_window, Icon, IconName};
 use duckify_theme::Theme;
 use gpui::{deferred, div, prelude::*, px, AnyElement, Div, Entity, Pixels, SharedString};
 
@@ -117,7 +117,7 @@ pub fn render(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEl
         .h_full()
         .pb(m.space_4)
         // macOS: room for the traffic lights; also a drag area for the window.
-        .child(
+        .child(drags_window(
             div()
                 .w_full()
                 .h(if m.traffic_light_inset > Pixels::ZERO {
@@ -125,16 +125,10 @@ pub fn render(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEl
                 } else {
                     m.space_3
                 })
-                .flex_none()
-                .window_control_area(gpui::WindowControlArea::Drag),
-        )
+                .flex_none(),
+        ))
         .child(pill(buttons(main_nav), t))
-        .child(
-            div()
-                .flex_1()
-                .w_full()
-                .window_control_area(gpui::WindowControlArea::Drag),
-        )
+        .child(drags_window(div().flex_1().w_full()))
         .when(!bottom_nav.is_empty(), |d| {
             d.child(pill(buttons(bottom_nav), t))
         })

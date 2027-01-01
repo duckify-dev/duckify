@@ -78,3 +78,8 @@ unsafe_code = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# Clears a megabyte for every message of the sound server. Without optimization that
+# takes longer than the sound lasts.
+[profile.dev.package.pulseaudio]
+opt-level = 2

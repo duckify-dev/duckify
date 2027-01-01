@@ -17,8 +17,8 @@ use crate::vm::{
 };
 use duckify_app::{AppHandle, AppState};
 use duckify_components::{
-    text_field_key_bindings, DragScroll, IconButton, IconName, SelectAll, TextField,
-    TextFieldEvent, WindowCaption, TEXT_FIELD_CONTEXT,
+    drags_window, draws_frame, text_field_key_bindings, window_edges, DragScroll, IconButton,
+    IconName, SelectAll, TextField, TextFieldEvent, WindowCaption, TEXT_FIELD_CONTEXT,
 };
 use duckify_domain::{Track, TrackId};
 use duckify_theme::{ActiveTheme, PlatformChrome, Theme};
@@ -639,8 +639,8 @@ impl Shell {
             })
     }
 
-    /// Windows: nazad, ime aplikacije, pretraga u sredini, dugmad prozora desno.
-    fn titlebar_windows(&self, t: &Theme, can_back: bool, search: Div) -> impl IntoElement {
+    /// Windows i Linux: nazad, ime aplikacije, pretraga u sredini, dugmad prozora desno.
+    fn titlebar(&self, t: &Theme, can_back: bool, search: Div, caption: bool) -> impl IntoElement {
         let (c, m) = (t.colors, t.metrics.clone());
         let v = self.vm.clone();
         div()
@@ -669,20 +669,10 @@ impl Shell {
                             .child("Duckify"),
                     ),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            )
+            .child(drags_window(div().flex_1().h_full()))
             .child(search)
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            )
-            .child(WindowCaption::new())
+            .child(drags_window(div().flex_1().h_full()))
+            .when(caption, |d| d.child(WindowCaption::new()))
     }
 
     /// Keeps the folder name field in step with the folder being renamed.
@@ -968,7 +958,7 @@ impl Render for Shell {
         let state = vm.state();
         let route = vm.route().clone();
         let liked = vm.liked();
-        let windows = t.metrics.chrome == PlatformChrome::WindowsCaption;
+        let windows = t.metrics.chrome == PlatformChrome::Caption;
         let queue_open = vm.queue_open();
         let dragging_playlist = vm.playlist_drag().is_some();
         let devices_panel = vm.devices_menu().cloned().map(|mut m| {
@@ -1302,10 +1292,12 @@ impl Render for Shell {
                     }
                 }));
 
+        // A desktop that draws its own title bar has the buttons in it.
+        let caption = cfg!(not(target_os = "linux")) || draws_frame(window);
         if windows {
             // The title bar on top; below it the icon rail and the page, on one background.
             root.flex_col()
-                .child(self.titlebar_windows(&t, can_back, self.search_box(&t, window, cx)))
+                .child(self.titlebar(&t, can_back, self.search_box(&t, window, cx), caption))
                 .child(
                     div()
                         .flex()
@@ -1336,6 +1328,7 @@ impl Render for Shell {
         }
         .font_weight(FontWeight::NORMAL)
         .children(overlays.into_iter().flatten())
+        .children(window_edges(window, c.separator))
     }
 }
 

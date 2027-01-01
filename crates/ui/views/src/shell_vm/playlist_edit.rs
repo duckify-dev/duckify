@@ -179,8 +179,20 @@ impl ShellVm {
             prompt: Some(duckify_i18n::t("edit_playlist.choose").into()),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else {
-                return;
+            let paths = match chosen.await {
+                Ok(Ok(Some(paths))) => paths,
+                // On Linux the window belongs to the desktop, and a small one has none.
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "no window for choosing a file");
+                    let _ = this.update(cx, |vm, cx| {
+                        if let Some(edit) = vm.playlist_edit.as_mut().filter(|e| e.id == id) {
+                            edit.problem = Some(duckify_i18n::t("edit_playlist.no_chooser"));
+                            cx.notify();
+                        }
+                    });
+                    return;
+                }
+                _ => return,
             };
             let Some(path) = paths.into_iter().next() else {
                 return;

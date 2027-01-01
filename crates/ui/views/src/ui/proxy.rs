@@ -380,7 +380,7 @@ impl Render for ProxyForm {
                         PillButton::new("proxy-restart", t_("engine.restart"))
                             .compact()
                             .style(PillStyle::Primary)
-                            .on_click(|_, cx| cx.restart()),
+                            .on_click(|_, cx| crate::restart(cx)),
                     )
                     .px(Pixels::ZERO),
                 )

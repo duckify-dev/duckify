@@ -15,6 +15,8 @@
 mod device;
 #[cfg(target_os = "windows")]
 mod endpoint;
+#[cfg(target_os = "linux")]
+mod linux;
 pub mod output;
 mod recovery;
 pub mod resample;
@@ -29,5 +31,9 @@ mod tests;
 
 #[cfg(target_os = "windows")]
 pub use endpoint::endpoint_id;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::LinuxBackend as SystemBackend;
 pub use output::{default_device, list_devices, AudioOutput, DeviceSwitch, OutputConfig};
 pub use resample::{Passthrough, Resampler, RubatoResampler};
+#[cfg(not(target_os = "linux"))]
+pub(crate) use stream::CpalBackend as SystemBackend;

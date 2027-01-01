@@ -434,6 +434,11 @@ pub fn ui_hooks(
         engine,
         updates,
         autostart,
+        restart_path: duckify_update::appimage(),
+        // Linux comes with all kinds of graphics drivers, or with none.
+        no_window: cfg!(target_os = "linux").then(|| {
+            Arc::new(|e: &str| crate::trouble::not_started(&anyhow::anyhow!("{e}"), true)) as _
+        }),
         listenbrainz,
         share: duckify_share::AVAILABLE.then(|| Arc::new(open_share) as _),
         background: None,
@@ -450,7 +455,7 @@ pub fn ui_hooks(
         outputs,
         #[cfg(target_os = "windows")]
         window_handle_ready: None,
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         activation_requests: None,
     })
 }

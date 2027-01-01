@@ -68,7 +68,33 @@ end run";
     }
 }
 
+/// A program that cannot open a window leaves that to one of these, or at least to a
+/// notification. Waits until the user closes it.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn alert(title: &str, text: &str) {
     eprintln!("{title}\n{text}");
+    let tries: [(&str, &[&str]); 4] = [
+        (
+            "zenity",
+            &["--error", "--no-markup", "--title", title, "--text", text],
+        ),
+        ("kdialog", &["--title", title, "--error", text]),
+        (
+            "notify-send",
+            &["--app-name=Duckify", "--urgency=critical", title, text],
+        ),
+        ("xmessage", &["-center", text]),
+    ];
+    for (program, args) in tries {
+        let shown = std::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        // 1 is how a dialog ends when it is closed without its button.
+        if shown.is_ok_and(|s| matches!(s.code(), Some(0 | 1))) {
+            return;
+        }
+    }
+    tracing::warn!("alert not shown");
 }

@@ -11,7 +11,8 @@ mod demo;
 #[cfg(any(target_os = "windows", test))]
 mod direct_output;
 mod handover;
-#[cfg(target_os = "windows")]
+#[cfg_attr(target_os = "linux", path = "instance_linux.rs")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod instance;
 mod listenbrainz;
 mod logging;
@@ -63,6 +64,23 @@ fn run() -> anyhow::Result<()> {
     };
 
     let args = wiring::Args::parse(std::env::args().skip(1))?;
+    #[cfg(target_os = "linux")]
+    if !args.cli
+        && ["WAYLAND_DISPLAY", "DISPLAY"]
+            .iter()
+            .all(|v| std::env::var_os(v).is_none())
+    {
+        anyhow::bail!("there is no screen to open a window on (see also --cli)");
+    }
+    // In a terminal it can run next to the window.
+    #[cfg(target_os = "linux")]
+    let activation = match args.cli {
+        true => None,
+        false => match instance::acquire(!background)? {
+            None => return Ok(()),
+            primary => primary,
+        },
+    };
     logging::init(args.verbose);
     trouble::log_panics();
     // librespot uključuje rustls `ring`, a reqwest `aws-lc-rs`; kad su oba u
@@ -116,7 +134,7 @@ fn run() -> anyhow::Result<()> {
     let handle = app.handle();
 
     if args.cli {
-        let _media = media::spawn(handle.clone(), None);
+        let _media = media::spawn(handle.clone(), None, None);
         return rt.block_on(cli::run(handle));
     }
 
@@ -158,7 +176,7 @@ fn run() -> anyhow::Result<()> {
                     old.abort();
                     let _ = old.await;
                 }
-                *current = Some(media::spawn(media_handle, Some(hwnd)));
+                *current = Some(media::spawn(media_handle, Some(hwnd), None));
             });
         }));
         duckify_views::run(handle, hooks);
@@ -169,9 +187,19 @@ fn run() -> anyhow::Result<()> {
     #[cfg(not(target_os = "windows"))]
     {
         let media_handle = handle.clone();
+        #[cfg(target_os = "linux")]
+        let raise = activation.map(|(show, requests)| {
+            hooks.activation_requests = Some(requests);
+            let raise: media::Raise = Arc::new(move || {
+                let _ = show.send(());
+            });
+            raise
+        });
+        #[cfg(not(target_os = "linux"))]
+        let raise = None;
         rt.spawn(async move {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            let _media = media::spawn(media_handle, None);
+            let _media = media::spawn(media_handle, None, raise);
             std::future::pending::<()>().await;
         });
         duckify_views::run(handle, hooks);

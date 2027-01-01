@@ -13,8 +13,14 @@ workspace = true
 duckify-domain.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-# Na Linuxu zbus (čist Rust) umesto libdbus-a; na macOS-u i Windows-u ovo ne menja ništa.
-souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
+
+# Its MPRIS polls all the time, never moves the position and panics without D-Bus, so
+# Linux has its own here.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+souvlaki = { version = "0.9", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "6.7"
 
 [dev-dependencies]
 duckify-domain = { workspace = true, features = ["fakes"] }

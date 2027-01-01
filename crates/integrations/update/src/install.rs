@@ -1,9 +1,7 @@
 //! Puts a verified package in place of the running app.
 
 use crate::UpdateError;
-use std::path::Path;
-#[cfg(any(target_os = "macos", test))]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Whether this copy of the app can be replaced.
 pub(crate) fn possible() -> bool {
@@ -14,8 +12,11 @@ pub(crate) fn possible() -> bool {
     let app = bundle(&exe);
     #[cfg(windows)]
     let app = Some(exe);
-    #[cfg(not(any(target_os = "macos", windows)))]
-    let app: Option<std::path::PathBuf> = {
+    // The package manager owns a program that came with a `.deb`.
+    #[cfg(target_os = "linux")]
+    let app = appimage_of(&exe);
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    let app: Option<PathBuf> = {
         let _ = exe;
         None
     };
@@ -49,6 +50,55 @@ fn bundle(exe: &Path) -> Option<PathBuf> {
     // Opened straight from the DMG, or by macOS from a temporary read-only copy.
     (app.extension()? == "app" && !temporary && !app.starts_with("/Volumes"))
         .then(|| app.to_owned())
+}
+
+/// The AppImage this program runs from. It is unpacked to another folder at every start,
+/// so this file is what an update replaces and what starts Duckify again.
+pub fn appimage() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    return appimage_of(&std::env::current_exe().ok()?);
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn appimage_of(exe: &Path) -> Option<PathBuf> {
+    let set = |name| std::env::var_os(name).map(PathBuf::from);
+    packed(exe, &set("APPDIR")?, &set("APPIMAGE")?)
+}
+
+/// A program that another AppImage started, a terminal for example, has its variables too.
+#[cfg(any(target_os = "linux", test))]
+fn packed(exe: &Path, unpacked: &Path, appimage: &Path) -> Option<PathBuf> {
+    let own = unpacked.is_absolute() && appimage.is_absolute() && exe.starts_with(unpacked);
+    own.then(|| appimage.to_owned())
+}
+
+/// The running program keeps the old file open until it ends.
+#[cfg(target_os = "linux")]
+pub(crate) fn install(package: &Path, _dir: &Path, _version: &str) -> Result<(), UpdateError> {
+    let app = appimage()
+        .ok_or_else(|| UpdateError::Install("this copy of the app cannot be replaced".into()))?;
+    replace(&app, package)
+}
+
+/// Puts a copy of `package` in place of `app`, all at once.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn replace(app: &Path, package: &Path) -> Result<(), UpdateError> {
+    use std::os::unix::fs::PermissionsExt;
+    // In the same folder, so putting it in place is only a rename.
+    let new = app.with_file_name(".Duckify-new.AppImage");
+    let result = std::fs::metadata(app).and_then(|old| {
+        std::fs::copy(package, &new)?;
+        let mode = old.permissions().mode() | 0o500;
+        std::fs::set_permissions(&new, PermissionsExt::from_mode(mode))?;
+        std::fs::File::open(&new)?.sync_all()?;
+        std::fs::rename(&new, app)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    Ok(result?)
 }
 
 #[cfg(target_os = "macos")]
@@ -159,7 +209,7 @@ fn unzip(package: &Path, name: &str, to: &Path) -> Result<(), UpdateError> {
     Ok(file.sync_all()?)
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) fn install(_: &Path, _: &Path, _: &str) -> Result<(), UpdateError> {
     Err(UpdateError::Install("not supported on this system".into()))
 }
@@ -184,6 +234,40 @@ mod tests {
             None
         );
         assert_eq!(app("/Users/n/duckify/target/debug/duckify"), None);
+    }
+
+    #[test]
+    fn finds_only_the_appimage_it_runs_from() {
+        let of = |exe: &str| {
+            packed(
+                Path::new(exe),
+                Path::new("/tmp/.mount_DuckifAbC"),
+                Path::new("/home/n/Duckify.AppImage"),
+            )
+        };
+        assert_eq!(
+            of("/tmp/.mount_DuckifAbC/usr/bin/duckify"),
+            Some("/home/n/Duckify.AppImage".into())
+        );
+        assert_eq!(of("/usr/bin/duckify"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_new_appimage_can_be_started() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (app, package) = (dir.path().join("Duckify.AppImage"), dir.path().join("new"));
+        std::fs::write(&package, "2").unwrap();
+        assert!(replace(&app, &package).is_err(), "there is no old one");
+
+        std::fs::write(&app, "1").unwrap();
+        std::fs::set_permissions(&app, PermissionsExt::from_mode(0o755)).unwrap();
+        replace(&app, &package).unwrap();
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "2");
+        let mode = std::fs::metadata(&app).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

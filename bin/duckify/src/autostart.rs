@@ -19,7 +19,8 @@ struct Hook {
 
 /// `None` in the demo, and where Duckify cannot be started with the system.
 pub fn hook(args: &Args, app: AppHandle) -> Option<Arc<dyn AutostartHook>> {
-    let entry = Autostart::new(BACKGROUND_ARG).filter(|_| !args.demo)?;
+    let entry =
+        Autostart::new(BACKGROUND_ARG, duckify_update::appimage()).filter(|_| !args.demo)?;
     entry.repair();
     Some(Arc::new(Hook {
         entry,

@@ -16,6 +16,8 @@ mod registry;
 mod release;
 mod verify;
 
+pub use install::appimage;
+
 use release::Release;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

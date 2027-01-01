@@ -222,6 +222,7 @@ private_hint = "Možeš da je otvoriš samo ti i ljudi koje pozoveš."
 collaborative_hint = "Ovu plejlistu uređuju i drugi, a Spotify ne dozvoljava da takva plejlista bude javna."
 no_name = "Plejlista mora da ima ime."
 no_picture = "Ovaj fajl ne može da se koristi. Izaberi JPEG, PNG ili WebP sliku."
+no_chooser = "Prozor za izbor fajla ne može da se otvori. Umesto toga prevuci sliku na omot."
 
 [duplicates]
 title = "Duplikati"
@@ -681,6 +682,7 @@ show = "Ažuriraj"
 title = "Pokreni u pozadini kad se uključi računar"
 blocked = "Isključeno je u Task Manager-u ili u podešavanjima Windows-a. Uključi ga ovde da to promeniš."
 blocked_macos = "Isključeno je u podešavanjima sistema, u delu Login Items. Uključi ga ovde da ih otvoriš."
+blocked_linux = "Isključeno je u podešavanjima sistema. Uključi ga ovde da to promeniš."
 not_changed = "Pokretanje sa računarom nije promenjeno: {error}"
 
 [listenbrainz]

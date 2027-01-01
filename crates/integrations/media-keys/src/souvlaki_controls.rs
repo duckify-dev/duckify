@@ -1,15 +1,44 @@
-//! Čisto prevođenje između domenskih tipova i `souvlaki` tipova (bez OS poziva).
+//! macOS i Windows preko `souvlaki`: prevođenje između domenskih i `souvlaki` tipova.
 
+use crate::worker::{KeyHandler, OsControls, SystemConfig};
 use duckify_domain::ports::{MediaKey, NowPlayingInfo, PlaybackStatus};
-use duckify_domain::{best_image, Track};
 use souvlaki::{MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, SeekDirection};
 use std::time::Duration;
 
 /// Korak premotavanja kad OS kaže samo "napred/nazad" bez iznosa.
 pub const DEFAULT_SEEK_STEP: Duration = Duration::from_secs(10);
 
-/// Najmanja širina omota koju tražimo za "Now Playing".
-const COVER_MIN_WIDTH: u32 = 300;
+pub(crate) fn connect(config: &SystemConfig) -> Result<souvlaki::MediaControls, String> {
+    let hwnd = config.hwnd.map(|h| h as *mut std::ffi::c_void);
+    souvlaki::MediaControls::new(souvlaki::PlatformConfig {
+        display_name: &config.display_name,
+        dbus_name: &config.dbus_name,
+        hwnd,
+    })
+    .map_err(|e| format!("{e:?}"))
+}
+
+impl OsControls for souvlaki::MediaControls {
+    fn attach(&mut self, on_key: KeyHandler) -> Result<(), String> {
+        let handler = move |event: MediaControlEvent| {
+            if let Some(key) = map_event(&event) {
+                on_key(key);
+            } else {
+                tracing::debug!(?event, "unsupported media event");
+            }
+        };
+        souvlaki::MediaControls::attach(self, handler).map_err(|e| format!("{e:?}"))
+    }
+
+    fn set_metadata(&mut self, info: &NowPlayingInfo) -> Result<(), String> {
+        souvlaki::MediaControls::set_metadata(self, to_metadata(info)).map_err(|e| format!("{e:?}"))
+    }
+
+    fn set_playback(&mut self, status: PlaybackStatus) -> Result<(), String> {
+        souvlaki::MediaControls::set_playback(self, to_playback(status))
+            .map_err(|e| format!("{e:?}"))
+    }
+}
 
 /// Prevodi događaj iz OS-a u [`MediaKey`]. Događaji koje ne podržavamo (jačina,
 /// shuffle, URI, raise, quit) daju `None`.
@@ -32,21 +61,6 @@ pub fn map_event(event: &MediaControlEvent) -> Option<MediaKey> {
         MediaControlEvent::SetPosition(MediaPosition(p)) => MediaKey::SetPosition(*p),
         _ => return None,
     })
-}
-
-/// Metapodaci za OS iz domenske pesme: naslov, izvođači ("A, B"), album, omot ≥ 300 px.
-pub fn now_playing_info(track: &Track) -> NowPlayingInfo {
-    NowPlayingInfo {
-        title: track.name.clone(),
-        artist: track.artist_names(),
-        album: track.album.as_ref().map(|a| a.name.clone()),
-        cover_url: track
-            .album
-            .as_ref()
-            .and_then(|a| best_image(&a.images, COVER_MIN_WIDTH))
-            .map(|i| i.url.clone()),
-        duration: (!track.duration.is_zero()).then_some(track.duration),
-    }
 }
 
 pub(crate) fn to_metadata(info: &NowPlayingInfo) -> MediaMetadata<'_> {
@@ -74,8 +88,6 @@ pub(crate) fn to_playback(status: PlaybackStatus) -> MediaPlayback {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use duckify_domain::testing::fake_track;
-    use duckify_domain::Image;
 
     #[test]
     fn tasteri_se_prevode() {
@@ -109,36 +121,6 @@ mod tests {
         );
         assert_eq!(map_event(&MediaControlEvent::SetVolume(0.5)), None);
         assert_eq!(map_event(&MediaControlEvent::Quit), None);
-    }
-
-    #[test]
-    fn pesma_u_now_playing() {
-        let mut t = fake_track("t1", "Pesma", "Izvođač", "Album");
-        if let Some(a) = t.album.as_mut() {
-            a.images = vec![
-                Image {
-                    url: "mala".into(),
-                    width: Some(64),
-                    height: Some(64),
-                },
-                Image {
-                    url: "srednja".into(),
-                    width: Some(300),
-                    height: Some(300),
-                },
-                Image {
-                    url: "velika".into(),
-                    width: Some(640),
-                    height: Some(640),
-                },
-            ];
-        }
-        let info = now_playing_info(&t);
-        assert_eq!(info.title, "Pesma");
-        assert_eq!(info.artist, "Izvođač");
-        assert_eq!(info.album.as_deref(), Some("Album"));
-        assert_eq!(info.cover_url.as_deref(), Some("srednja"));
-        assert_eq!(info.duration, Some(Duration::from_secs(180)));
     }
 
     #[test]

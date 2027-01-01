@@ -1,6 +1,6 @@
-//! Dugmad prozora za Windows (minimizuj, uvećaj, zatvori), desno u naslovnoj traci.
+//! Dugmad prozora za Windows i Linux (minimizuj, uvećaj, zatvori), desno u naslovnoj traci.
 //!
-//! Minimize i close pozivaju prozor direktno; maximize koristi Windows hit-test
+//! Minimize i close pozivaju prozor direktno; maximize na Windows-u koristi hit-test
 //! zonu da zadrži Snap Layouts.
 
 use crate::{Icon, IconName};
@@ -45,6 +45,9 @@ impl RenderOnce for WindowCaption {
             match area {
                 WindowControlArea::Min => button.on_click(|_, window, _| window.minimize_window()),
                 WindowControlArea::Close => button.on_click(|_, window, _| window.remove_window()),
+                WindowControlArea::Max if cfg!(target_os = "linux") => {
+                    button.on_click(|_, window, _| window.zoom_window())
+                }
                 // Keep the native hit-test zone for maximize and Snap Layouts.
                 WindowControlArea::Max => button.window_control_area(area),
                 WindowControlArea::Drag => button,

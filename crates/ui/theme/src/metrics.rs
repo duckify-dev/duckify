@@ -8,10 +8,8 @@ use gpui::{px, Pixels, SharedString};
 pub enum PlatformChrome {
     /// macOS semafor levo; sistem ga crta, mi ostavljamo prostor.
     MacTrafficLights,
-    /// Windows: minimizuj / uvećaj / zatvori desno, crtamo ih mi.
-    WindowsCaption,
-    /// Linux: sistemske dekoracije.
-    System,
+    /// Windows i Linux: minimizuj / uvećaj / zatvori desno, crtamo ih mi.
+    Caption,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -96,30 +94,31 @@ pub struct Metrics {
 impl Metrics {
     pub fn for_platform(platform: Platform) -> Self {
         let mac = Self::mac();
+        let windows = Self {
+            chrome: PlatformChrome::Caption,
+            font_family: "Segoe UI".into(),
+            text_base: px(15.),
+            text_small: px(13.),
+            text_xs: px(12.),
+            text_title: px(20.),
+            radius_sm: px(6.),
+            radius_lg: px(10.),
+            radius_inner: px(12.),
+            radius_xl: px(16.),
+            radius_control: Some(px(10.)),
+            titlebar_height: px(48.),
+            traffic_light_inset: px(0.),
+            caption_button_width: px(46.),
+            panel_inset: px(8.),
+            ..mac.clone()
+        };
         match platform {
             Platform::MacOs => mac,
-            Platform::Windows => Self {
-                chrome: PlatformChrome::WindowsCaption,
-                font_family: "Segoe UI".into(),
-                text_base: px(15.),
-                text_small: px(13.),
-                text_xs: px(12.),
-                text_title: px(20.),
-                radius_sm: px(6.),
-                radius_lg: px(10.),
-                radius_inner: px(12.),
-                radius_xl: px(16.),
-                radius_control: Some(px(10.)),
-                titlebar_height: px(48.),
-                traffic_light_inset: px(0.),
-                caption_button_width: px(46.),
-                panel_inset: px(8.),
-                ..mac
-            },
+            Platform::Windows => windows,
+            // GNOME draws no title bar, so Linux has the one from Windows everywhere.
             Platform::Linux => Self {
-                chrome: PlatformChrome::System,
-                traffic_light_inset: px(0.),
-                ..mac
+                font_family: mac.font_family,
+                ..windows
             },
         }
     }

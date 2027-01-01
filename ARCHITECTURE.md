@@ -74,7 +74,7 @@ tonal/
 │  ├─ integrations/           # Part C
 │  │  ├─ librespot/           #   TrackSource + Auth
 │  │  ├─ webapi/              #   catalog, library, playlists
-│  │  ├─ media-keys/          #   souvlaki
+│  │  ├─ media-keys/          #   souvlaki, and MPRIS on Linux
 │  │  ├─ storage/             #   cache, configuration, keyring
 │  │  └─ soloist/             #   (optional, feature flag)
 │  │
@@ -266,12 +266,13 @@ audio-out/src/
 ├─ output.rs        # AudioOutput: public API
 ├─ ring.rs          # rtrb lock-free ring buffer
 ├─ stream.rs        # cpal stream + callback
+├─ linux.rs         # Linux: stream and device changes through the sound server
+│                   # (PulseAudio's protocol, which PipeWire speaks too); ALSA without one
 ├─ resample.rs      # trait Resampler (rubato / passthrough)
 ├─ watcher/
 │  ├─ mod.rs        # trait DeviceWatcher
 │  ├─ macos.rs      # CoreAudio DefaultOutputDevice listener
-│  ├─ windows.rs    # IMMNotificationClient
-│  └─ linux.rs      # PipeWire / Pulse
+│  └─ polling.rs    # the others: asks for the default device again and again
 └─ recovery.rs      # reopening the stream
 ```
 
@@ -343,7 +344,7 @@ let catalog = Cached::new(
 
 ### 5.3 `integrations/media-keys`
 
-`souvlaki` behind the `MediaControls` trait. Covers MPRIS (Linux), SMTC (Windows) and Now Playing (macOS). Translates key presses into `PlayerCommand`.
+Behind the `MediaControls` trait: `souvlaki` for SMTC (Windows) and Now Playing (macOS), and our own MPRIS player over D-Bus on Linux (`mpris.rs`). Translates key presses into `PlayerCommand`.
 
 ### 5.4 `integrations/storage`
 
@@ -500,7 +501,9 @@ A single task reads `watch::Receiver<AppState>` and uses `cx.spawn` to update th
 
 GPUI actions (`actions!`) mapped to `AppHandle` methods: space = pause, ←/→ = seek, Cmd+F = search, Cmd+L = liked songs, Cmd+, = Settings (Ctrl on Windows). Text fields have their own for copy, cut, paste and select all.
 
-On macOS `views/src/app_menu.rs` shows the same actions in the menu bar. Windows has no menu bar: GPUI draws none there, and the window, the shortcuts and the tray cover it.
+On macOS `views/src/app_menu.rs` shows the same actions in the menu bar. Windows has no menu bar: GPUI draws none there, and the window, the shortcuts and the tray cover it. Linux is the same.
+
+On Linux Duckify draws the window's frame itself (`components/src/window_frame.rs`), because GNOME draws none: the title bar is the one from Windows, and the edges resize the window. If the desktop has drawn a title bar anyway, ours has no buttons. The tray icon is a StatusNotifierItem (`views/src/tray_linux.rs`). Without a tray, closing the last window ends Duckify.
 
 ---
 

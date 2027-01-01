@@ -23,10 +23,10 @@ pub fn entry(autostart: &Arc<dyn AutostartHook>, t: &Theme) -> Div {
             .pb(m.space_2)
             .text_size(m.text_small)
             .text_color(t.colors.text_muted)
-            .child(t_(if t.platform == Platform::MacOs {
-                "autostart.blocked_macos"
-            } else {
-                "autostart.blocked"
+            .child(t_(match t.platform {
+                Platform::MacOs => "autostart.blocked_macos",
+                Platform::Linux => "autostart.blocked_linux",
+                Platform::Windows => "autostart.blocked",
             }))
     });
     div()

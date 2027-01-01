@@ -2,6 +2,7 @@
 //!
 //! - macOS: a launch agent in `~/Library/LaunchAgents`.
 //! - Windows: a value in the `Run` key of the user's registry.
+//! - Linux: a file in `~/.config/autostart`.
 //!
 //! The entry in the system is the only record of the choice, so what Settings show is
 //! always what will happen. The user can also turn it off in the system's own settings,
@@ -12,6 +13,10 @@
 
 #[cfg(any(target_os = "macos", test))]
 mod agent;
+#[cfg(any(target_os = "linux", test))]
+mod desktop_entry;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(windows, test))]
@@ -19,6 +24,8 @@ mod run_value;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(target_os = "linux")]
+use linux as system;
 #[cfg(target_os = "macos")]
 use macos as system;
 #[cfg(windows)]
@@ -47,16 +54,18 @@ pub struct Autostart {
 
 impl Autostart {
     /// `argument` is what Duckify gets when it is started this way. `None` = this copy
-    /// cannot be started with the system.
-    pub fn new(argument: &'static str) -> Option<Self> {
+    /// cannot be started with the system. `package` is the file the user opens, if the
+    /// running program is unpacked from it each time.
+    pub fn new(argument: &'static str, package: Option<PathBuf>) -> Option<Self> {
         // Read now: after an update on Windows the running program has another name.
-        let program = std::env::current_exe().ok()?;
-        let possible = cfg!(any(target_os = "macos", windows)) && !temporary(&program);
+        let program = package.or_else(|| std::env::current_exe().ok())?;
+        let possible =
+            cfg!(any(target_os = "linux", target_os = "macos", windows)) && !temporary(&program);
         possible.then_some(Self { program, argument })
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Autostart {
     pub fn state(&self) -> State {
         system::state()
@@ -89,12 +98,12 @@ impl Autostart {
     pub fn allow_relaunch(&self, allowed: bool) {
         #[cfg(target_os = "macos")]
         macos::allow_relaunch(allowed);
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         let _ = allowed;
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 impl Autostart {
     pub fn state(&self) -> State {
         State::Off

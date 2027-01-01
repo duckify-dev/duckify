@@ -18,20 +18,34 @@ struct Package {
     end: &'static str,
     /// Hashes of the packages. Its signature is next to it, with `.sig` added.
     manifest: &'static str,
+    /// Built and added to the release on its own, so that it never holds up the others.
+    later: bool,
 }
 
 const MACOS: Package = Package {
     end: "macos.dmg",
     manifest: "SHASUMS256.txt",
+    later: false,
 };
 const WINDOWS_X64: Package = Package {
     end: "windows-x64.zip",
     manifest: "SHASUMS256.txt",
+    later: false,
 };
-/// Built and added to the release on its own, so that it never holds up the others.
 const WINDOWS_ARM64: Package = Package {
     end: "windows-arm64.zip",
     manifest: "SHASUMS256-windows-arm64.txt",
+    later: true,
+};
+const LINUX_X64: Package = Package {
+    end: "linux-x64.AppImage",
+    manifest: "SHASUMS256-linux-x64.txt",
+    later: true,
+};
+const LINUX_ARM64: Package = Package {
+    end: "linux-arm64.AppImage",
+    manifest: "SHASUMS256-linux-arm64.txt",
+    later: true,
 };
 
 /// The same kind as this build. The x64 build stays x64 also on Windows on ARM, where it
@@ -40,6 +54,10 @@ const PACKAGE: Package = if cfg!(all(windows, target_arch = "aarch64")) {
     WINDOWS_ARM64
 } else if cfg!(windows) {
     WINDOWS_X64
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    LINUX_ARM64
+} else if cfg!(target_os = "linux") {
+    LINUX_X64
 } else {
     MACOS
 };
@@ -128,10 +146,10 @@ impl Release {
         names.iter().all(|n| self.files.contains(n))
     }
 
-    /// The package for Windows on ARM comes later than the others, or not at all if its
-    /// build failed. Until then there is nothing to tell a user who has that one.
+    /// Some packages come later than the others, or not at all if their build failed.
+    /// Until then there is nothing to tell a user who has that one.
     pub fn still_without_package(&self) -> bool {
-        PACKAGE == WINDOWS_ARM64 && !self.files.contains(&self.package_name())
+        PACKAGE.later && !self.files.contains(&self.package_name())
     }
 
     pub async fn manifest(&self, client: &reqwest::Client) -> Result<Vec<u8>, UpdateError> {
@@ -227,6 +245,16 @@ mod tests {
                 WINDOWS_ARM64,
                 "Duckify-v1.2.3-windows-arm64.zip",
                 "SHASUMS256-windows-arm64.txt",
+            ),
+            (
+                LINUX_X64,
+                "Duckify-v1.2.3-linux-x64.AppImage",
+                "SHASUMS256-linux-x64.txt",
+            ),
+            (
+                LINUX_ARM64,
+                "Duckify-v1.2.3-linux-arm64.AppImage",
+                "SHASUMS256-linux-arm64.txt",
             ),
         ] {
             let mut r = Release::for_test("v1.2.3", &[name, manifest]);
