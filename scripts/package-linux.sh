@@ -64,6 +64,9 @@ files() {
 
 deb="$work/deb"
 files "$deb"
+# Lets Duckify ask for the password when it updates itself.
+install -Dm644 "$root/packaging/linux/dev.duckify.app.policy" \
+    "$deb/usr/share/polkit-1/actions/dev.duckify.app.policy"
 cat > "$deb/usr/share/doc/duckify/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Duckify
@@ -91,7 +94,7 @@ Architecture: $deb_arch
 Maintainer: Nikola Nedeljkovic <nikola04@users.noreply.github.com>
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
 Depends: libasound2 (>= 1.0.16), libc6 (>= $glibc), libgcc-s1, libxcb1, libxcb-xkb1, libxkbcommon0, libxkbcommon-x11-0
-Recommends: libegl1, libgl1-mesa-dri, libvulkan1, libwayland-client0, mesa-vulkan-drivers, xdg-desktop-portal, xdg-utils
+Recommends: libegl1, libgl1-mesa-dri, libvulkan1, libwayland-client0, mesa-vulkan-drivers, pkexec | policykit-1, xdg-desktop-portal, xdg-utils
 Suggests: gnome-keyring
 Section: sound
 Priority: optional

@@ -3,8 +3,8 @@
 use crate::wiring::Args;
 use duckify_app::{AppHandle, PlaybackStatus, SessionStatus};
 use duckify_storage::{AppPaths, ConfigStore, KeyringSecretStore, UpdatesConfig};
-use duckify_update::{Available, Status, UpdateConfig, Updater};
-use duckify_views::{NewVersion, UpdateHook, UpdateStatus};
+use duckify_update::{Available, Install, Status, UpdateConfig, Updater};
+use duckify_views::{NewVersion, UpdateHook, UpdateInstall, UpdateStatus};
 use std::sync::Arc;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedSender;
@@ -13,6 +13,12 @@ struct Updates(Updater);
 
 /// Set at build time, and only by `scripts/try-update.sh`.
 const SOURCE: Option<&str> = option_env!("DUCKIFY_UPDATE_SOURCE");
+
+/// Public key for updates. Set by the release workflow; without it a new version is only
+/// announced.
+pub fn key() -> Option<&'static str> {
+    option_env!("DUCKIFY_UPDATE_KEY").filter(|k| !k.is_empty())
+}
 
 /// `None` in the demo, which stays off the network.
 pub fn hook(
@@ -32,8 +38,7 @@ pub fn hook(
         .unwrap_or_default();
     let config = UpdateConfig {
         current: env!("CARGO_PKG_VERSION"),
-        // Set by the release workflow; without it a new version is only announced.
-        key: option_env!("DUCKIFY_UPDATE_KEY").filter(|k| !k.is_empty()),
+        key: key(),
         source: SOURCE,
         dir: AppPaths::system().ok()?.cache_dir.join("update"),
         proxy,
@@ -79,7 +84,12 @@ fn new_version(a: Available) -> NewVersion {
     NewVersion {
         version: a.version,
         page: a.page,
-        automatic: a.automatic,
+        install: match a.install {
+            Install::Automatic => UpdateInstall::Automatic,
+            Install::WithPassword => UpdateInstall::WithPassword,
+            Install::NotAllowed => UpdateInstall::NotAllowed,
+            Install::ByHand => UpdateInstall::ByHand,
+        },
     }
 }
 
@@ -110,6 +120,10 @@ impl UpdateHook for Updates {
 
     fn cancel(&self) {
         self.0.cancel();
+    }
+
+    fn asks_password(&self) -> bool {
+        self.0.asks_password()
     }
 
     fn automatic(&self) -> bool {

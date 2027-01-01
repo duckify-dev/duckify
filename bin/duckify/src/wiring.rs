@@ -445,7 +445,7 @@ pub fn ui_hooks(
         engine,
         updates,
         autostart,
-        restart_path: duckify_update::appimage(),
+        restart_path: duckify_update::restart_path(),
         // Linux comes with all kinds of graphics drivers, or with none.
         no_window: cfg!(target_os = "linux").then(|| {
             Arc::new(|e: &str| crate::trouble::not_started(&anyhow::anyhow!("{e}"), true)) as _

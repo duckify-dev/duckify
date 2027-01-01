@@ -8,14 +8,20 @@
 //! without a signature and copies that cannot be replaced still hear about a new
 //! version, and the user downloads it from its page.
 //!
+//! On Linux, the system asks for the password before a `.deb` is installed.
+//!
 //! Does NOT: restart the app or ask the user anything (the UI does).
 
+#[cfg(target_os = "linux")]
+mod deb;
 mod install;
 #[cfg(windows)]
 mod registry;
 mod release;
 mod verify;
 
+#[cfg(target_os = "linux")]
+pub use deb::{install_as_root, FLAG as INSTALL_FLAG};
 pub use install::appimage;
 
 use release::Release;
@@ -60,8 +66,24 @@ pub struct Available {
     pub version: String,
     /// Page of the release, to download it by hand.
     pub page: String,
-    /// `false` = Duckify cannot install it by itself.
-    pub automatic: bool,
+    pub install: Install,
+}
+
+/// How a new version gets on this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Install {
+    Automatic,
+    /// By Duckify, once the system has asked the user for the password.
+    WithPassword,
+    /// The system cannot ask for the password or did not allow it.
+    NotAllowed,
+    ByHand,
+}
+
+impl Install {
+    fn by_duckify(self) -> bool {
+        matches!(self, Self::Automatic | Self::WithPassword)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -75,7 +97,8 @@ pub enum Status {
     Available(Available),
     /// 0..=100
     Downloading(Available, u8),
-    /// Unpacked and checked next to the app, which is still untouched.
+    /// Unpacked and checked next to the app, which is still untouched, or the system is
+    /// asking for the password.
     Preparing(Available),
     /// The app is being replaced. Too late to cancel.
     Installing(Available),
@@ -107,6 +130,9 @@ pub(crate) enum UpdateError {
     Hash,
     #[error("cancelled")]
     Cancelled,
+    /// The password was not given, or there was nobody to ask for it.
+    #[error("not allowed by the system: {0}")]
+    NotAllowed(String),
     #[error("{0}")]
     Install(String),
     #[error(transparent)]
@@ -172,10 +198,21 @@ impl Updater {
 
     fn install_at_start(&self) {
         if let Status::Available(a) = self.status() {
-            if self.automatic() && a.automatic && (self.0.config.at_start)(&a.version) {
+            if self.automatic()
+                && a.install == Install::Automatic
+                && (self.0.config.at_start)(&a.version)
+            {
                 self.install();
             }
         }
+    }
+
+    /// Whether the system asks for the password before an update.
+    pub fn asks_password(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return deb::program().is_some();
+        #[cfg(not(target_os = "linux"))]
+        false
     }
 
     pub fn automatic(&self) -> bool {
@@ -215,7 +252,7 @@ impl Updater {
             let (Status::Available(a) | Status::Failed(a)) = &state.status else {
                 return;
             };
-            let Some(release) = state.release.clone().filter(|_| a.automatic) else {
+            let Some(release) = state.release.clone().filter(|_| a.install.by_duckify()) else {
                 return;
             };
             state.status = Status::Downloading(a.clone(), 0);
@@ -271,7 +308,7 @@ impl Updater {
             }
             match found {
                 Ok(Some((release, available))) => {
-                    tracing::info!(version = %available.version, automatic = available.automatic, "new version");
+                    tracing::info!(version = %available.version, install = ?available.install, "new version");
                     state.release = Some(release);
                     state.status = Status::Available(available);
                 }
@@ -297,11 +334,15 @@ impl Updater {
             tracing::info!(version = %release.version, "no package for this computer yet");
             return Ok(None);
         }
-        let automatic = self.0.config.key.is_some() && release.installable() && install::possible();
+        let install = if self.0.config.key.is_none() || !release.installable() {
+            Install::ByHand
+        } else {
+            way()
+        };
         let available = Available {
             version: release.version.to_string(),
             page: release.page(),
-            automatic,
+            install,
         };
         Ok(Some((release, available)))
     }
@@ -321,6 +362,15 @@ impl Updater {
             };
             state.status = match result {
                 Ok(()) => Status::Installed,
+                // The user closed the system's question.
+                Err(UpdateError::Cancelled) => Status::Available(a.clone()),
+                Err(UpdateError::NotAllowed(e)) => {
+                    tracing::warn!(error = %e, "the system did not allow the update");
+                    Status::Available(Available {
+                        install: Install::NotAllowed,
+                        ..a.clone()
+                    })
+                }
                 Err(e) => {
                     tracing::error!(error = %e, version = %release.version, "update failed");
                     Status::Failed(a.clone())
@@ -354,6 +404,30 @@ impl Updater {
             state.status = Status::Preparing(a.clone());
         }
         self.changed();
+        #[cfg(target_os = "linux")]
+        if self.asks_password() {
+            let (this, cancelled) = (self.clone(), cancelled.clone());
+            let tag = release.tag().to_owned();
+            return tokio::task::spawn_blocking(move || {
+                let _files = lock(&this.0.files);
+                let permit = Permit {
+                    updater: &this,
+                    cancelled: &cancelled,
+                };
+                permit.go_on()?;
+                let parcel = deb::Parcel {
+                    tag: &tag,
+                    manifest: &manifest,
+                    signature: &signature,
+                    package: &package,
+                };
+                deb::install(&parcel, &permit)?;
+                (this.0.config.installed)();
+                Ok(())
+            })
+            .await
+            .map_err(|e| UpdateError::Install(e.to_string()))?;
+        }
         let (dir, name) = (self.0.config.dir.clone(), release.package_name());
         let version = release.version.to_string();
         let (this, cancelled) = (self.clone(), cancelled.clone());
@@ -413,6 +487,32 @@ impl Updater {
     }
 }
 
+/// How this copy of the app can be replaced.
+fn way() -> Install {
+    #[cfg(target_os = "linux")]
+    if deb::program().is_some() {
+        return if deb::can_ask() {
+            Install::WithPassword
+        } else {
+            Install::NotAllowed
+        };
+    }
+    if install::possible() {
+        Install::Automatic
+    } else {
+        Install::ByHand
+    }
+}
+
+/// The program to start again after an update, where it is not simply the running one.
+pub fn restart_path() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(program) = deb::program() {
+        return Some(program);
+    }
+    appimage()
+}
+
 /// Asked by the installation between its steps.
 pub(crate) struct Permit<'a> {
     updater: &'a Updater,
@@ -448,10 +548,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn updater(status: Status) -> Updater {
+    pub(crate) fn updater(status: Status) -> Updater {
         let dir = tempfile::tempdir().unwrap();
         let config = UpdateConfig {
             current: "1.0.0",
@@ -469,17 +569,17 @@ mod tests {
         u
     }
 
-    fn available(automatic: bool) -> Available {
+    pub(crate) fn available(install: Install) -> Available {
         Available {
             version: "1.1.0".into(),
             page: "https://example.com".into(),
-            automatic,
+            install,
         }
     }
 
     #[tokio::test]
     async fn failed_check_is_shown_only_when_the_user_asked() {
-        let found = Status::Available(available(true));
+        let found = Status::Available(available(Install::Automatic));
         let u = updater(found.clone());
         assert!(!u.check_once(false).await);
         assert_eq!(u.status(), found, "keeps what an earlier check found");
@@ -489,24 +589,27 @@ mod tests {
 
     #[tokio::test]
     async fn check_does_not_disturb_an_update_in_progress() {
-        let busy = Status::Downloading(available(true), 40);
+        let busy = Status::Downloading(available(Install::Automatic), 40);
         let u = updater(busy.clone());
         assert!(u.check_once(true).await);
         assert_eq!(u.status(), busy);
         u.progress(41);
-        assert_eq!(u.status(), Status::Downloading(available(true), 41));
+        assert_eq!(
+            u.status(),
+            Status::Downloading(available(Install::Automatic), 41)
+        );
         u.cancel();
-        assert_eq!(u.status(), Status::Available(available(true)));
+        assert_eq!(u.status(), Status::Available(available(Install::Automatic)));
         u.progress(42);
-        assert_eq!(u.status(), Status::Available(available(true)));
+        assert_eq!(u.status(), Status::Available(available(Install::Automatic)));
     }
 
     #[tokio::test]
     async fn only_an_automatic_update_is_installed() {
-        let u = updater(Status::Available(available(false)));
+        let u = updater(Status::Available(available(Install::ByHand)));
         u.state().release = Some(Release::for_test("v1.1.0", &[]));
         u.install();
-        assert_eq!(u.status(), Status::Available(available(false)));
+        assert_eq!(u.status(), Status::Available(available(Install::ByHand)));
     }
 
     #[tokio::test]
@@ -514,7 +617,7 @@ mod tests {
         let start = |version: &str, automatic| {
             let found = Available {
                 version: version.into(),
-                ..available(true)
+                ..available(Install::Automatic)
             };
             let u = updater(Status::Available(found));
             u.state().release = Some(Release::for_test("v1.1.0", &[]));
@@ -528,8 +631,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nobody_is_asked_for_a_password_at_start() {
+        let u = updater(Status::Available(available(Install::WithPassword)));
+        u.state().release = Some(Release::for_test("v1.1.0", &[]));
+        u.install_at_start();
+        assert_eq!(
+            u.status(),
+            Status::Available(available(Install::WithPassword))
+        );
+        u.install();
+        assert!(matches!(u.status(), Status::Downloading(..)));
+    }
+
+    #[tokio::test]
     async fn cancelled_until_the_app_is_replaced() {
-        let u = updater(Status::Preparing(available(true)));
+        let u = updater(Status::Preparing(available(Install::Automatic)));
         let cancelled = u.state().cancelled.clone();
         let permit = Permit {
             updater: &u,
@@ -537,19 +653,19 @@ mod tests {
         };
         assert!(permit.go_on().is_ok());
         u.cancel();
-        assert_eq!(u.status(), Status::Available(available(true)));
+        assert_eq!(u.status(), Status::Available(available(Install::Automatic)));
         assert!(permit.go_on().is_err());
 
         // The next update is not touched by what is left of the cancelled one.
-        u.state().status = Status::Preparing(available(true));
+        u.state().status = Status::Preparing(available(Install::Automatic));
         u.state().cancelled = Arc::default();
         assert!(permit.replace().is_err());
-        assert_eq!(u.status(), Status::Preparing(available(true)));
+        assert_eq!(u.status(), Status::Preparing(available(Install::Automatic)));
     }
 
     #[tokio::test]
     async fn replacing_the_app_is_not_cancelled() {
-        let u = updater(Status::Preparing(available(true)));
+        let u = updater(Status::Preparing(available(Install::Automatic)));
         let cancelled = u.state().cancelled.clone();
         let permit = Permit {
             updater: &u,
@@ -557,7 +673,10 @@ mod tests {
         };
         permit.replace().unwrap();
         u.cancel();
-        assert_eq!(u.status(), Status::Installing(available(true)));
+        assert_eq!(
+            u.status(),
+            Status::Installing(available(Install::Automatic))
+        );
         assert!(permit.go_on().is_ok());
     }
 }

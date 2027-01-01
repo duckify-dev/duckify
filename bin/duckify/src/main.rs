@@ -38,6 +38,12 @@ use std::time::Duration;
 static ALLOCATOR: memory::ReturnsBigBlocks = memory::ReturnsBigBlocks;
 
 fn main() -> anyhow::Result<()> {
+    // Started by the system as root; nothing else of Duckify may run then.
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some(duckify_update::INSTALL_FLAG) {
+        return duckify_update::install_as_root(env!("CARGO_PKG_VERSION"), updates::key())
+            .map_err(anyhow::Error::msg);
+    }
     #[cfg(target_os = "linux")]
     graphics_linux::avoid_broken_drivers();
     // Before the log, which the version that started this one is still writing.

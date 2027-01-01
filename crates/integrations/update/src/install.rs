@@ -12,7 +12,7 @@ pub(crate) fn possible() -> bool {
     let app = bundle(&exe);
     #[cfg(windows)]
     let app = Some(exe);
-    // The package manager owns a program that came with a `.deb`.
+    // One that came with a `.deb` is for `crate::deb`.
     #[cfg(target_os = "linux")]
     let app = appimage_of(&exe);
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]

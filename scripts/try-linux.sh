@@ -53,6 +53,8 @@ for file in LICENSE.txt THIRD-PARTY-NOTICES.txt; do
     size=$(dpkg-deb --fsys-tarfile "$packages"/*.deb | tar -xO "./usr/share/doc/duckify/$file" | wc -c)
     [ "$size" -gt 10000 ]
 done
+# Without this the system does not let Duckify update itself.
+[ -f /usr/share/polkit-1/actions/dev.duckify.app.policy ]
 # The libraries stay, as on a system that has no package of Duckify.
 apt-get remove --yes duckify >/dev/null
 [ ! -e /usr/bin/duckify ]
