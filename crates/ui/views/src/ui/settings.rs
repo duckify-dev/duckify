@@ -8,9 +8,9 @@ use duckify_components::{Icon, IconName, PillButton, PillStyle, Spinner};
 use duckify_i18n::{t as t_, Lang};
 use duckify_theme::{AccentPalette, AppearanceMode, Theme};
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, Animation, AnimationExt, AnyElement, App,
-    BoxShadow, Context, Div, Entity, FontWeight, MouseButton, Pixels, SharedString, Stateful,
-    Window,
+    anchored, deferred, div, point, prelude::*, px, relative, Animation, AnimationExt, AnyElement,
+    App, BoxShadow, Context, Div, Entity, FontWeight, Hsla, MouseButton, Pixels, SharedString,
+    Stateful, Window,
 };
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,6 +24,44 @@ pub(super) fn rows(t: &Theme) -> Div {
         .p(m.space_3)
         .rounded(m.radius_xl)
         .bg(t.colors.card)
+}
+
+/// [`rows`] with a thin line between one and the next.
+pub(super) struct Card {
+    card: Div,
+    line: Hsla,
+    inset: Pixels,
+    empty: bool,
+}
+
+impl Card {
+    pub fn new(t: &Theme) -> Self {
+        Self {
+            card: rows(t),
+            line: t.colors.separator,
+            inset: t.metrics.space_3,
+            empty: true,
+        }
+    }
+
+    pub fn row(mut self, row: impl IntoElement) -> Self {
+        if !self.empty {
+            let line = div().flex_none().h(px(1.)).mx(self.inset).my(px(3.));
+            self.card = self.card.child(line.bg(self.line));
+        }
+        self.card = self.card.child(row);
+        self.empty = false;
+        self
+    }
+
+    /// For rows that are not always there.
+    pub fn rows<R: IntoElement>(self, rows: impl IntoIterator<Item = R>) -> Self {
+        rows.into_iter().fold(self, Self::row)
+    }
+
+    pub fn finish(self) -> Div {
+        self.card
+    }
 }
 
 /// Named group of settings; `rows` is its card.
@@ -55,6 +93,49 @@ pub(super) fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
         .text_size(m.text_base)
         .child(div().text_color(c.text).child(label.to_string()))
         .child(value)
+}
+
+/// A row with a short line under its name, for what the name cannot say: a limit, a
+/// consequence, or what went wrong.
+pub(super) fn row_with_hint(t: &Theme, label: &str, hint: String, value: impl IntoElement) -> Div {
+    let (c, m) = (t.colors, t.metrics.clone());
+    div()
+        .flex()
+        // In a narrow window wide buttons go under the text instead of squeezing it.
+        .flex_wrap()
+        .items_center()
+        .gap_x(m.space_6)
+        .gap_y(m.space_3)
+        .min_h(row_height(t))
+        .px(m.space_3)
+        .py(m.space_2 + m.space_1)
+        .child(
+            div()
+                .flex_1()
+                .flex_basis(px(200.))
+                .min_w(Pixels::ZERO)
+                .child(
+                    div()
+                        .text_size(m.text_base)
+                        .text_color(c.text)
+                        .child(label.to_string()),
+                )
+                .child(
+                    div()
+                        .text_size(m.text_xs)
+                        .line_height(relative(1.35))
+                        .text_color(c.text_muted)
+                        .whitespace_normal()
+                        .child(hint),
+                ),
+        )
+        .child(
+            div()
+                .flex_none()
+                .ml_auto()
+                .text_size(m.text_base)
+                .child(value),
+        )
 }
 
 /// Row that opens a screen of its own, with the current choice next to the arrow.
@@ -370,8 +451,6 @@ pub struct Parts {
     pub crossfade: Option<Arc<dyn crate::CrossfadeHook>>,
     pub engine: Option<Arc<dyn crate::EngineHook>>,
     pub engine_mark: super::soloist_setup::Mark,
-    /// Field for the name in Spotify Connect, while it is being changed.
-    pub connect_naming: Option<Entity<duckify_components::TextField>>,
     pub proxy: Option<Arc<dyn crate::ProxyHook>>,
     pub updates: Option<Arc<dyn crate::UpdateHook>>,
     pub autostart: Option<Arc<dyn crate::AutostartHook>>,
@@ -432,7 +511,6 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
         crossfade,
         engine,
         engine_mark,
-        connect_naming,
         proxy,
         updates,
         autostart,
@@ -452,7 +530,7 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
         language_choice(duckify_i18n::lang())
             .render(open, shell, t, |lang, s, cx| s.set_language(lang, cx));
 
-    let account = rows(t).child(row(
+    let account = Card::new(t).row(row(
         t,
         &vm.account,
         div()
@@ -471,7 +549,7 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
             })
             .child(account_action),
     ));
-    let account = account.children(api_key.map(|key| {
+    let account = account.rows(api_key.map(|key| {
         let shell = shell.clone();
         let change = PillButton::new("api-key-change", t_("api_key.change"))
             .compact()
@@ -484,94 +562,40 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
             .child(change);
         row(t, &t_("api_key.name"), value)
     }));
-    let general = rows(t)
-        .child(row(t, &t_("settings.language"), lang_select))
-        .children(autostart.map(|a| super::autostart::entry(&a, t)))
-        .child(super::shortcuts::entry(shell, t));
-    let appearance = rows(t)
-        .child(row(t, &t_("settings.theme"), theme_select))
-        .child(row(t, &t_("settings.color_palette"), palette_select))
-        .child(super::home_layout::entry(shell, t));
-    let playback = rows(t)
-        .child(row(
+    let general = Card::new(t)
+        .row(row(t, &t_("settings.language"), lang_select))
+        .rows(autostart.map(|a| super::autostart::entry(&a, t)))
+        .row(super::shortcuts::entry(shell, t));
+    let appearance = Card::new(t)
+        .row(row(t, &t_("settings.theme"), theme_select))
+        .row(row(t, &t_("settings.color_palette"), palette_select))
+        .row(super::home_layout::entry(shell, t));
+    let playback = Card::new(t)
+        .row(row(
             t,
             &t_("settings.output_device"),
             muted(vm.device.clone()).text_size(m.text_small),
         ))
-        .when(equalizer, |d| {
-            d.child(nav_row(
+        .rows(equalizer.then(|| {
+            nav_row(
                 "settings-equalizer",
                 &t_("settings.equalizer"),
                 None,
                 Route::SettingsEqualizer,
                 shell,
                 t,
-            ))
-        })
-        .child(super::crossfade::entry(crossfade.as_ref(), shell, t))
-        .child(super::sleep_timer::entry(vm.sleep, open, shell, t));
+            )
+        }))
+        .row(super::crossfade::entry(crossfade.as_ref(), shell, t))
+        .row(super::sleep_timer::entry(vm.sleep, open, shell, t));
     let network_title = if proxy.is_some() {
         "settings.network_storage"
     } else {
         "settings.storage"
     };
-    let network = rows(t)
-        .when_some(proxy, |d, proxy| {
-            d.child(super::proxy::entry(&proxy, shell, t))
-        })
-        .child(row(
-            t,
-            &t_("settings.cache_folder"),
-            div()
-                .flex()
-                .flex_1()
-                .min_w(gpui::Pixels::ZERO)
-                .items_center()
-                .justify_end()
-                .gap(m.space_3)
-                .child(
-                    muted(cache.as_ref().map_or_else(
-                        || t_("settings.cache_unavailable"),
-                        |(dir, _)| dir.display().to_string(),
-                    ))
-                    .text_size(m.text_xs)
-                    .min_w(gpui::Pixels::ZERO)
-                    .truncate(),
-                )
-                .child(muted(cache.as_ref().map_or_else(
-                    || t_("settings.cache_unavailable"),
-                    // Still being measured.
-                    |(_, bytes)| bytes.map_or_else(|| "…".into(), format_size),
-                ))),
-        ))
-        .when_some(cache, |d, (dir, _)| {
-            let open_dir = dir.clone();
-            let s5 = shell.clone();
-            d.child(
-                div()
-                    .flex()
-                    .w_full()
-                    .justify_end()
-                    .px(m.space_3)
-                    .gap(m.space_3)
-                    .py(m.space_2)
-                    .child(
-                        PillButton::new("cache-open", t_("settings.open_folder"))
-                            .compact()
-                            .style(PillStyle::Secondary)
-                            .on_click(move |_, cx| {
-                                let _ = std::fs::create_dir_all(&open_dir);
-                                cx.open_with_system(&open_dir);
-                            }),
-                    )
-                    .child(
-                        PillButton::new("cache-clear", t_("settings.clear_cache"))
-                            .compact()
-                            .style(PillStyle::Secondary)
-                            .on_click(move |_, cx| s5.update(cx, |s, cx| s.clear_cache(cx))),
-                    ),
-            )
-        });
+    let network = Card::new(t)
+        .rows(proxy.map(|proxy| super::proxy::entry(&proxy, shell, t)))
+        .row(cache_row(cache, shell, t));
 
     div()
         .flex()
@@ -586,29 +610,57 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
                 .text_color(c.text)
                 .child(t_("settings.title")),
         )
-        .child(group(t, t_("settings.account"), account))
-        .child(group(t, t_("settings.general"), general))
-        .child(group(t, t_("settings.appearance"), appearance))
-        .child(group(t, t_("settings.playback"), playback))
+        .child(group(t, t_("settings.account"), account.finish()))
+        .child(group(t, t_("settings.general"), general.finish()))
+        .child(group(t, t_("settings.appearance"), appearance.finish()))
+        .child(group(t, t_("settings.playback"), playback.finish()))
         .when_some(engine, |d, engine| {
             d.child(
-                super::engine::render(
-                    &engine,
-                    shell,
-                    t,
-                    engine_mark.strength,
-                    open,
-                    connect_naming,
-                )
-                .id("settings-engine")
-                .anchor_scroll(Some(engine_mark.anchor)),
+                super::engine::render(&engine, shell, t, engine_mark.strength, open)
+                    .id("settings-engine")
+                    .anchor_scroll(Some(engine_mark.anchor)),
             )
         })
         .children(listenbrainz.map(|l| super::listenbrainz::render(&l, shell, t)))
-        .child(group(t, t_(network_title), network))
+        .child(group(t, t_(network_title), network.finish()))
         // Stays last: "About Duckify" in the menu scrolls to the end.
         .child(super::about::render(updates.as_ref(), shell, t))
         .into_any_element()
+}
+
+/// How much is kept on the disk. The folder itself is a click away.
+fn cache_row(
+    cache: Option<(std::path::PathBuf, Option<u64>)>,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> Div {
+    let title = t_("settings.cache");
+    let Some((dir, bytes)) = cache else {
+        let value = div()
+            .text_color(t.colors.text_muted)
+            .child(t_("settings.cache_unavailable"));
+        return row(t, &title, value);
+    };
+    // Still being measured.
+    let size = bytes.map_or_else(|| "…".into(), format_size);
+    let clear = shell.clone();
+    let buttons = div()
+        .flex()
+        .gap(t.metrics.space_3)
+        .child(
+            PillButton::new("cache-open", t_("settings.open_folder"))
+                .compact()
+                .on_click(move |_, cx| {
+                    let _ = std::fs::create_dir_all(&dir);
+                    cx.open_with_system(&dir);
+                }),
+        )
+        .child(
+            PillButton::new("cache-clear", t_("settings.clear_cache"))
+                .compact()
+                .on_click(move |_, cx| clear.update(cx, |s, cx| s.clear_cache(cx))),
+        );
+    row_with_hint(t, &title, size, buttons)
 }
 
 fn format_size(bytes: u64) -> String {

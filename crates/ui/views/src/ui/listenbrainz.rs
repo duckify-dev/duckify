@@ -1,6 +1,6 @@
 //! Settings: recording what the user listens to on ListenBrainz.
 
-use super::settings::{group, row, rows};
+use super::settings::{group, row, row_with_hint, Card};
 use crate::{ListenBrainzHook, ListenBrainzStatus, ShellVm};
 use duckify_components::{PillButton, PillStyle, Spinner, Switch};
 use duckify_i18n::{t as t_, tf, tn};
@@ -13,14 +13,6 @@ const TOKEN_PAGE: &str = "https://listenbrainz.org/profile/";
 
 pub fn render(listenbrainz: &Arc<dyn ListenBrainzHook>, shell: &Entity<ShellVm>, t: &Theme) -> Div {
     let m = &t.metrics;
-    let note = |s: String| {
-        div()
-            .px(m.space_3)
-            .pb(m.space_2)
-            .text_size(m.text_small)
-            .text_color(t.colors.text_muted)
-            .child(s)
-    };
     let button = |id: &'static str, label: &str, does: fn(&dyn ListenBrainzHook)| {
         let listenbrainz = listenbrainz.clone();
         PillButton::new(id, t_(label))
@@ -32,9 +24,10 @@ pub fn render(listenbrainz: &Arc<dyn ListenBrainzHook>, shell: &Entity<ShellVm>,
             l.disconnect()
         })
     };
-    let buttons = || div().flex().gap(m.space_3);
     let connect = || {
-        buttons()
+        div()
+            .flex()
+            .gap(m.space_3)
             .child(
                 PillButton::new("listenbrainz-token-page", t_("listenbrainz.get_token"))
                     .compact()
@@ -42,18 +35,18 @@ pub fn render(listenbrainz: &Arc<dyn ListenBrainzHook>, shell: &Entity<ShellVm>,
             )
             .child(paste_token(listenbrainz, shell))
     };
+    let asks = |title: &str, hint: &str| {
+        Card::new(t).row(row_with_hint(t, &t_(title), t_(hint), connect()))
+    };
     let card = match listenbrainz.status() {
-        ListenBrainzStatus::Disconnected => rows(t)
-            .child(row(t, &t_("listenbrainz.not_connected"), connect()))
-            .child(note(t_("listenbrainz.about")))
-            .child(note(t_("listenbrainz.public"))),
-        ListenBrainzStatus::Failed => rows(t)
-            .child(row(t, &t_("listenbrainz.failed"), connect()))
-            .child(note(t_("listenbrainz.failed_hint"))),
-        ListenBrainzStatus::WrongToken => rows(t)
-            .child(row(t, &t_("listenbrainz.wrong_token"), connect()))
-            .child(note(t_("listenbrainz.wrong_token_hint"))),
-        ListenBrainzStatus::Connecting => rows(t).child(row(
+        ListenBrainzStatus::Disconnected => {
+            asks("listenbrainz.not_connected", "listenbrainz.about")
+        }
+        ListenBrainzStatus::Failed => asks("listenbrainz.failed", "listenbrainz.failed_hint"),
+        ListenBrainzStatus::WrongToken => {
+            asks("listenbrainz.wrong_token", "listenbrainz.wrong_token_hint")
+        }
+        ListenBrainzStatus::Connecting => Card::new(t).row(row(
             t,
             &t_("listenbrainz.checking"),
             div()
@@ -63,39 +56,37 @@ pub fn render(listenbrainz: &Arc<dyn ListenBrainzHook>, shell: &Entity<ShellVm>,
                 .child(Spinner::new("listenbrainz-waiting").size(m.icon_sm))
                 .child(button("listenbrainz-cancel", "auth.cancel", |l| l.cancel())),
         )),
-        ListenBrainzStatus::Expired { user } => rows(t)
-            .child(row(
+        ListenBrainzStatus::Expired { user } => Card::new(t)
+            .row(row_with_hint(
                 t,
                 &tf("listenbrainz.expired", &[("user", &user)]),
-                buttons().child(disconnect()).child(connect()),
-            ))
-            .child(note(t_("listenbrainz.expired_hint"))),
-        ListenBrainzStatus::Connected { user, unsent } => rows(t)
-            .child(row(
-                t,
-                &tf("listenbrainz.connected", &[("user", &user)]),
+                t_("listenbrainz.expired_hint"),
                 disconnect(),
             ))
-            .child(note(if unsent > 0 {
-                tn("listenbrainz.unsent", unsent as u64)
-            } else {
-                t_("listenbrainz.recording")
-            }))
-            .children(listenbrainz.records_soloist().map(|on| {
+            .row(row(t, &t_("listenbrainz.new_token"), connect())),
+        ListenBrainzStatus::Connected { user, unsent } => Card::new(t)
+            .row(row_with_hint(
+                t,
+                &tf("listenbrainz.connected", &[("user", &user)]),
+                if unsent > 0 {
+                    tn("listenbrainz.unsent", unsent as u64)
+                } else {
+                    t_("listenbrainz.recording")
+                },
+                disconnect(),
+            ))
+            .rows(listenbrainz.records_soloist().map(|on| {
                 let listenbrainz = listenbrainz.clone();
                 let switch =
                     Switch::new("listenbrainz-soloist-switch", on).on_toggle(move |on, _, cx| {
                         listenbrainz.set_records_soloist(on);
                         cx.refresh_windows();
                     });
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(row(t, &t_("listenbrainz.soloist"), switch))
-                    .child(note(t_("listenbrainz.soloist_hint")))
+                let hint = t_("listenbrainz.soloist_hint");
+                row_with_hint(t, &t_("listenbrainz.soloist"), hint, switch)
             })),
     };
-    group(t, "ListenBrainz".into(), card)
+    group(t, "ListenBrainz".into(), card.finish())
 }
 
 /// Tokens are long and copied from a page, so there is no text field for them.
