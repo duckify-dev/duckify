@@ -50,6 +50,9 @@ pub struct Metrics {
     pub radius_control: Option<Pixels>,
 
     // --- raspored ---
+    /// Between the parts of the window (sidebar, page, side panel, player bar), between the
+    /// cards of a page, and from all of them to the edges of the window.
+    pub gap: Pixels,
     pub titlebar_height: Pixels,
     /// Širina prostora za macOS semafor u sidebaru.
     pub traffic_light_inset: Pixels,
@@ -143,6 +146,7 @@ impl Metrics {
             radius_inner: px(16.),
             radius_xl: px(22.),
             radius_control: None,
+            gap: px(12.),
             titlebar_height: px(52.),
             traffic_light_inset: px(52.),
             // The rail with the window edge on its left. The space on its right is up to the page,
@@ -187,7 +191,13 @@ impl Metrics {
 
     /// Prostor koji sadržaj ostavlja ispod sebe da ga traka ne prekrije.
     pub fn bar_clearance(&self) -> Pixels {
-        self.bar_height + self.bar_margin_bottom + self.space_3
+        self.bar_height + self.bar_margin_bottom + self.gap
+    }
+
+    /// Space above the page, the sidebar and the side panel. With what the title bar leaves
+    /// under the search field it makes one gap.
+    pub fn page_top(&self) -> Pixels {
+        self.gap - (self.titlebar_height - self.search_height) / 2.
     }
 }
 
@@ -244,12 +254,15 @@ mod tests {
     }
 
     #[test]
-    fn bar_is_as_far_from_the_bottom_as_from_the_sides() {
+    fn parts_of_the_window_are_one_gap_apart() {
         for p in [Platform::MacOs, Platform::Windows, Platform::Linux] {
             let m = Metrics::for_platform(p);
-            assert_eq!(m.bar_margin_bottom, m.bar_margin_x);
-            // The space under the Settings button.
-            assert_eq!(m.bar_margin_bottom, m.space_4);
+            assert_eq!(m.bar_margin_x, m.gap);
+            assert_eq!(m.bar_margin_bottom, m.gap);
+            assert_eq!(m.bar_clearance() - m.bar_height, m.gap * 2.);
+            let under_search = (m.titlebar_height - m.search_height) / 2.;
+            assert_eq!(under_search + m.page_top(), m.gap);
+            assert!(m.page_top() > px(0.));
         }
     }
 }

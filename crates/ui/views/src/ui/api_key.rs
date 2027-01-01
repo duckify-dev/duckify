@@ -261,7 +261,9 @@ fn waiting(
 /// Above the pages while there is no key: they have little to show without one.
 pub fn banner(shell: &Entity<ShellVm>, t: &Theme) -> Div {
     let (c, m) = (t.colors, &t.metrics);
-    div().px(m.space_6).pb(m.space_3).child(
+    // The page below adds `page_top` of its own.
+    let (top, bottom) = (m.page_top(), m.gap - m.page_top());
+    div().px(m.gap).pt(top).pb(bottom).child(
         div()
             .flex()
             .items_center()

@@ -1062,16 +1062,13 @@ impl Render for Shell {
         if side.is_some_and(|f| f.moving) {
             window.request_animation_frame();
         }
-        // The bar begins and ends where the page does, or the side panel next to the page.
-        let bar_left = m.space_6;
-        let beside_panel = side.map_or(0., |f| f.width);
-        let bar_right = m.space_6 - (m.space_6 - m.bar_margin_x) * beside_panel;
-        let bar_width = window.viewport_size().width - sidebar_width - bar_left - bar_right;
+        // The bar begins where the page does, and ends with the page or the side panel next to it.
+        let bar_width = window.viewport_size().width - sidebar_width - m.bar_margin_x * 2.;
         // The first one is the menu, which stays clear of the bar.
         let covered = overlays.iter().skip(1).any(Option::is_some);
         let on_glass = self.place_glass(
-            sidebar_width + bar_left,
-            bar_right,
+            sidebar_width + m.bar_margin_x,
+            m.bar_margin_x,
             covered || !has_song,
             &t,
             window,
@@ -1250,10 +1247,7 @@ impl Render for Shell {
             .child(body)
             .child(notices::render(&notices, &app, &t))
             .when(has_song && !on_glass, |d| {
-                let surface = player_bar::Surface::Painted {
-                    left: bar_left,
-                    right: bar_right,
-                };
+                let surface = player_bar::Surface::Painted;
                 d.child(player_bar::of_shell(&self.vm, surface, bar_width, &t, cx))
             });
 

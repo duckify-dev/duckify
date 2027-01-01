@@ -24,8 +24,8 @@ fn slider_from_volume(volume: f32) -> f32 {
 /// What the bar is drawn on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Surface {
-    /// Its own background, at the bottom of the content, this far from its sides.
-    Painted { left: Pixels, right: Pixels },
+    /// Its own background, at the bottom of the content.
+    Painted,
     /// Liquid Glass of macOS, in a window that is exactly as large as the bar.
     #[cfg(target_os = "macos")]
     Glass,
@@ -33,7 +33,7 @@ pub enum Surface {
 
 impl Surface {
     fn is_glass(self) -> bool {
-        !matches!(self, Self::Painted { .. })
+        !matches!(self, Self::Painted)
     }
 }
 
@@ -644,7 +644,7 @@ fn render(
                     .size(m.bar_button)
                     .icon_size(m.bar_icon)
                     .on_click(move |window, cx| match surface {
-                        Surface::Painted { .. } => mini_player::open(&s, window, cx),
+                        Surface::Painted => mini_player::open(&s, window, cx),
                         // `window` is only that of the controls.
                         #[cfg(target_os = "macos")]
                         Surface::Glass => {
@@ -671,7 +671,7 @@ fn render(
         // Klikovi kroz traku ne idu na sadržaj ispod nje.
         .occlude()
         .map(|d| match surface {
-            Surface::Painted { left, right } => painted(d, left, right, t),
+            Surface::Painted => painted(d, t),
             #[cfg(target_os = "macos")]
             Surface::Glass => d,
         })
@@ -681,11 +681,11 @@ fn render(
 }
 
 /// Place and look of the bar without glass.
-fn painted(bar: Stateful<Div>, left: Pixels, right: Pixels, t: &Theme) -> Stateful<Div> {
+fn painted(bar: Stateful<Div>, t: &Theme) -> Stateful<Div> {
     let (c, m) = (t.colors, t.metrics.clone());
     bar.absolute()
-        .left(left)
-        .right(right)
+        .left(m.bar_margin_x)
+        .right(m.bar_margin_x)
         .bottom(m.bar_margin_bottom)
         .rounded(m.radius_xl)
         .bg(c.bar)

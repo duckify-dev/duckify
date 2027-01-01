@@ -279,7 +279,12 @@ fn failed(failure: &FailureText, shell: &Entity<ShellVm>, t: &Theme) -> Div {
 
 pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
-    let mut col = div().flex().flex_col().gap(m.space_4).p(m.space_6);
+    let mut col = div()
+        .flex()
+        .flex_col()
+        .gap(m.space_4)
+        .px(m.gap)
+        .py(m.space_6);
     if vm.loading {
         col = col.child(loading_indicator(t, "search-loading"));
     }

@@ -511,7 +511,7 @@ fn hero(
         )
         .child(about)
         .children(actions.map(|actions| actions.relative()));
-    div().px(m.space_6).pt(m.space_3).child(card)
+    div().px(m.gap).pt(m.page_top()).child(card)
 }
 
 /// The songs of an open playlist or album, or Liked Songs.
@@ -598,7 +598,7 @@ pub fn render(
                 .child(hero(&vm, &shell, &focus, &t, window, cx).w_full())
                 .child(
                     // Top of the rounded card that holds the rows.
-                    div().w_full().px(m.space_6).pt(m.space_4).child(
+                    div().w_full().px(m.gap).pt(m.gap).child(
                         div()
                             .w_full()
                             .px(m.space_4)
@@ -645,7 +645,7 @@ pub fn render(
         };
         div()
             .w_full()
-            .px(m.space_6)
+            .px(m.gap)
             .child(
                 div()
                     .w_full()

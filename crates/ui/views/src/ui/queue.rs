@@ -391,11 +391,11 @@ pub fn render(
         .flex_none()
         .w(m.queue_width)
         .h_full()
-        .gap(m.space_4)
-        .pr(m.space_4)
-        .pt(m.space_3)
+        .gap(m.gap)
+        .pr(m.gap)
+        .pt(m.page_top())
         .pb(if under_bar && shows_list {
-            m.space_4
+            m.gap
         } else {
             m.bar_clearance()
         })

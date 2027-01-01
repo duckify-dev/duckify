@@ -283,9 +283,9 @@ pub fn render(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> im
     div()
         .flex()
         .flex_col()
-        .gap(m.space_6)
-        .px(m.space_6)
-        .pt(m.space_3)
+        .gap(m.gap)
+        .px(m.gap)
+        .pt(m.page_top())
         .child(header(vm, shell, t, cx))
         .when(songs, |d| {
             let body = part(vm.songs, "artist-songs-loading", t, || {
