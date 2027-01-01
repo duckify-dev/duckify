@@ -161,6 +161,23 @@ fn default_sink(client: &Client) -> Option<Sink> {
     all.into_iter().find(|s| s.info.name == default)
 }
 
+/// PipeWire's name of the output with this name (as in [`crate::list_devices`]), for a
+/// program that opens it by itself; `None` while there is no such output.
+pub fn endpoint_id(name: &str) -> Result<Option<String>, OutputError> {
+    let client = client().ok_or(OutputError::NoDevice)?;
+    let all = sinks(&client)?;
+    let found = all.into_iter().find(|s| s.shown == name);
+    Ok(found.map(|s| s.info.name.to_string_lossy().into_owned()))
+}
+
+/// Whether the sound server is PipeWire, which a program can ask for an output by name.
+pub fn has_pipewire() -> bool {
+    let about = client().and_then(|c| ask(c.server_info()).ok());
+    about
+        .and_then(|about| about.server_name)
+        .is_some_and(|name| name.to_string_lossy().contains("PipeWire"))
+}
+
 /// The sound server, or ALSA where there is none.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LinuxBackend;

@@ -1,4 +1,4 @@
-//! Output choice for a player that opens the output by itself (Soloist on Windows).
+//! Output choice for a player that opens the output by itself (Soloist on Windows and Linux).
 //!
 //! No audio passes through Duckify there, so there is no stream to switch: the choice
 //! is only remembered, and the player asks for it.

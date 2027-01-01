@@ -1,29 +1,43 @@
-//! Keeps the window from staying black on computers without a graphics card.
+//! Keeps Duckify away from Vulkan drivers that leave its window black or end the program.
 
 use std::path::Path;
 
 /// Where Vulkan looks for its drivers, in its newer and older versions.
 const DRIVER_LISTS: [&str; 2] = ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"];
+/// Drivers that Vulkan leaves out, by the names of their files.
+const DISABLED: &str = "VK_LOADER_DRIVERS_DISABLE";
 
-/// Without a graphics card, in a virtual machine for example, both Vulkan and OpenGL draw
-/// in software, and GPUI takes Vulkan. In older Mesa (Ubuntu 22.04, Debian 12) that one
-/// sends X11 pictures of the wrong depth for GPUI's windows, and nothing is shown. OpenGL
-/// works there, so Vulkan is told that it has no drivers.
+/// GPUI takes Vulkan where there is any, and OpenGL otherwise. What the user has set
+/// themselves stays.
 ///
 /// Only at the very start, while there is one thread.
-pub(crate) fn avoid_software_vulkan() {
-    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
-    if set("WAYLAND_DISPLAY") || DRIVER_LISTS.iter().any(|n| set(n)) || has_card(Path::new("/dev"))
-    {
+pub(crate) fn avoid_broken_vulkan() {
+    let set = |name: &str| std::env::var_os(name).is_some();
+    if DRIVER_LISTS.iter().any(|n| set(n)) {
         return;
     }
-    for name in DRIVER_LISTS {
-        // SAFETY: no other thread runs yet, so nothing reads the environment meanwhile.
-        #[allow(unsafe_code)]
-        unsafe {
-            std::env::set_var(name, "/nonexistent");
+    // Mesa's driver for virtual machines (Venus) ends the whole program when the graphics
+    // of the host stop answering, as they do in UTM. OpenGL has its own driver there.
+    if !set(DISABLED) {
+        set_var(DISABLED, "*virtio*");
+    }
+    // Without a graphics card both Vulkan and OpenGL draw in software. In older Mesa
+    // (Ubuntu 22.04, Debian 12) that Vulkan sends X11 pictures of the wrong depth for
+    // GPUI's windows, and nothing is shown.
+    let x11 = std::env::var_os("WAYLAND_DISPLAY")
+        .unwrap_or_default()
+        .is_empty();
+    if x11 && !has_card(Path::new("/dev")) {
+        for name in DRIVER_LISTS {
+            set_var(name, "/nonexistent");
         }
     }
+}
+
+#[allow(unsafe_code)]
+fn set_var(name: &str, value: &str) {
+    // SAFETY: no other thread runs yet, so nothing reads the environment meanwhile.
+    unsafe { std::env::set_var(name, value) };
 }
 
 fn has_card(dev: &Path) -> bool {
