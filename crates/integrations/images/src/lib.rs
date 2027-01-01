@@ -9,13 +9,18 @@
 //! is still over [`MAX_BYTES`] the least recently used go first. A file counts as
 //! used when it is shown (its mtime is refreshed once per session).
 //!
+//! A file that is not a picture (empty after a power cut, for example) counts as
+//! missing: it is downloaded again and replaced.
+//!
 //! NE radi: ne menja veličinu slika (Spotify već nudi 64/300/640 px, bira se
 //! najmanja dovoljna).
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
+use tokio::io::AsyncWriteExt;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, Semaphore};
 
@@ -28,6 +33,8 @@ pub const MAX_BYTES: u64 = 400 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// Omot koji nije preuzet (npr. bez mreže) traži se ponovo tek posle ovoliko.
 const RETRY_AFTER: Duration = Duration::from_secs(60);
+/// Enough bytes to recognize any picture format.
+const SIGNATURE: u64 = 32;
 
 pub struct CoverStore {
     dir: PathBuf,
@@ -86,7 +93,7 @@ impl CoverStore {
             _ => {}
         }
         let path = self.dir.join(file_name(url)?);
-        if path.is_file() {
+        if is_picture(&path) {
             self.known
                 .lock()
                 .ok()?
@@ -153,18 +160,39 @@ impl CoverStore {
             .bytes()
             .await
             .map_err(|e| e.to_string())?;
+        if image::guess_format(&bytes).is_err() {
+            return Err(format!("not a picture ({} bytes)", bytes.len()));
+        }
         tokio::fs::create_dir_all(&self.dir)
             .await
             .map_err(|e| e.to_string())?;
         // Prvo privremeni fajl, pa preimenovanje: UI nikad ne vidi pola slike.
         let tmp = path.with_extension("part");
-        tokio::fs::write(&tmp, &bytes)
+        write_synced(&tmp, &bytes)
             .await
             .map_err(|e| e.to_string())?;
         tokio::fs::rename(&tmp, path)
             .await
             .map_err(|e| e.to_string())
     }
+}
+
+/// Returns once the bytes are on the disk itself. Without that, a power cut soon after
+/// the rename can leave an empty file under the final name.
+async fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = tokio::fs::File::create(path).await?;
+    file.write_all(bytes).await?;
+    file.sync_all().await
+}
+
+/// Whether the file starts like a picture. Reads only the first bytes, because it is
+/// called while drawing.
+fn is_picture(path: &Path) -> bool {
+    let mut start = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(SIGNATURE).read_to_end(&mut start))
+        .is_ok()
+        && image::guess_format(&start).is_ok()
 }
 
 fn touch(path: &Path) {
@@ -237,6 +265,15 @@ fn fnv1a(text: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+
+    /// The start of a JPEG file.
+    const JPEG: &[u8] = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01";
+
+    /// Keeps the requests to the test's own server off the proxy of the system.
+    fn no_proxy() -> reqwest::Proxy {
+        reqwest::Proxy::custom(|_| None::<reqwest::Url>)
+    }
 
     #[test]
     fn file_name_from_spotify_url() {
@@ -272,10 +309,60 @@ mod tests {
     #[tokio::test]
     async fn cached_file_is_returned_without_download() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("abc123.jpg"), b"x").unwrap();
+        std::fs::write(dir.path().join("abc123.jpg"), JPEG).unwrap();
         let (store, _rx) = CoverStore::new(dir.path(), Handle::current(), None);
         let p = store.local("https://i.scdn.co/image/abc123");
         assert_eq!(p, Some(dir.path().join("abc123.jpg")));
+    }
+
+    /// Serves `body` to every request and returns the address of a cover there.
+    fn serve(body: &'static [u8]) -> String {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(&[head.as_bytes(), body].concat());
+            }
+        });
+        format!("http://{address}/image/abc123")
+    }
+
+    #[tokio::test]
+    async fn damaged_file_is_downloaded_again() {
+        for damaged in [&b""[..], &[0; 5000], b"<html></html>"] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("abc123.jpg");
+            std::fs::write(&file, damaged).unwrap();
+            let (store, mut ready) =
+                CoverStore::new(dir.path(), Handle::current(), Some(no_proxy()));
+            let url = serve(JPEG);
+            assert_eq!(store.local(&url), None);
+            let arrived = tokio::time::timeout(Duration::from_secs(10), ready.recv()).await;
+            assert_eq!(arrived, Ok(Some(())));
+            assert_eq!(store.local(&url), Some(file.clone()));
+            assert_eq!(std::fs::read(&file).unwrap(), JPEG);
+        }
+    }
+
+    #[tokio::test]
+    async fn answer_that_is_not_a_picture_is_not_kept() {
+        for answer in [&b""[..], b"<html></html>"] {
+            let dir = tempfile::tempdir().unwrap();
+            let (store, _ready) = CoverStore::new(dir.path(), Handle::current(), Some(no_proxy()));
+            let url = serve(answer);
+            assert_eq!(store.local(&url), None);
+            while store.started.lock().unwrap().get(&url) == Some(&None) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(store.local(&url), None);
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
     }
 
     #[tokio::test]
