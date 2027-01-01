@@ -1576,7 +1576,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "duckify"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "anyhow",
  "duckify-app",
@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-app"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "chrono",
  "duckify-domain",
@@ -1627,7 +1627,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-audio-out"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "coreaudio-rs",
  "cpal",
@@ -1642,7 +1642,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-autostart"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "directories",
  "objc2 0.6.5",
@@ -1654,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-components"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "anyhow",
  "duckify-theme",
@@ -1664,7 +1664,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-domain"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1672,14 +1672,14 @@ dependencies = [
 
 [[package]]
 name = "duckify-i18n"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "toml 0.8.23",
 ]
 
 [[package]]
 name = "duckify-images"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "image",
  "reqwest 0.13.5",
@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-librespot"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "duckify-domain",
  "duckify-i18n",
@@ -1716,7 +1716,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-listenbrainz"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "duckify-domain",
  "reqwest 0.13.5",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-lyrics"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "reqwest 0.13.5",
  "serde",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-media-keys"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "duckify-domain",
  "souvlaki",
@@ -1752,7 +1752,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-mixer"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "duckify-domain",
  "thiserror 2.0.21",
@@ -1760,7 +1760,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-net"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "base64 0.22.1",
  "http",
@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-player"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "duckify-domain",
  "duckify-mixer",
@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-share"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
@@ -1798,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-soloist"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "duckify-domain",
  "flate2",
@@ -1825,7 +1825,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-storage"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "directories",
  "duckify-domain",
@@ -1842,14 +1842,14 @@ dependencies = [
 
 [[package]]
 name = "duckify-theme"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "gpui",
 ]
 
 [[package]]
 name = "duckify-update"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "aws-lc-rs",
  "reqwest 0.13.5",
@@ -1866,7 +1866,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-views"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "chrono",
  "duckify-app",
@@ -1892,7 +1892,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-webapi"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "base64 0.22.1",
  "duckify-domain",
