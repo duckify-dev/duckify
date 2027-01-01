@@ -212,6 +212,46 @@ impl ShellVm {
         self.setup.dialog().map(SetupDialogVm::from)
     }
 
+    /// Field for the name in Spotify Connect, while it is being changed.
+    pub fn connect_naming(&self) -> Option<&Entity<TextField>> {
+        self.connect_naming.as_ref().map(|(field, _)| field)
+    }
+
+    pub fn start_connect_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(engine) = Self::engine_hook(cx) else {
+            return;
+        };
+        let field = cx.new(|cx| {
+            TextField::new(cx, engine.default_connect_name())
+                .without_icon()
+                .with_text(engine.connect_name())
+        });
+        let sub = cx.subscribe(&field, |vm, _, e: &TextFieldEvent, cx| {
+            if matches!(e, TextFieldEvent::Submitted(_)) {
+                vm.finish_connect_name(cx);
+            }
+        });
+        field.read(cx).focus_handle(cx).focus(window, cx);
+        self.connect_naming = Some((field, sub));
+        cx.notify();
+    }
+
+    pub fn cancel_connect_name(&mut self, cx: &mut Context<Self>) {
+        self.connect_naming = None;
+        cx.notify();
+    }
+
+    /// An empty field brings back the name of the computer.
+    pub fn finish_connect_name(&mut self, cx: &mut Context<Self>) {
+        let Some((field, _)) = self.connect_naming.take() else {
+            return;
+        };
+        if let Some(engine) = Self::engine_hook(cx) {
+            engine.set_connect_name(field.read(cx).text());
+        }
+        cx.notify();
+    }
+
     /// Restarts for another player; first says so if Soloist is still to be set up.
     pub fn restart_for_engine(&mut self, cx: &mut Context<Self>) {
         if Self::engine_hook(cx).is_some_and(|e| e.selected() && !e.key_saved()) {

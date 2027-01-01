@@ -173,6 +173,12 @@ pub trait EngineHook: Send + Sync {
     fn normalization(&self) -> duckify_domain::Normalization;
     /// Saves it; a Soloist that runs takes it over at once.
     fn set_normalization(&self, normalization: duckify_domain::Normalization);
+    /// Name of this computer in Spotify Connect when Soloist plays.
+    fn connect_name(&self) -> String;
+    /// The name used until the user chooses one.
+    fn default_connect_name(&self) -> String;
+    /// Saves it, an empty one as the default; a Soloist that runs takes it over at once.
+    fn set_connect_name(&self, name: &str);
     /// State of Soloist in this run; `None` = this run uses the built-in player.
     fn status(&self) -> Option<EngineStatus>;
     /// Whether the equalizer and the output picker work with Soloist here.

@@ -95,6 +95,7 @@ fn start_soloist(
         return Ok(None);
     };
     let config = duckify_soloist::SoloistConfig {
+        name: duckify_soloist::device_name(cfg.audio.connect_name.as_deref()),
         dir: soloist_dir(paths),
         cache_dir: soloist_cache(paths),
         proxy: proxy.for_requests()?,
@@ -324,8 +325,9 @@ pub fn build(
         }
     }
     if let Some(s) = soloist {
-        builder =
-            builder.remote_player(Box::new(s.player), s.capture, duckify_soloist::DEVICE_NAME);
+        let control = s.control;
+        let name = Arc::new(move || control.name());
+        builder = builder.remote_player(Box::new(s.player), s.capture, name);
     }
     let app = builder.build()?;
     Ok((app, outputs, engine))

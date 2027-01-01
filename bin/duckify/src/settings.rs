@@ -112,6 +112,8 @@ pub struct Engine {
     /// A new user has not picked the player yet.
     undecided: AtomicBool,
     normalization: Mutex<Normalization>,
+    /// Chosen by the user; `None` = named after the computer.
+    connect_name: Mutex<Option<String>>,
     /// Only when this run plays through Soloist.
     soloist: Option<duckify_soloist::SoloistControl>,
     captures: bool,
@@ -123,6 +125,7 @@ impl Engine {
             selected: Mutex::new(cfg.backend),
             undecided: AtomicBool::new(cfg.ask_player),
             normalization: Mutex::new(cfg.audio.normalization),
+            connect_name: Mutex::new(cfg.audio.connect_name.clone()),
             captures: soloist.map_or_else(duckify_soloist::can_capture, |s| s.capture.is_some()),
             soloist: soloist.map(|s| s.control.clone()),
         }
@@ -173,14 +176,34 @@ impl duckify_views::EngineHook for Engine {
         save("normalization", |c| c.audio.normalization = normalization);
     }
 
+    fn connect_name(&self) -> String {
+        let chosen = self.connect_name.lock().unwrap_or_else(|p| p.into_inner());
+        duckify_soloist::device_name(chosen.as_deref())
+    }
+
+    fn default_connect_name(&self) -> String {
+        duckify_soloist::device_name(None)
+    }
+
+    fn set_connect_name(&self, name: &str) {
+        let name = duckify_soloist::device_name(Some(name));
+        let chosen = Some(name.clone()).filter(|n| *n != self.default_connect_name());
+        *self.connect_name.lock().unwrap_or_else(|p| p.into_inner()) = chosen.clone();
+        if let Some(s) = &self.soloist {
+            s.set_name(name);
+        }
+        save("device name", |c| c.audio.connect_name = chosen);
+    }
+
     fn status(&self) -> Option<duckify_views::EngineStatus> {
         use duckify_soloist::Status as S;
         use duckify_views::EngineStatus as E;
-        Some(match self.soloist.as_ref()?.status() {
+        let soloist = self.soloist.as_ref()?;
+        Some(match soloist.status() {
             S::NeedsKey => E::NeedsKey,
             S::Downloading => E::Downloading,
             S::Starting => E::Starting,
-            S::Pairing => E::Pairing(duckify_soloist::DEVICE_NAME.into()),
+            S::Pairing => E::Pairing(soloist.name()),
             S::Ready => E::Ready,
             S::Failed(e) => E::Failed(e),
         })

@@ -115,6 +115,8 @@ pub struct ShellVm {
     eq_transition_id: u64,
     /// An equalizer profile is being named.
     eq_naming: Option<EqNaming>,
+    /// The name in Spotify Connect is being changed in Settings.
+    connect_naming: Option<(Entity<TextField>, Subscription)>,
     cache_bytes: Option<u64>,
     /// The cache is being deleted right now.
     clearing_cache: bool,
@@ -450,6 +452,7 @@ impl ShellVm {
             eq_save: None,
             eq_transition_id: 0,
             eq_naming: None,
+            connect_naming: None,
             cache_bytes: None,
             clearing_cache: false,
             volume_hover: false,
@@ -783,6 +786,7 @@ impl ShellVm {
         // Lyrics that fill the window would hide the new screen.
         self.lyrics_full = false;
         self.eq_naming = None;
+        self.connect_naming = None;
         self.duplicates = None;
         self.playlist_edit = None;
         self.selection.forget();

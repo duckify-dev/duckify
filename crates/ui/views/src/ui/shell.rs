@@ -232,7 +232,7 @@ pub struct Shell {
     /// Name field of the folder being renamed in the sidebar.
     rename_field: Option<(u64, Entity<TextField>)>,
     _rename_sub: Option<Subscription>,
-    /// Focus of the open name field of an equalizer profile or a playlist.
+    /// Focus of the open name field of an equalizer profile, a playlist or this device.
     name_field: Option<FocusHandle>,
     /// The proxy screen, while it is open.
     proxy_form: Option<Entity<super::proxy::ProxyForm>>,
@@ -867,6 +867,7 @@ impl Shell {
                 crossfade: crate::hook(cx, |h| h.crossfade.clone()),
                 engine: crate::hook(cx, |h| h.engine.clone()),
                 engine_mark,
+                connect_naming: vm.connect_naming().cloned(),
                 proxy: crate::hook(cx, |h| h.proxy.clone()),
                 updates: crate::hook(cx, |h| h.updates.clone()),
                 autostart: crate::hook(cx, |h| h.autostart.clone()),
@@ -915,6 +916,10 @@ impl Render for Shell {
         }
         let name_field = self.vm.read(cx).eq_naming();
         let name_field = name_field.map(|n| n.field.read(cx).focus_handle(cx));
+        let name_field = name_field.or_else(|| {
+            let field = self.vm.read(cx).connect_naming()?;
+            Some(field.read(cx).focus_handle(cx))
+        });
         let name_field = name_field.or_else(|| {
             let edit = self.vm.read(cx).playlist_edit_dialog(cx)?;
             let fields = [edit.description, edit.name].map(|f| f.read(cx).focus_handle(cx));

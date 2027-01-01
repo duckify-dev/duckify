@@ -1801,6 +1801,7 @@ version = "0.15.0"
 dependencies = [
  "duckify-domain",
  "flate2",
+ "gethostname",
  "libc",
  "objc2 0.6.5",
  "objc2-core-audio",

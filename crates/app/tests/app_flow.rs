@@ -544,7 +544,7 @@ async fn remote_player_gets_the_tracks_and_is_listed_as_this_device() {
         Arc::new(FakeAuth::default()),
     )
     // The fake account's only device has this name.
-    .remote_player(Box::new(IdleRemote(tx)), None, "Phone")
+    .remote_player(Box::new(IdleRemote(tx)), None, Arc::new(|| "Phone".into()))
     .build()
     .unwrap();
     let h = app.handle();
@@ -598,7 +598,7 @@ async fn logout_stops_the_remote_player_and_clears_the_queue() {
         catalog(),
         Arc::new(FakeAuth::default()),
     )
-    .remote_player(Box::new(remote), None, "Duckify")
+    .remote_player(Box::new(remote), None, Arc::new(|| "Duckify".into()))
     .build()
     .unwrap();
     let h = app.handle();
@@ -800,7 +800,7 @@ async fn smart_shuffle_falls_back_to_the_players_own_suggestions() {
         catalog(),
         Arc::new(FakeAuth::default()),
     )
-    .remote_player(Box::new(remote), None, "Phone")
+    .remote_player(Box::new(remote), None, Arc::new(|| "Phone".into()))
     .recommendations(Arc::new(source))
     .build()
     .unwrap();
@@ -1088,7 +1088,11 @@ async fn playback_on_the_phone_is_shown_and_controlled() {
         catalog.clone(),
         Arc::new(FakeAuth::default()),
     )
-    .remote_player(Box::new(ToldRemote(events)), None, "Duckify")
+    .remote_player(
+        Box::new(ToldRemote(events)),
+        None,
+        Arc::new(|| "Duckify".into()),
+    )
     .build()
     .unwrap();
     let h = app.handle();
@@ -1138,7 +1142,11 @@ async fn queue_goes_along_to_another_device() {
         catalog.clone(),
         Arc::new(FakeAuth::default()),
     )
-    .remote_player(Box::new(ToldRemote(events)), None, "Duckify")
+    .remote_player(
+        Box::new(ToldRemote(events)),
+        None,
+        Arc::new(|| "Duckify".into()),
+    )
     .build()
     .unwrap();
     let h = app.handle();
@@ -1168,7 +1176,11 @@ async fn saved_queue_goes_to_another_device_and_back() {
         Arc::new(FakeAuth::default()),
     )
     .store(store)
-    .remote_player(Box::new(ToldRemote(events)), None, "Duckify")
+    .remote_player(
+        Box::new(ToldRemote(events)),
+        None,
+        Arc::new(|| "Duckify".into()),
+    )
     .build()
     .unwrap();
     let h = app.handle();
@@ -1210,7 +1222,11 @@ async fn saved_queue_plays_on_the_phone_after_a_restart() {
         Arc::new(FakeAuth::default()),
     )
     .store(store)
-    .remote_player(Box::new(ToldRemote(events)), None, "Duckify")
+    .remote_player(
+        Box::new(ToldRemote(events)),
+        None,
+        Arc::new(|| "Duckify".into()),
+    )
     .build()
     .unwrap();
     let h = app.handle();
@@ -1728,7 +1744,11 @@ async fn playing_elsewhere(
         catalog,
         Arc::new(FakeAuth::default()),
     )
-    .remote_player(Box::new(ToldRemote(events)), None, "Duckify")
+    .remote_player(
+        Box::new(ToldRemote(events)),
+        None,
+        Arc::new(|| "Duckify".into()),
+    )
     .build()
     .unwrap();
     let h = app.handle();

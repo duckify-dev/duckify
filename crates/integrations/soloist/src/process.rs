@@ -19,6 +19,7 @@ impl Process {
     /// to the thread that started it).
     pub(crate) fn start(
         program: &Path,
+        name: &str,
         data: &Path,
         cache: &Path,
         output: Option<&str>,
@@ -26,7 +27,7 @@ impl Process {
     ) -> io::Result<Self> {
         let mut command = Command::new(program);
         command
-            .args(["--device-name", crate::DEVICE_NAME])
+            .args(["--device-name", name])
             .args(["--ws", "127.0.0.1:0", "--cache-size", "512"])
             .arg("--data-dir")
             .arg(data)

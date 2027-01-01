@@ -10,6 +10,7 @@
 //! buffer_ms = 200
 //! normalization = "off"               # off | quiet | normal | loud (Soloist only)
 //! # device = "MacBook Air Speakers"   # bez ovoga: podrazumevani uređaj sistema
+//! # connect_name = "Living room"      # in Spotify Connect; absent = named after the computer
 //! # eq_profile = "Car"                # the user's equalizer profile picked last
 //!
 //! [[audio.eq_profiles]]               # one for each profile the user saved
@@ -120,6 +121,10 @@ pub struct AudioConfig {
     /// changed (see [`update_bass_boost`]).
     #[serde(deserialize_with = "readable_profiles")]
     pub eq_profiles: Vec<EqProfile>,
+    /// Name of this player in Spotify Connect (Soloist only); `None` = the default one,
+    /// with the name of the computer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connect_name: Option<String>,
     /// Only Soloist can do it; the built-in player never normalizes.
     pub normalization: Normalization,
 }
@@ -191,6 +196,7 @@ impl Default for AudioConfig {
         Self {
             buffer_ms: 200,
             device: None,
+            connect_name: None,
             eq_enabled: false,
             eq_gains: Vec::new(),
             eq_profile: None,
@@ -732,6 +738,7 @@ mod tests {
             audio: AudioConfig {
                 buffer_ms: 350,
                 device: Some("Zvučnici".into()),
+                connect_name: Some("Dnevna soba".into()),
                 eq_enabled: true,
                 eq_gains: vec![3.0, 0.0, -1.5],
                 eq_profile: Some("Kola".into()),

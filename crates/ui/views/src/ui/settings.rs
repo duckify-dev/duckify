@@ -370,6 +370,8 @@ pub struct Parts {
     pub crossfade: Option<Arc<dyn crate::CrossfadeHook>>,
     pub engine: Option<Arc<dyn crate::EngineHook>>,
     pub engine_mark: super::soloist_setup::Mark,
+    /// Field for the name in Spotify Connect, while it is being changed.
+    pub connect_naming: Option<Entity<duckify_components::TextField>>,
     pub proxy: Option<Arc<dyn crate::ProxyHook>>,
     pub updates: Option<Arc<dyn crate::UpdateHook>>,
     pub autostart: Option<Arc<dyn crate::AutostartHook>>,
@@ -430,6 +432,7 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
         crossfade,
         engine,
         engine_mark,
+        connect_naming,
         proxy,
         updates,
         autostart,
@@ -589,9 +592,16 @@ pub fn render(vm: &SettingsVm, parts: Parts, shell: &Entity<ShellVm>, t: &Theme)
         .child(group(t, t_("settings.playback"), playback))
         .when_some(engine, |d, engine| {
             d.child(
-                super::engine::render(&engine, shell, t, engine_mark.strength, open)
-                    .id("settings-engine")
-                    .anchor_scroll(Some(engine_mark.anchor)),
+                super::engine::render(
+                    &engine,
+                    shell,
+                    t,
+                    engine_mark.strength,
+                    open,
+                    connect_naming,
+                )
+                .id("settings-engine")
+                .anchor_scroll(Some(engine_mark.anchor)),
             )
         })
         .children(listenbrainz.map(|l| super::listenbrainz::render(&l, shell, t)))

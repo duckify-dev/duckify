@@ -17,7 +17,7 @@ pub mod handle;
 pub mod services;
 pub mod store;
 
-pub use app::{App, AppBuilder, Catalog};
+pub use app::{App, AppBuilder, Catalog, DeviceName};
 pub use bus::EventBus;
 pub use error::AppError;
 pub use handle::{AddAnswer, AppHandle};
