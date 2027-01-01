@@ -165,6 +165,8 @@ pub fn mixes() -> FakePersonalPlaylists {
             .map(|(i, name)| {
                 let mut p = fake_playlist(&format!("demo-mix{i}"), name);
                 p.description = Some("Duck, Goose and more".into());
+                // As with the real ones.
+                p.public = None;
                 p
             })
             .collect(),

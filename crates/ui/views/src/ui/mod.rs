@@ -85,6 +85,13 @@ pub(crate) fn load_failed(t: &Theme) -> Div {
         .child(duckify_i18n::t("common.load_failed"))
 }
 
+/// Marks a private playlist.
+pub(crate) fn lock(t: &Theme) -> duckify_components::Icon {
+    duckify_components::Icon::new(duckify_components::IconName::Lock)
+        .size(t.metrics.text_xs)
+        .color(t.colors.text_muted)
+}
+
 /// Centrirana poruka (prazno stanje, greška, učitavanje).
 pub(crate) fn message(t: &Theme, text: impl Into<SharedString>) -> Div {
     div()

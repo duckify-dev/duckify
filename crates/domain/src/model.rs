@@ -222,7 +222,20 @@ pub struct Playlist {
     pub snapshot_id: Option<String>,
 }
 
+/// The owner of the playlists that Spotify makes.
+const SPOTIFY: &str = "spotify";
+
 impl Playlist {
+    pub fn by_spotify(&self) -> bool {
+        self.owner.id.as_str() == SPOTIFY
+    }
+
+    /// Only its owner and the people they invited can open it. Spotify's own mixes do not
+    /// count: nobody chose that for them.
+    pub fn is_private(&self) -> bool {
+        self.public == Some(false) && !self.by_spotify()
+    }
+
     pub fn change(&mut self, details: &PlaylistDetails) {
         if let Some(name) = &details.name {
             self.name.clone_from(name);
@@ -403,6 +416,18 @@ impl Default for SearchResults {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_playlist_known_to_be_private_is_private() {
+        let mut p = crate::testing::fake_playlist("p", "P");
+        for (public, private) in [(Some(false), true), (Some(true), false), (None, false)] {
+            p.public = public;
+            assert_eq!(p.is_private(), private);
+        }
+        p.public = Some(false);
+        p.owner.id = UserId::new("spotify");
+        assert!(!p.is_private());
+    }
 
     #[test]
     fn same_song_on_another_release() {
