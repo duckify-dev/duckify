@@ -94,6 +94,8 @@ pub struct ShellVm {
     /// Scroll of the playlists pinned to the sidebar.
     pins_scroll: gpui::ScrollHandle,
     pin_drag: Option<PinDrag>,
+    /// The pointer is over the Settings button, and the glass player bar shows its name.
+    settings_hovered: bool,
     /// Part of the library on screen, and how many of its cards are shown.
     library_tab: LibraryTab,
     library_shown: usize,
@@ -444,6 +446,7 @@ impl ShellVm {
             layout_path,
             pins_scroll: gpui::ScrollHandle::new(),
             pin_drag: None,
+            settings_hovered: false,
             library_tab: LibraryTab::default(),
             library_shown: LIBRARY_STEP,
             playlist_drag: None,

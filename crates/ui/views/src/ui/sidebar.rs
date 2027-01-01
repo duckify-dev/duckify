@@ -41,14 +41,10 @@ fn icon(s: NavSection, selected: bool) -> IconName {
     }
 }
 
-/// The name of the rail button it is in, to the right of it while the pointer is over the
-/// button. Drawn later than the rest, so a scrolled list does not cut it off. By then a
-/// `group_hover` would not find its group any more, so the hover is looked up here.
-/// The button needs a hover style, or nothing is drawn again when the pointer comes.
-fn tooltip(label: String, t: &Theme) -> impl IntoElement {
+/// The label with the name of a rail button.
+fn name_label(name: String, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
-    let left = BUTTON + m.space_3;
-    let name = div()
+    div()
         .h(TOOLTIP)
         .max_w(TOOLTIP_MAX_WIDTH)
         .px(m.space_4)
@@ -61,12 +57,34 @@ fn tooltip(label: String, t: &Theme) -> impl IntoElement {
         .text_size(m.text_small)
         .text_color(c.text)
         .whitespace_nowrap()
-        .child(div().min_w(Pixels::ZERO).truncate().child(label))
-        .into_any_element();
+        .child(div().min_w(Pixels::ZERO).truncate().child(name))
+}
+
+/// The name of the Settings button, for the window with the controls of the glass player
+/// bar. The bar begins right next to the button and lies over the main window, where the
+/// name would be drawn under it. It is as high as the button here too.
+#[cfg(target_os = "macos")]
+pub(super) fn settings_name_on_glass(t: &Theme) -> impl IntoElement {
+    let m = &t.metrics;
+    name_label(NavSection::Settings.label(), t)
+        .absolute()
+        .left(m.space_2)
+        .bottom(m.space_4 - m.bar_margin_bottom + m.space_2 + (BUTTON - TOOLTIP) / 2.)
+}
+
+/// The name of the rail button it is in, to the right of it while the pointer is over the
+/// button. Drawn later than the rest, so a scrolled list does not cut it off. By then a
+/// `group_hover` would not find its group any more, so the hover is looked up here.
+/// The button needs a hover style, or nothing is drawn again when the pointer comes.
+/// `below`: height at the bottom of the window that the name stays out of.
+fn tooltip(label: String, below: Pixels, t: &Theme) -> impl IntoElement {
+    let left = BUTTON + t.metrics.space_3;
+    let name = name_label(label, t).into_any_element();
     canvas(
         move |button, window, cx| {
             let hitbox = window.insert_hitbox(button, HitboxBehavior::Normal);
-            let at = button.origin + point(left, (button.size.height - TOOLTIP) / 2.);
+            let mut at = button.origin + point(left, (button.size.height - TOOLTIP) / 2.);
+            at.y = at.y.min(window.viewport_size().height - below - TOOLTIP);
             let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
             let mut name = name;
             let mut shown = canvas(
@@ -94,11 +112,12 @@ fn tooltip(label: String, t: &Theme) -> impl IntoElement {
 fn rail_button(
     section: NavSection,
     selected: bool,
+    on_glass: bool,
     shell: &Entity<ShellVm>,
     t: &Theme,
 ) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
-    let shell = shell.clone();
+    let (shell, hovered) = (shell.clone(), shell.clone());
     let hover = if selected { c.accent } else { c.card_hover };
     div()
         .id(SharedString::from(format!("rail-btn-{section:?}")))
@@ -117,7 +136,16 @@ fn rail_button(
                 .size(ICON)
                 .color(if selected { c.on_accent } else { c.text_muted }),
         )
-        .child(tooltip(section.label(), t))
+        .map(|d| {
+            // Next to the glass bar, which shows the name itself.
+            if on_glass && section == NavSection::Settings {
+                d.on_hover(move |over, _, cx| {
+                    hovered.update(cx, |s, cx| s.hover_settings(*over, cx))
+                })
+            } else {
+                d.child(tooltip(section.label(), Pixels::ZERO, t))
+            }
+        })
         .on_click(move |_, _, cx| shell.update(cx, |s, cx| s.navigate(section.route(), cx)))
         .into_any_element()
 }
@@ -176,8 +204,14 @@ fn on_pin_drag(count: usize, step: Pixels, shell: &Entity<ShellVm>) -> impl Into
 }
 
 /// The cover of a pinned playlist. A click opens it, and it can be dragged to another
-/// place. `quiet`: its name does not show.
-fn pin(p: &PlaylistEntry, quiet: bool, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
+/// place. `quiet`: its name does not show. `below`: see [`tooltip`].
+fn pin(
+    p: &PlaylistEntry,
+    quiet: bool,
+    below: Pixels,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let (open, menu) = (shell.clone(), shell.clone());
     let hover = if p.selected { c.accent } else { c.text_muted };
@@ -200,7 +234,7 @@ fn pin(p: &PlaylistEntry, quiet: bool, shell: &Entity<ShellVm>, t: &Theme) -> An
                 .url(p.cover_url.clone())
                 .radius(m.radius_lg - PIN_RING),
         )
-        .when(!quiet, |d| d.child(tooltip(p.name.clone(), t)))
+        .when(!quiet, |d| d.child(tooltip(p.name.clone(), below, t)))
         .on_click(move |_, _, cx| {
             open.update(cx, |s, cx| s.navigate(Route::Playlist(id.clone()), cx))
         })
@@ -223,9 +257,14 @@ fn pin(p: &PlaylistEntry, quiet: bool, shell: &Entity<ShellVm>, t: &Theme) -> An
 
 /// The pinned playlists under a button that folds them away. As tall as they need, or as
 /// there is room for; then they scroll.
-fn pins(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
+fn pins(vm: &SidebarVm, on_glass: bool, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let fold = shell.clone();
+    let below = if on_glass {
+        m.bar_clearance()
+    } else {
+        Pixels::ZERO
+    };
     let (icon, label) = if vm.pins_folded {
         (IconName::ChevronDown, "sidebar.show_pins")
     } else {
@@ -244,7 +283,7 @@ fn pins(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
         .cursor_pointer()
         .hover(move |s| s.bg(c.card_hover))
         .child(Icon::new(icon).size(m.icon_sm).color(c.text_muted))
-        .child(tooltip(duckify_i18n::t(label), t))
+        .child(tooltip(duckify_i18n::t(label), below, t))
         .on_click(move |_, _, cx| fold.update(cx, |s, cx| s.toggle_pins(cx)));
     let shell_vm = shell.read(cx);
     let drag = shell_vm.pin_drag();
@@ -258,7 +297,7 @@ fn pins(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
         if drag.is_some_and(|d| d.id == p.id) {
             return DropSlot::new(Some(BUTTON), Some(BUTTON), m.radius_lg).into_any_element();
         }
-        pin(p, quiet, shell, t)
+        pin(p, quiet, below, shell, t)
     });
     let list = div()
         .id("rail-pins")
@@ -301,7 +340,14 @@ fn pins(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> Div {
         })
 }
 
-pub fn render(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> impl IntoElement {
+/// `on_glass`: the player bar is on glass, which lies over everything drawn here.
+pub fn render(
+    vm: &SidebarVm,
+    on_glass: bool,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+    cx: &App,
+) -> impl IntoElement {
     let m = t.metrics.clone();
     let (main_nav, bottom_nav): (Vec<_>, Vec<_>) = vm
         .nav
@@ -309,7 +355,7 @@ pub fn render(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> i
         .partition(|n| n.section != NavSection::Settings);
     let buttons = |v: Vec<&crate::vm::NavEntry>| -> Vec<AnyElement> {
         v.into_iter()
-            .map(|n| rail_button(n.section, n.selected, shell, t))
+            .map(|n| rail_button(n.section, n.selected, on_glass, shell, t))
             .collect()
     };
 
@@ -333,7 +379,9 @@ pub fn render(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> i
                 .flex_none(),
         ))
         .child(pill(buttons(main_nav), t))
-        .when(!vm.pins.is_empty(), |d| d.child(pins(vm, shell, t, cx)))
+        .when(!vm.pins.is_empty(), |d| {
+            d.child(pins(vm, on_glass, shell, t, cx))
+        })
         // Settings stays apart from the pinned playlists however many there are.
         .child(drags_window(div().flex_1().w_full().min_h(m.space_4)))
         .when(!bottom_nav.is_empty(), |d| {

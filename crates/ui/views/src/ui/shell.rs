@@ -1324,7 +1324,7 @@ impl Render for Shell {
                         .flex()
                         .flex_1()
                         .min_h(Pixels::ZERO)
-                        .child(sidebar::render(&sidebar_vm, &self.vm, &t, cx))
+                        .child(sidebar::render(&sidebar_vm, on_glass, &self.vm, &t, cx))
                         .child(
                             div()
                                 .flex()
@@ -1336,7 +1336,7 @@ impl Render for Shell {
                 )
         } else {
             root.when(!lyrics_full, |d| {
-                d.child(sidebar::render(&sidebar_vm, &self.vm, &t, cx))
+                d.child(sidebar::render(&sidebar_vm, on_glass, &self.vm, &t, cx))
             })
             .child(
                 div()
