@@ -7,7 +7,8 @@
 //!                       [loader nit] ── TrackSource::open (sme da blokira)
 //! ```
 
-use crate::command::{PlayerCommand, QueueItem};
+use crate::command::{PlayerCommand, QueueEdit, QueueItem};
+use crate::elsewhere::{Away, Followed, Routed};
 use crate::event::PlayerEvent;
 use crate::fade_out::FadeOut;
 use crate::policy::shuffle::{BalancedShuffle, ShuffleStrategy};
@@ -297,6 +298,9 @@ struct Engine<O: AudioSink> {
     volume: f32,
     fade_out: Option<FadeOut>,
     pause_after_track: bool,
+    elsewhere: Away,
+    /// Where this track starts, once it is open.
+    start_from: Option<(TrackId, Duration)>,
 }
 
 impl<O: AudioSink> Engine<O> {
@@ -319,6 +323,8 @@ impl<O: AudioSink> Engine<O> {
             state: PlayerState::Idle,
             fade: config.fade,
             format,
+            elsewhere: Away::new(events.clone()),
+            start_from: None,
             events,
             loader,
             measurer,
@@ -361,7 +367,10 @@ impl<O: AudioSink> Engine<O> {
             if self.state.is_rendering() {
                 self.pump();
             }
-            self.follow_fade_out();
+            self.follow_sleep_timer();
+            if !self.pause_after_track {
+                self.elsewhere.feed(&self.queue);
+            }
             self.sink_events();
             self.report_position();
         }
@@ -417,6 +426,15 @@ impl<O: AudioSink> Engine<O> {
     }
 
     fn command(&mut self, cmd: PlayerCommand) {
+        match self.elsewhere.command(&cmd, &mut self.queue) {
+            Routed::Here => {}
+            Routed::There => return,
+            Routed::Plays(track) => {
+                self.wait_with(track, Duration::ZERO);
+                self.emit_queue();
+                return;
+            }
+        }
         match cmd {
             PlayerCommand::PlayTracks {
                 tracks,
@@ -438,10 +456,36 @@ impl<O: AudioSink> Engine<O> {
                     });
                 }
             }
-            // Only a remote player knows about other devices.
-            PlayerCommand::ForgetElsewhere
-            | PlayerCommand::SentElsewhere(_)
-            | PlayerCommand::Load { .. } => {}
+            PlayerCommand::ForgetElsewhere => self.elsewhere.forget(&self.queue),
+            PlayerCommand::SentElsewhere(tracks) => self.elsewhere.sent(tracks),
+            PlayerCommand::ReportElsewhere(state) => {
+                // What plays here does not stop because of another device.
+                if !self.sounds() {
+                    let followed = self.elsewhere.on_report(state, &mut self.queue);
+                    self.followed(followed);
+                }
+            }
+            PlayerCommand::ReportQueue { track, next } => {
+                if self.elsewhere.adopt(track.clone(), next, &mut self.queue) {
+                    self.wait_with(track, Duration::ZERO);
+                    self.emit_queue();
+                }
+            }
+            PlayerCommand::TakeBack => self.take_back(),
+            PlayerCommand::Load {
+                tracks,
+                start,
+                context,
+                position,
+            } => {
+                if let Some(item) = self.queue.set_context(tracks, start, context).cloned() {
+                    self.wait_with(item.id, position);
+                }
+                if let Some(track) = self.elsewhere.follow(false, &mut self.queue) {
+                    self.wait_with(track, Duration::ZERO);
+                }
+                self.emit_queue();
+            }
             PlayerCommand::Pause => self.dispatch(Input::Pause),
             PlayerCommand::Resume => self.resume(),
             PlayerCommand::TogglePause => match self.state {
@@ -489,6 +533,8 @@ impl<O: AudioSink> Engine<O> {
                 let first = self.queue.set_context_from_start(tracks, context).cloned();
                 self.start_with(first);
             }
+            // The songs stay in the order they have there.
+            PlayerCommand::Queue(QueueEdit::MixIn(_)) if self.elsewhere.has_theirs() => {}
             PlayerCommand::Queue(edit) => {
                 let applied = self.queue.apply(edit);
                 if let Some(event) = applied.event {
@@ -535,6 +581,60 @@ impl<O: AudioSink> Engine<O> {
         self.emit_queue();
     }
 
+    // --- another device ---
+
+    /// Something is heard here, or is about to be.
+    fn sounds(&self) -> bool {
+        self.state.is_rendering() || matches!(self.state, PlayerState::Loading { .. })
+    }
+
+    /// Nothing is open here; `track` is what resuming here would start.
+    fn wait_with(&mut self, track: TrackId, pos: Duration) {
+        self.reset_preload();
+        self.play_gen += 1;
+        self.opening = false;
+        self.mixer.stop();
+        self.sink.clear();
+        let changed = !matches!(&self.state, PlayerState::Paused { track: t, .. } if *t == track);
+        self.state = PlayerState::Paused { track, pos };
+        if changed {
+            self.emit(PlayerEvent::StateChanged(self.state.clone()));
+        }
+    }
+
+    fn followed(&mut self, followed: Followed) {
+        if let Some(track) = followed.track {
+            self.wait_with(track, Duration::ZERO);
+            self.emit_queue();
+        }
+        if self.pause_after_track && followed.went_on {
+            self.sleep_elsewhere();
+        }
+    }
+
+    /// This player is not a device of the account, so the other one does not stop by
+    /// itself when music starts here.
+    fn take_back(&mut self) {
+        if self.elsewhere.state().is_some_and(|e| e.playing) {
+            self.command(PlayerCommand::Pause);
+        }
+        match self.elsewhere.take_back(&self.queue) {
+            Some((track, position)) => self.jump_to_position(track, position),
+            None => self.resume(),
+        }
+    }
+
+    fn jump_to_position(&mut self, track: TrackId, position: Duration) {
+        self.start_from = (!position.is_zero()).then(|| (track.clone(), position));
+        self.jump_to(track);
+    }
+
+    fn sleep_elsewhere(&mut self) {
+        self.pause_after_track = false;
+        self.command(PlayerCommand::Pause);
+        self.emit(PlayerEvent::FellAsleep);
+    }
+
     // --- sleep timer ---
 
     fn apply_volume(&mut self) {
@@ -547,12 +647,18 @@ impl<O: AudioSink> Engine<O> {
         }
     }
 
-    fn follow_fade_out(&mut self) {
+    fn follow_sleep_timer(&mut self) {
+        if self.pause_after_track && self.elsewhere.ends_now() {
+            self.sleep_elsewhere();
+        }
         let Some(fade_out) = &self.fade_out else {
             return;
         };
         if fade_out.done() {
-            self.dispatch(Input::Pause);
+            match self.elsewhere.state() {
+                Some(other) if !other.playing => {}
+                _ => self.command(PlayerCommand::Pause),
+            }
             // Only once it is paused, so nothing is heard at the full volume.
             self.fade_out = None;
             self.emit(PlayerEvent::FellAsleep);
@@ -595,8 +701,8 @@ impl<O: AudioSink> Engine<O> {
     fn resume(&mut self) {
         match &self.state {
             PlayerState::Paused { .. } if self.opening => self.dispatch(Input::ResumeLoading),
-            PlayerState::Paused { track, .. } if self.mixer.current().is_none() => {
-                self.jump_to(track.clone());
+            PlayerState::Paused { track, pos } if self.mixer.current().is_none() => {
+                self.jump_to_position(track.clone(), *pos);
             }
             _ => self.dispatch(Input::Resume),
         }
@@ -683,6 +789,7 @@ impl<O: AudioSink> Engine<O> {
                 .map(|()| duration)
                 .map_err(|e| PlaybackError::Other(e.to_string()))
         });
+        let from = self.start_from.take().filter(|(t, _)| *t == track);
         match opened {
             Ok(duration) => {
                 self.failures = 0;
@@ -694,6 +801,9 @@ impl<O: AudioSink> Engine<O> {
                     duration,
                     quality,
                 });
+                if let Some((_, position)) = from {
+                    self.dispatch(Input::Seek(position));
+                }
             }
             Err(error) => {
                 tracing::warn!(%track, %error, "failed to open track");
@@ -925,6 +1035,8 @@ impl<O: AudioSink> Engine<O> {
     }
 
     fn report_position(&mut self) {
+        self.elsewhere
+            .report_position(self.position_interval, &self.queue);
         if !self.state.is_rendering() || self.last_position.elapsed() < self.position_interval {
             return;
         }

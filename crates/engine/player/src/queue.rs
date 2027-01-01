@@ -211,6 +211,21 @@ impl Queue {
         true
     }
 
+    /// Takes over the queue of another device: the first track is the current one, and the
+    /// order stays as it is there, whatever shuffle says here.
+    pub fn adopt(&mut self, tracks: Vec<TrackId>) {
+        let first = tracks.first();
+        if first.is_some() && first == self.current().map(|i| &i.id) {
+            self.current = None;
+        }
+        let items = tracks.into_iter().map(QueueItem::new).collect();
+        self.new_context(items, PlayContext::None);
+        self.order = (0..self.items.len()).collect();
+        if !self.items.is_empty() {
+            self.start_at(0);
+        }
+    }
+
     fn start_at(&mut self, pos: usize) -> Option<&QueueItem> {
         self.set_current_from_context(pos);
         self.note_heard();

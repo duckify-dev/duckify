@@ -426,7 +426,7 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
                 state.playback.volume = v;
             }
         }
-        PlayerEvent::ControlElsewhere(_) => {}
+        PlayerEvent::ControlElsewhere(_) | PlayerEvent::QueueAdopted(_) => {}
         PlayerEvent::TrackFailed { track, error } => {
             let name = state
                 .tracks
@@ -832,6 +832,7 @@ mod tests {
                 duration: Some(Duration::from_secs(100)),
                 playing,
                 position: Duration::from_secs(30),
+                our_queue: false,
             })))
         };
         // Nobody is logged in: not shown.

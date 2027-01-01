@@ -54,6 +54,8 @@ pub struct Elsewhere {
     pub duration: Option<Duration>,
     pub playing: bool,
     pub position: Duration,
+    /// It plays the queue that Duckify gave it, not one of its own.
+    pub our_queue: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +107,8 @@ pub enum PlayerEvent {
     /// Another device plays (repeated as its position moves); `None` = no longer.
     /// The other events keep describing the player on this computer.
     Elsewhere(Option<Elsewhere>),
+    /// Our queue is now that device's own one; the first track plays there.
+    QueueAdopted(Vec<TrackId>),
     /// The user controls that device; it has to be told over the Web API.
     ControlElsewhere(ConnectCommand),
 }

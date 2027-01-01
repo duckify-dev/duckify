@@ -235,7 +235,11 @@ fn waiting(message: &Value, out: &mut Vec<RemoteEvent>) {
             .filter_map(|e| track_id(&e["item"]))
             .collect()
     };
-    out.push(RemoteEvent::Waiting(from("queue")));
+    let queued = from("queue");
+    let mut next = queued.clone();
+    next.extend(from("context"));
+    out.push(RemoteEvent::Waiting(queued));
+    out.push(RemoteEvent::Upcoming(next));
     let suggestions = from("autoplay");
     if !suggestions.is_empty() {
         out.push(RemoteEvent::Suggestions(suggestions));
@@ -434,11 +438,13 @@ mod tests {
                 "item":{"uri":format!("spotify:track:{id}"),"entity_type":"track"}})
         };
         let m = json!({"type":"queue_changed","previous":[entry("queue", "z")],
-            "upcoming":[entry("queue", "a"), entry("queue", "b"), entry("autoplay", "c")]});
+            "upcoming":[entry("queue", "a"), entry("queue", "b"), entry("context", "d"),
+                entry("autoplay", "c")]});
         assert_eq!(
             decode(&mut p, m),
             [
                 RemoteEvent::Waiting(vec![TrackId::new("a"), TrackId::new("b")]),
+                RemoteEvent::Upcoming(vec!["a".into(), "b".into(), "d".into()]),
                 RemoteEvent::Suggestions(vec![TrackId::new("c")]),
             ]
         );

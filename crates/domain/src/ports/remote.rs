@@ -57,6 +57,9 @@ pub enum RemoteEvent {
     /// Tracks waiting in the player's own queue; follows every `Track` that changes
     /// what plays. Some may be from an earlier run or another Spotify app.
     Waiting(Vec<TrackId>),
+    /// The next tracks of whatever the player was given, its own queue first, without
+    /// the suggestions after them. Comes with `Waiting`.
+    Upcoming(Vec<TrackId>),
     /// What the player would go on with by itself, best first.
     Suggestions(Vec<TrackId>),
     PlayFailed(SourceError),

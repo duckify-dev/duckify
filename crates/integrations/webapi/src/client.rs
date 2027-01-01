@@ -527,6 +527,17 @@ impl<A: AuthProvider, H: HttpTransport> duckify_domain::ports::ConnectDevices
         mapping::devices(&body)
     }
 
+    async fn playback(
+        &self,
+    ) -> Result<Option<duckify_domain::ports::DevicePlayback>, CatalogError> {
+        let episodes = ("additional_types", "track,episode".to_owned());
+        mapping::playback(&self.get("me/player", &[episodes]).await?)
+    }
+
+    async fn device_queue(&self) -> Result<Option<(TrackId, Vec<TrackId>)>, CatalogError> {
+        mapping::device_queue(&self.get("me/player/queue", &[]).await?)
+    }
+
     async fn play_on(
         &self,
         device_id: &str,

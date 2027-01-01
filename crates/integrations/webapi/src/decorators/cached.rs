@@ -498,6 +498,16 @@ impl<T: duckify_domain::ports::ConnectDevices> duckify_domain::ports::ConnectDev
         self.inner.devices().await
     }
 
+    async fn playback(
+        &self,
+    ) -> Result<Option<duckify_domain::ports::DevicePlayback>, CatalogError> {
+        self.inner.playback().await
+    }
+
+    async fn device_queue(&self) -> Result<Option<(TrackId, Vec<TrackId>)>, CatalogError> {
+        self.inner.device_queue().await
+    }
+
     async fn play_on(
         &self,
         device_id: &str,

@@ -781,3 +781,40 @@ async fn one_copy_is_removed_by_its_place() {
     let expected = serde_json::json!({ "positions": [4, 9], "snapshot_id": "s1" });
     assert_eq!(body, expected);
 }
+
+#[tokio::test]
+async fn playback_and_queue_of_the_active_device() {
+    use duckify_domain::ports::ConnectDevices;
+    let http = FakeHttp::default()
+        .route(
+            Method::Get,
+            "me/player/queue",
+            ok(
+                r#"{"currently_playing":{"uri":"spotify:track:a","duration_ms":1000},
+                "queue":[{"uri":"spotify:track:b"},{"uri":"spotify:local:x"},
+                    {"uri":"spotify:episode:e","type":"episode"}]}"#,
+            ),
+        )
+        .route(
+            Method::Get,
+            "me/player",
+            ok(
+                r#"{"device":{"id":"phone","is_active":true},"is_playing":true,
+                "progress_ms":500,"item":{"uri":"spotify:track:a","duration_ms":1000}}"#,
+            ),
+        );
+    let api = catalog(&http);
+    let p = api.playback().await.unwrap().unwrap();
+    assert_eq!(
+        (p.device.as_deref(), p.track.as_str()),
+        (Some("phone"), "a")
+    );
+    assert!(p.playing && p.position.as_millis() == 500);
+    let (current, next) = api.device_queue().await.unwrap().unwrap();
+    assert_eq!(current.as_str(), "a");
+    assert_eq!(next, [TrackId::new("b"), TrackId::episode("e")]);
+
+    // No active device: 204 without a body.
+    let http = FakeHttp::default().route(Method::Get, "me/player", ok(""));
+    assert_eq!(catalog(&http).playback().await.unwrap(), None);
+}
