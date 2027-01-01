@@ -14,6 +14,9 @@ use std::time::Duration;
 /// A window opened again this soon finds everything still loaded.
 const GRACE: Duration = Duration::from_secs(5);
 
+/// The app lets go of its data on other threads, a little later than it is told to.
+const LET_GO: Duration = Duration::from_secs(2);
+
 /// Pauses between sign-ins that fail without a network; the last one repeats.
 const SIGN_IN_AGAIN: [Duration; 5] = [
     Duration::from_secs(5),
@@ -72,13 +75,20 @@ pub(crate) fn install(app: AppHandle, cx: &mut App) {
         let app = app.clone();
         cx.spawn(async move |cx| {
             cx.background_executor().timer(GRACE).await;
-            cx.update(|cx| {
-                if cx.windows().is_empty() {
-                    release_cover_images(cx);
-                    app.free_memory(cx.try_global::<LastPage>().and_then(LastPage::kept));
-                    tracing::debug!("memory freed in the background");
+            let give_back = cx.update(|cx| {
+                if !cx.windows().is_empty() {
+                    return None;
                 }
+                release_cover_images(cx);
+                app.free_memory(cx.try_global::<LastPage>().and_then(LastPage::kept));
+                tracing::debug!("memory freed in the background");
+                crate::hook(cx, |h| h.give_back_memory)
             });
+            if let Some(give_back) = give_back {
+                let background = cx.background_executor().clone();
+                background.timer(LET_GO).await;
+                background.spawn(async move { give_back() }).await;
+            }
         })
         .detach();
     })

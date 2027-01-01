@@ -78,6 +78,11 @@ def run(*command):
     return done.stdout.decode("utf-8")
 
 
+def is_third_party(package):
+    """Without a source it is one of Duckify's own, or a changed copy in `vendor`."""
+    return package["source"] or (ROOT / "vendor") in Path(package["manifest_path"]).parents
+
+
 def shipped_crates():
     """What the app is built from on any of the targets, without build tools and tests."""
     crates = {}
@@ -97,8 +102,7 @@ def shipped_crates():
             for dep in nodes[crate]["deps"]:
                 if any(kind["kind"] is None for kind in dep["dep_kinds"]):
                     todo.append(dep["pkg"])
-        # Without a source it is one of Duckify's own.
-        crates.update({i: packages[i] for i in seen if packages[i]["source"]})
+        crates.update({i: packages[i] for i in seen if is_third_party(packages[i])})
     return sorted(crates.values(), key=lambda p: (p["name"], p["version"]))
 
 

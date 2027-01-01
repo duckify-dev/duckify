@@ -463,6 +463,10 @@ pub fn ui_hooks(
             })
             .flatten(),
         clear_cache,
+        #[cfg(target_os = "linux")]
+        give_back_memory: Some(crate::memory::give_back),
+        #[cfg(not(target_os = "linux"))]
+        give_back_memory: None,
         outputs,
         #[cfg(target_os = "windows")]
         window_handle_ready: None,

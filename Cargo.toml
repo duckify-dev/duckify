@@ -24,6 +24,7 @@ members = [
     "crates/ui/views",
     "bin/duckify",
 ]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.15.1"
@@ -83,3 +84,8 @@ all = { level = "warn", priority = -1 }
 # takes longer than the sound lasts.
 [profile.dev.package.pulseaudio]
 opt-level = 2
+
+# On Linux GPUI keeps the graphics device and its drivers after the last window closes.
+# This copy lets go of them: see vendor/gpui_renderer_wgpu/DUCKIFY.md.
+[patch.crates-io]
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
