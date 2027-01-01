@@ -19,14 +19,14 @@ use crate::ui::selection::{ListId, Pick, TrackSelection};
 use crate::vm::{
     AddAgainVm, ApiKeyPrompt, ApiKeyVm, AuthAction, AuthDialog, AuthDialogVm, DragOver,
     DuplicateSearch, DuplicatesVm, EqMatch, EqNameProblem, EqProfiles, History, HomeLayout,
-    HomeSection, LibraryLayout, LibraryTab, ListView, PlayerChoiceVm, PlaylistDrag, PlaylistPlace,
-    Route, SectionDrag, SetupAction, SetupDialogVm, ShareLink, SoloistSetup, Sort, UpdateAction,
-    UpdateDialogVm, UpdatePrompt, Words,
+    HomeSection, LibraryLayout, LibraryTab, ListView, PlayedCard, PlayerChoiceVm, PlaylistDrag,
+    PlaylistPlace, Route, SectionDrag, SetupAction, SetupDialogVm, ShareLink, SoloistSetup, Sort,
+    UpdateAction, UpdateDialogVm, UpdatePrompt, Words,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{
-    AppHandle, AppState, FollowAccess, KeyCheck, PlayContext, PlaybackStatus, QueueLocation,
-    RecentSearch, Refusal, SessionStatus,
+    AppHandle, AppState, FollowAccess, KeyCheck, Loadable, PlayContext, PlaybackStatus,
+    QueueLocation, RecentSearch, Refusal, SessionStatus,
 };
 use duckify_components::{TextField, TextFieldEvent};
 use duckify_domain::ports::OutputSelector;
@@ -48,6 +48,17 @@ impl EventEmitter<LinkOpened> for ShellVm {}
 
 /// Korak za ← / →.
 pub const SEEK_STEP: Duration = Duration::from_secs(5);
+
+/// The longest list that is read to its end to find the song to go on from.
+const MAX_WAIT_FOR_SONG: u32 = 1000;
+
+/// A list to be played as soon as its page has songs.
+#[derive(Clone)]
+struct PlayWhenLoaded {
+    route: Route,
+    /// Where to start; `None` = at the beginning.
+    song: Option<TrackId>,
+}
 
 pub struct ShellVm {
     app: AppHandle,
@@ -110,7 +121,7 @@ pub struct ShellVm {
     /// Volume opening/closing animation: openness when it started, and when.
     volume_anim: (f32, Instant),
     /// List to start playing as soon as its tracks arrive (play button on a home card).
-    play_when_loaded: Option<Route>,
+    play_when_loaded: Option<PlayWhenLoaded>,
     /// Open login or logout dialog.
     auth_dialog: Option<AuthDialog>,
     api_key: ApiKeyPrompt,
@@ -506,17 +517,49 @@ impl ShellVm {
 
     /// Opens a list and plays it from the first playable track once it loads.
     pub fn open_and_play(&mut self, route: Route, cx: &mut Context<Self>) {
-        self.play_when_loaded = Some(route.clone());
+        self.open_and_play_from(route, None, cx);
+    }
+
+    /// The same, but from `song`, if it is still there.
+    fn open_and_play_from(&mut self, route: Route, song: Option<TrackId>, cx: &mut Context<Self>) {
+        self.play_when_loaded = Some(PlayWhenLoaded {
+            route: route.clone(),
+            song,
+        });
         self.navigate(route, cx);
         self.try_pending_play();
     }
 
+    /// Goes on with something played lately, from the last song heard from it. If it is
+    /// what plays now, pauses it or goes on.
+    pub fn continue_played(&mut self, played: &PlayedCard, cx: &mut Context<Self>) {
+        if played.current {
+            self.app.toggle_pause();
+        } else {
+            self.open_and_play_from(played.route.clone(), played.track.clone(), cx);
+        }
+    }
+
     fn try_pending_play(&mut self) {
-        let Some(route) = self.play_when_loaded.clone() else {
+        let Some(PlayWhenLoaded { route, song }) = self.play_when_loaded.clone() else {
             return;
         };
         if self.history.current() != &route {
             self.play_when_loaded = None;
+            return;
+        }
+        if let Route::Artist(id) = &route {
+            let page = self.state.library.artist.as_ref().filter(|p| p.id == *id);
+            let Some(page) = page else { return };
+            match &page.songs {
+                Loadable::Loaded(songs) => {
+                    let songs = songs.clone();
+                    self.play_when_loaded = None;
+                    self.play_from(&songs, song, PlayContext::Artist(id.clone()));
+                }
+                Loadable::Failed(_) => self.play_when_loaded = None,
+                Loadable::NotLoaded | Loadable::Loading => {}
+            }
             return;
         }
         let Some(open) = self.state.library.open.as_ref() else {
@@ -526,11 +569,22 @@ impl ShellVm {
             (Route::Playlist(a), duckify_app::ListSource::Playlist(b)) if a == b => {
                 PlayContext::Playlist(a.clone())
             }
+            (Route::Album(a), duckify_app::ListSource::Album(b)) if a == b => {
+                PlayContext::Album(a.clone())
+            }
             (Route::Saved, duckify_app::ListSource::Saved) => PlayContext::SavedTracks,
             // Still showing the previous list.
             _ => return,
         };
-        if open.tracks.is_empty() && open.error.is_none() && !open.complete {
+        let more = open.error.is_none() && !open.complete;
+        if open.tracks.is_empty() && more {
+            return;
+        }
+        let missing = song
+            .as_ref()
+            .is_some_and(|id| open.tracks.iter().all(|t| t.id != *id));
+        if missing && more && open.total <= MAX_WAIT_FOR_SONG {
+            self.app.load_whole(open.source.clone());
             return;
         }
         self.play_when_loaded = None;
@@ -539,7 +593,16 @@ impl ShellVm {
             query: String::new(),
             sort: self.list_sorts.get(&route).copied(),
         };
-        self.play_from_start(&view.apply(&open.tracks), context);
+        self.play_from(&view.apply(&open.tracks), song, context);
+    }
+
+    /// From `song`, or from the beginning if it is not there.
+    fn play_from(&self, tracks: &[Track], song: Option<TrackId>, context: PlayContext) {
+        let at = song.and_then(|id| tracks.iter().position(|t| t.id == id && t.playable));
+        match at {
+            Some(at) => self.app.play(tracks, at, context),
+            None => self.play_from_start(tracks, context),
+        }
     }
 
     pub fn app(&self) -> &AppHandle {

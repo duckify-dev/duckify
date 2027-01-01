@@ -73,6 +73,10 @@ impl AppState {
             .chain(open)
             .chain(of_artist.flat_map(|a| a.iter()))
             .chain(l.new_releases.iter())
+            .chain(l.recently_played.iter().filter_map(|p| match &p.list {
+                PlayedList::Album(a) => Some(a),
+                _ => None,
+            }))
             .chain(found)
             .find(|a| a.id == *id)
     }
@@ -88,6 +92,10 @@ impl AppState {
             .chain(open)
             .chain(profiles.flat_map(|p| &p.similar))
             .chain(l.top_artists.iter())
+            .chain(l.recently_played.iter().filter_map(|p| match &p.list {
+                PlayedList::Artist(a) => Some(a),
+                _ => None,
+            }))
             .chain(found)
             .find(|a| a.id == *id)
     }
@@ -499,6 +507,23 @@ impl HomeShelves {
     }
 }
 
+/// An album, podcast, artist or playlist, or Liked Songs, with what its card shows.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PlayedList {
+    Album(Album),
+    Artist(Artist),
+    Playlist(Playlist),
+    Saved,
+}
+
+/// Something the user listened to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Played {
+    pub list: PlayedList,
+    /// The last song heard from it, if it is known.
+    pub track: Option<TrackId>,
+}
+
 /// Whether the login allows following artists. Logins saved before Duckify could do
 /// that do not, until the user allows it in the browser.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -541,6 +566,8 @@ pub struct LibraryState {
     pub shelves: Arc<HomeShelves>,
     /// Of the artists the user follows, newest first; empty until known.
     pub new_releases: Arc<Vec<Album>>,
+    /// The last one first; empty until known.
+    pub recently_played: Arc<Vec<Played>>,
     /// Albums in the library, saved last first.
     pub saved_albums: Loadable<Arc<Vec<Album>>>,
     /// Podcasts the user follows, followed last first.
@@ -557,10 +584,17 @@ pub struct LibraryState {
 }
 
 impl LibraryState {
-    /// One of the user's playlists or of those Spotify makes for them.
+    /// One of the user's playlists, of those Spotify makes for them, or of those played
+    /// lately.
     pub fn playlist(&self, id: &PlaylistId) -> Option<&Playlist> {
         let own = self.playlists.loaded().into_iter().flatten();
-        own.chain(self.shelves.iter()).find(|p| p.id == *id)
+        let played = self.recently_played.iter().filter_map(|p| match &p.list {
+            PlayedList::Playlist(p) => Some(p),
+            _ => None,
+        });
+        own.chain(self.shelves.iter())
+            .chain(played)
+            .find(|p| p.id == *id)
     }
 
     /// The album is saved, or the podcast followed.

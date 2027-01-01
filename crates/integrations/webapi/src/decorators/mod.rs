@@ -228,6 +228,15 @@ macro_rules! delegate_ports {
             }
         }
 
+        impl<T: duckify_domain::ports::PlayHistory> duckify_domain::ports::PlayHistory for $ty<T> {
+            async fn heard_lately(
+                &self,
+            ) -> Result<Vec<duckify_domain::ports::HeardTrack>, duckify_domain::CatalogError>
+            {
+                self.run("heard_lately", true, || self.inner.heard_lately()).await
+            }
+        }
+
         impl<T: duckify_domain::ports::Collection> duckify_domain::ports::Collection for $ty<T> {
             async fn saved_albums(
                 &self,

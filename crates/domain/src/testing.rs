@@ -241,6 +241,8 @@ pub struct FakeCatalog {
     pub control_fails: std::sync::Mutex<Option<CatalogError>>,
     /// Connect devices of the account; `None` = one idle phone.
     pub connect: std::sync::Mutex<Option<Vec<crate::ConnectDevice>>>,
+    /// What the account heard, the last one first.
+    pub heard: std::sync::Mutex<Vec<crate::ports::HeardTrack>>,
     pub tracks: Vec<Track>,
     pub albums: Vec<Album>,
     pub artists: Vec<Artist>,
@@ -720,6 +722,12 @@ impl crate::ports::TopItems for FakeCatalog {
 
     async fn my_top_songs(&self, page: PageReq) -> Result<Page<Track>, CatalogError> {
         Ok(paginate(&self.tracks, page))
+    }
+}
+
+impl crate::ports::PlayHistory for FakeCatalog {
+    async fn heard_lately(&self) -> Result<Vec<crate::ports::HeardTrack>, CatalogError> {
+        Ok(self.heard.lock().expect("lock").clone())
     }
 }
 
