@@ -290,6 +290,6 @@ jobs:
           title="Linux (alpha)"
           gh release view "$RELEASE_TAG" --json body --jq .body > notes.md
           if ! grep -qF "$title" notes.md; then
-            printf '\n\n## %s\n\n%s\n' "$title" "The Linux version is new and an alpha. On Ubuntu, Debian and Linux Mint, install the \`.deb\`. On other distributions, allow the \`.AppImage\` to run as a program and open it; it also updates itself. Both need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). In a virtual machine on a Mac, small covers can show the wrong picture." >> notes.md
+            printf '\n\n## %s\n\n%s\n' "$title" "The Linux version is new and an alpha. On Ubuntu, Debian and Linux Mint, install the \`.deb\`. On other distributions, allow the \`.AppImage\` to run as a program and open it; it also updates itself. Both need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36)." >> notes.md
             gh release edit "$RELEASE_TAG" --notes-file notes.md
           fi

@@ -39,7 +39,7 @@ static ALLOCATOR: memory::ReturnsBigBlocks = memory::ReturnsBigBlocks;
 
 fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
-    graphics_linux::avoid_broken_vulkan();
+    graphics_linux::avoid_broken_drivers();
     // Before the log, which the version that started this one is still writing.
     if std::env::args().nth(1).as_deref() == Some(handover::FLAG) {
         return handover::take();
