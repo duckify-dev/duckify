@@ -91,6 +91,8 @@ pub struct ShellVm {
     /// Library folders (kept on this computer).
     layout: LibraryLayout,
     layout_path: Option<std::path::PathBuf>,
+    /// Scroll of the playlists pinned to the sidebar.
+    pins_scroll: gpui::ScrollHandle,
     /// Part of the library on screen, and how many of its cards are shown.
     library_tab: LibraryTab,
     library_shown: usize,
@@ -439,6 +441,7 @@ impl ShellVm {
         let mut vm = Self {
             layout,
             layout_path,
+            pins_scroll: gpui::ScrollHandle::new(),
             library_tab: LibraryTab::default(),
             library_shown: LIBRARY_STEP,
             playlist_drag: None,

@@ -1,6 +1,7 @@
 //! Library folders. Spotify's Web API does not expose playlist folders, so they
 //! are kept by Duckify on this computer (`library.json` in the config folder).
 //! A playlist is in at most one folder; one not in any folder sits at the top level.
+//! The playlists pinned to the sidebar are kept here too.
 
 use duckify_domain::PlaylistId;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,13 @@ pub struct LibraryLayout {
     /// the first one is moved; until then Spotify's order holds.
     #[serde(default)]
     order: Vec<PlaylistId>,
+    /// Playlists pinned to the sidebar, the last pinned at the end. One that is not in
+    /// the library any more may still be here; it does not show.
+    #[serde(default)]
+    pins: Vec<PlaylistId>,
+    /// The pinned playlists are folded away.
+    #[serde(default)]
+    pins_folded: bool,
 }
 
 /// A place in the library where a playlist can stand.
@@ -164,6 +172,34 @@ impl LibraryLayout {
         }
     }
 
+    pub fn pins(&self) -> &[PlaylistId] {
+        &self.pins
+    }
+
+    pub fn is_pinned(&self, id: &PlaylistId) -> bool {
+        self.pins.contains(id)
+    }
+
+    /// Pins a playlist to the sidebar, and unfolds the pinned ones so that it shows.
+    pub fn pin(&mut self, id: PlaylistId) {
+        if !self.is_pinned(&id) {
+            self.pins.push(id);
+        }
+        self.pins_folded = false;
+    }
+
+    pub fn unpin(&mut self, id: &PlaylistId) {
+        self.pins.retain(|p| p != id);
+    }
+
+    pub fn pins_folded(&self) -> bool {
+        self.pins_folded
+    }
+
+    pub fn toggle_pins(&mut self) {
+        self.pins_folded = !self.pins_folded;
+    }
+
     /// Folder holding the playlist, if any.
     pub fn folder_of(&self, id: &PlaylistId) -> Option<u64> {
         self.folders
@@ -263,6 +299,21 @@ mod tests {
     }
 
     #[test]
+    fn a_new_pin_goes_last_and_unfolds_the_others() {
+        let mut l = LibraryLayout::default();
+        for id in ids("b a b") {
+            l.pin(id);
+        }
+        assert_eq!(l.pins(), ids("b a"));
+        l.toggle_pins();
+        assert!(l.pins_folded());
+        l.pin(PlaylistId::new("c"));
+        assert!(!l.pins_folded());
+        l.unpin(&PlaylistId::new("b"));
+        assert_eq!(l.pins(), ids("a c"));
+    }
+
+    #[test]
     fn survives_a_round_trip() {
         let dir = std::env::temp_dir().join(format!("duckify-layout-{}", std::process::id()));
         let path = dir.join("library.json");
@@ -271,6 +322,8 @@ mod tests {
         l.move_playlist(&PlaylistId::new("p"), Some(a));
         l.rename(a, "  Rok ");
         l.place_playlist(&PlaylistId::new("p"), &place(Some(a), None), ids("p q"));
+        l.pin(PlaylistId::new("p"));
+        l.toggle_pins();
         l.save(&path);
         let back = LibraryLayout::load(&path);
         assert_eq!(back, l);

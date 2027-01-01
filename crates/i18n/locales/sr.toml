@@ -171,6 +171,10 @@ rename = "Preimenuj"
 delete_folder = "Obriši folder"
 move_to = "Premesti u {name}"
 remove_from_folder = "Izvadi iz foldera"
+pin = "Zakači u bočnu traku"
+unpin = "Otkači iz bočne trake"
+show_pins = "Prikaži zakačene plejliste"
+hide_pins = "Sakrij zakačene plejliste"
 open = "Otvori"
 
 [menu]
